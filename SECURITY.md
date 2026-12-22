@@ -14,7 +14,7 @@ Koffers is designed for a single person per deployment. Treat the browser profil
 - Keep Worker-first routing for static assets and API requests. Limit sign-in through Cloudflare Access and configure the Worker allowlist, team URL and audience separately for production and previews.
 - Only use the development authentication bypass on loopback with synthetic records. Do not disable Access to resolve a missing setting.
 - Keep production deployment automation on a trusted repository. Review changes before builds receive credentials. Never forward secrets to untrusted pull requests.
-- Keep credentials, configuration outputs, statements, screenshots, real transaction examples, bank identifiers and exports out of commits, support tickets and build logs. Ignore rules cannot protect previously tracked files.
+- Keep credentials, configuration outputs, statements, screenshots containing personal data, real transaction examples, bank identifiers and exports out of commits, support tickets and build logs. Ignore rules cannot protect previously tracked files.
 - If a credential was published, revoke or rotate it immediately. Deleting a file from the latest commit leaves earlier copies available.
 
 ## Reporting
