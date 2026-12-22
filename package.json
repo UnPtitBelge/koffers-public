@@ -1,0 +1,23 @@
+{
+  "name": "koffers",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Koffers — Personal Belgian banking, investment tracking, and intelligent budget dashboard built for Cloudflare Workers.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "dev": "wrangler dev",
+    "configure": "node scripts/configure.mjs",
+    "deploy": "npm run configure && wrangler deploy --config wrangler.deploy.jsonc",
+    "export:public": "node scripts/export-public.mjs",
+    "typecheck": "wrangler deploy --dry-run",
+    "secret:aud": "wrangler secret put CF_ACCESS_AUD",
+    "secret:eb-key": "wrangler secret put ENABLE_BANKING_PRIVATE_KEY"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

@@ -1,0 +1,2 @@
+# Copy to .dev.vars for localhost only. Never deploy this file.
+REQUIRE_CF_ACCESS=false

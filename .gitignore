@@ -1,0 +1,62 @@
+# Dependencies
+node_modules/
+
+# Cloudflare Wrangler local state & secrets (NEVER COMMIT)
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Private keys & certificates (NEVER COMMIT)
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Personal financial exports & backups (NEVER COMMIT)
+*.koffers.json
+*.koffers.enc
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+wrangler.deploy.jsonc
+*.crt
+*.der
+*.jwk
+*.p8
+*.keystore
+*.secret
+secrets/
+.codex/
+
+# Statements, local stores and exports. Keep only the reviewed fixture.
+*.[cC][sS][vV]
+!samples/belgian-bank-sample.csv
+*.ofx
+*.qfx
+*.qif
+*.mt940
+*.xlsx
+*.xls
+*.pdf
+*.sqlite*
+*.db
+*.db-*
+*.sql
+*.zip
+*.bundle
+*.enc
+*.bak
+backups/
+exports/
+statements/
+private/

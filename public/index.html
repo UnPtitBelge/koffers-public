@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Koffers — Belgian Student Finance &amp; Portfolio</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="/favicon.svg" height="38" width="38" alt="">
+        <div class="brand-title">Koffers</div>
+      </div>
+      <nav class="nav" aria-label="Primary">
+        <button class="nav-btn active" aria-current="page" data-view="overview"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10H15v-7H9v7H3z"/></svg>Overview</button>
+        <button class="nav-btn" data-view="transactions"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 8h17l-5-5M21 16H4l5 5"/></svg>Activity</button>
+        <button class="nav-btn" data-view="budget"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9v9zM15 3a7 7 0 0 1 6 6h-6z"/></svg>Budget</button>
+        <button class="nav-btn" data-view="investments"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 20h18M5 16v-4m6 4V8m6 8V4"/></svg>Invest</button>
+        <button class="nav-btn" data-view="banks"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M2 9l10-6 10 6zM5 12v5m7-5v5m7-5v5M3 21h18"/></svg>Banks</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-row">
+          <span class="dot" id="secDot"></span>
+          <span id="secLabel">Checking edge security…</span>
+        </div>
+        <div class="muted sensitive" id="secDetail">Cloudflare Workers + CSP</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 class="page-title" id="pageTitle" tabindex="-1">Overview</h1>
+          <p class="page-subtitle" id="pageSubtitle">Your finances this month</p>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn" id="btnPrivacy" aria-label="Hide amounts" aria-pressed="false" title="Hide amounts"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12Q12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg></button>
+          <button class="btn" id="btnSyncCloud" title="Sync with cloud vault">Sync vault</button>
+          <button class="btn btn-primary" id="quickTx"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>Add transaction</button>
+        </div>
+      </header>
+
+      <!-- GLOBAL ACCOUNT OWNERSHIP FILTER -->
+      <div class="scope-bar" aria-label="Account Ownership Filter">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div class="scope-group" role="group" aria-label="Accounts in view" id="scopeSwitcher">
+            <button class="scope-btn active" data-scope="personal">Personal</button>
+            <button class="scope-btn" data-scope="my_share">My share</button>
+            <button class="scope-btn" data-scope="shared">Shared</button>
+            <button class="scope-btn" data-scope="all">All</button>
+          </div>
+        </div>
+        <div class="muted" id="scopeSummaryText">Showing personal accounts &amp; transactions only</div>
+      </div>
+
+      <!-- VIEW 1: OVERVIEW -->
+      <section class="view active" id="view-overview">
+        <div class="bento-grid">
+          <div class="card span-8 landscape">
+            <div class="card-header">
+              <div>
+                <div class="card-label">Net worth</div>
+                <div class="hero-value mono sensitive" id="ovNetWorth">€0,00</div>
+              </div>
+              <span class="pill sensitive" id="ovRunwayPill"></span>
+            </div>
+            <div class="landscape-actions">
+              <button class="btn btn-sm" id="btnLogSnapshot" title="Record today’s net worth"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 7h5l2-3h4l2 3h5v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/></svg>Save snapshot</button>
+              <button class="btn btn-sm" id="historyToggle" aria-expanded="false" aria-controls="historyPanel" hidden>History</button>
+            </div>
+          </div>
+
+          <div class="card span-4 flow">
+            <div class="card-header">
+              <h2 class="card-title">This month</h2>
+              <span class="pill pill-info" id="ovMonthLabel">This Month</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:12px;">
+              <div>
+                <div class="card-label">Available to spend</div>
+                <div class="kpi-value mono sensitive" id="ovSafeToSpend">€0,00</div>
+                <div class="muted sensitive" id="ovSafeNote">After essentials and savings</div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div class="account-tile">
+                  <div class="card-label">Income</div>
+                  <div class="mono sensitive" style="font-weight:700;font-size:16px;" id="ovIncome">€0,00</div>
+                </div>
+                <div class="account-tile">
+                  <div class="card-label">Spending</div>
+                  <div class="mono sensitive" style="font-weight:700;font-size:16px;" id="ovSpend">€0,00</div>
+                </div>
+              </div>
+              <div class="account-tile">
+                <div class="card-label">Excluded from spending</div>
+                <div class="mono sensitive" style="font-weight:600;font-size:14px;" id="ovExcluded">€0,00 (0 tx)</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card span-12" id="historyPanel" hidden>
+            <div class="card-header"><h2 class="card-title">Net worth history</h2></div>
+            <div class="chart-wrap sensitive"><canvas id="netWorthChart"></canvas></div>
+          </div>
+          <div class="card span-12">
+            <div class="card-header">
+              <h2 class="card-title">Accounts</h2>
+              <div style="display:flex;gap:8px;">
+                <button class="btn btn-primary btn-sm" id="btnOpenAddAccount">+ Add account</button>
+                <button class="btn btn-sm" id="btnQuickCsv">Import CSV</button>
+              </div>
+            </div>
+            <div class="accounts-strip" id="ovAccounts"></div>
+          </div>
+
+          <div class="card span-5">
+            <div class="card-header">
+              <h2 class="card-title">Budget notes</h2>
+              <button class="btn btn-sm" data-goto="budget">Edit budget</button>
+            </div>
+            <div class="insight-list" id="ovInsights"></div>
+          </div>
+
+          <div class="card span-7">
+            <div class="card-header">
+              <h2 class="card-title">Recent activity</h2>
+              <button class="btn btn-sm" data-goto="transactions">See all</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Date</th><th>Merchant</th><th>Category</th><th class="num">Amount</th></tr>
+                </thead>
+                <tbody id="ovRecentTx"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: BELGIAN BANKS & IMPORT -->
+      <section class="view" id="view-banks">
+        <div class="bento-grid">
+          <div class="card span-7">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Banks and brokers</h2>
+                <div class="muted" id="ebStatusText">Connect via Enable Banking PSD2 or import CSV statements directly.</div>
+              </div>
+              <input type="search" id="bankSearch" placeholder="Filter Belgian banks…" />
+            </div>
+            <div class="bank-grid" id="bankDirectory"></div>
+          </div>
+
+          <div class="card span-5">
+            <div class="card-header">
+              <h2 class="card-title">Import and backups</h2>
+            </div>
+            <p class="muted" style="margin-top:0;line-height:1.5;">
+              Supports Belgian bank exports (KBC, BNP Paribas Fortis, Belfius, ING, Argenta, Keytrade) with <code>;</code> or <code>,</code> delimiters, <code>DD/MM/YYYY</code> dates, and European comma decimals (<code>-14,50</code>).
+            </p>
+            <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px;">
+              <label class="field">Import CSV Into Account / Ownership
+                <select id="csvTargetAccount"></select>
+              </label>
+              <input type="file" id="csvFileInput" accept=".csv,text/csv" />
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-primary btn-sm" id="btnLiveSync">Sync Live PSD2 Accounts</button>
+                <button class="btn btn-sm" id="btnOpenAddAccountBanks">+ Add Manual Account</button>
+              </div>
+            </div>
+
+            <hr class="divider" />
+
+            <h3 class="card-title" style="margin-bottom:6px;">Encrypted Backup (AES-256-GCM)</h3>
+            <p class="muted" style="margin-top:0;">Encrypt your Koffers data locally before downloading.</p>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <input type="password" id="vaultPassphrase" placeholder="Passphrase (min 8 chars)" autocomplete="new-password" />
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-primary btn-sm" id="btnExportEncrypted">Export Encrypted</button>
+                <button class="btn btn-sm" id="btnImportEncrypted">Import Encrypted</button>
+                <input type="file" id="encFileInput" accept=".enc,.json" style="display:none;" />
+              </div>
+            </div>
+
+            <hr class="divider" />
+
+            <h3 class="card-title" style="margin-bottom:6px;">Start Fresh / Reset Vault</h3>
+            <p class="muted" style="margin-top:0;">Clears all accounts, shifts, holdings, and transactions locally and in the cloud vault when enabled.</p>
+            <button class="btn btn-danger btn-sm" id="btnResetVault">Reset Vault to Blank Slate</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: STUDENT BUDGET & IRREGULAR HOURLY INCOME -->
+      <section class="view" id="view-budget">
+        <div class="bento-grid">
+          <!-- Irregular Student Income Waterfall -->
+          <div class="card span-7">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Monthly income</h2>
+                <div class="muted">Start with your income and essential expenses.</div>
+              </div>
+
+            </div>
+
+            <div class="form-grid" style="margin-bottom:12px;">
+              <label class="field">Net Hourly Rate (€/h)
+                <input type="number" id="bHourlyRate" step="0.25" min="0" />
+              </label>
+              <label class="field">Hours Worked This Month
+                <input type="number" id="bHoursMonth" step="0.5" min="0" />
+              </label>
+              <label class="field">Other Monthly Support / Allowances (€)
+                <input type="number" id="bFixedSupport" step="25" min="0" />
+              </label>
+              <label class="field">Monthly essentials (€)
+                <input type="number" id="bSurvivalBaseline" step="25" min="0" />
+              </label>
+            </div>
+
+            <div class="card-label" style="margin-bottom:8px;">How to split what’s left</div>
+            <div class="form-grid-3" style="margin-bottom:14px;">
+              <label class="field">Reserve (%)
+                <input type="number" id="bSweepBuffer" step="5" min="0" max="100" />
+              </label>
+              <label class="field">Savings &amp; ETF Investing (%)
+                <input type="number" id="bSweepInvest" step="5" min="0" max="100" />
+              </label>
+              <label class="field">Flexible spending (%)
+                <input type="number" id="bSweepFun" readonly />
+              </label>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Allocation</th><th class="num">Share</th><th class="num">This Month (€)</th></tr>
+                </thead>
+                <tbody id="allocatorBody"></tbody>
+              </table>
+            </div>
+            <div class="insight-item" id="bufferCheckBox" style="margin-top:12px;"></div>
+          </div>
+
+          <!-- Student@work Annual Hours + Smoothing Buffer -->
+          <div class="card span-5">
+            <div class="card-header">
+              <h2 class="card-title">Reserve and student hours</h2>
+              <span class="pill pill-neutral">BE Student</span>
+            </div>
+
+            <div class="form-grid" style="margin-bottom:12px;">
+              <label class="field">Current reserve (€)
+                <input type="number" id="bBufferBalance" step="50" min="0" />
+              </label>
+              <label class="field">Target Runway (Months)
+                <input type="number" id="bTargetRunwayMonths" step="0.5" min="1" max="12" />
+              </label>
+            </div>
+
+            <div class="envelope">
+              <div class="envelope-head">
+                <span><strong>Reserve progress</strong></span>
+                <span class="mono sensitive" id="bufferProgressText">€0 / €0</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill good" id="bufferProgressBar" style="width:0%"></div>
+              </div>
+            </div>
+
+            <hr class="divider" />
+
+            <div class="card-label" style="margin-bottom:8px;">Annual Student Hours Tracker (Student@work)</div>
+            <div class="form-grid" style="margin-bottom:10px;">
+              <label class="field">Hours Worked YTD (excl. this mo)
+                <input type="number" id="bHoursYtdPrior" step="1" min="0" />
+              </label>
+              <label class="field">Annual Quota Cap (hrs)
+                <input type="number" id="bHoursQuota" step="10" min="0" />
+              </label>
+            </div>
+
+            <div class="envelope" style="margin-bottom:8px;">
+              <div class="envelope-head">
+                <span><strong>Annual Contingent Used</strong></span>
+                <span class="mono" id="hoursQuotaText">0 / 650 h</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" id="hoursQuotaBar" style="width:0%"></div>
+              </div>
+            </div>
+            <div class="muted" id="hoursQuotaNote">Verify your exact remaining contingent on studentatwork.be.</div>
+          </div>
+
+          <!-- Editable Smart Envelopes -->
+          <div class="card span-6">
+            <div class="card-header">
+              <h2 class="card-title">Spending limits</h2>
+              <span class="pill pill-neutral" id="paceLabel">Day Pace</span>
+            </div>
+            <div id="envelopesContainer"></div>
+          </div>
+
+          <!-- Intelligent Brand, Business & Market Categorizer -->
+          <div class="card span-6">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Merchant categories</h2>
+                <div class="muted" id="catEngineSubtitle">250+ Belgian/EU brands + live OpenStreetMap &amp; Wikidata lookup + auto-learning</div>
+              </div>
+              <button class="btn btn-sm" id="btnRecatAllBudget">Smart Re-Sort Ledger</button>
+            </div>
+
+            <div class="card-label" style="margin-bottom:6px;">Test Live Business / Market Lookup</div>
+            <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+              <input type="text" id="testMerchantInput" placeholder="e.g. BCMC * Färm Flagey, SUMUP * Exki, Coolblue…" style="flex:1;" />
+              <button class="btn btn-primary btn-sm" id="btnTestMerchant">Fetch &amp; Sort</button>
+            </div>
+            <div class="tester-result" id="testMerchantResult"></div>
+
+            <hr class="divider" />
+
+            <div class="card-label" style="margin-bottom:6px;">Your Custom Priority Rules (Auto-Learned + Manual)</div>
+            <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+              <input type="text" id="ruleKeyword" placeholder="Merchant keyword (e.g. Colruyt, STIB)" style="flex:1;" />
+              <select id="ruleCategory"></select>
+              <button class="btn btn-sm" id="btnAddRule">+ Add Rule</button>
+            </div>
+            <div class="table-wrap" style="max-height:220px;overflow-y:auto;">
+              <table>
+                <thead><tr><th>Keyword</th><th>Assigns Category</th><th class="num">Action</th></tr></thead>
+                <tbody id="rulesBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: INVESTMENTS & PORTFOLIO WATCH -->
+      <section class="view" id="view-investments">
+        <div class="bento-grid">
+          <div class="card span-4">
+            <div class="card-label">Portfolio Value</div>
+            <div class="kpi-value mono sensitive" id="invTotal">€0,00</div>
+            <div class="muted" id="invGainLabel">Unrealized P&amp;L</div>
+          </div>
+          <div class="card span-4">
+            <div class="card-label">Modified Dietz Return (YTD)</div>
+            <div class="kpi-value mono" id="invDietz">0.00%</div>
+            <div class="muted" id="invDecompLabel">Add holdings &amp; YTD baseline below</div>
+          </div>
+          <div class="card span-4">
+            <div class="card-label">Portfolio Watch Alerts</div>
+            <div id="invFlags" style="margin-top:6px;font-size:13px;"></div>
+          </div>
+
+          <div class="card span-7">
+            <div class="card-header">
+              <h2 class="card-title">Holdings</h2>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-sm" id="btnOpenCurvoModal">+ Curvo Portfolio</button>
+                <button class="btn btn-primary btn-sm" id="btnOpenAddHolding">+ Add Holding</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Ticker / Asset</th><th>Class</th><th class="num">Shares</th><th class="num">Price</th><th class="num">Value</th><th class="num">Weight</th><th></th></tr>
+                </thead>
+                <tbody id="holdingsBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card span-5">
+            <div class="card-header">
+              <h2 class="card-title">Asset Allocation</h2>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="allocChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card span-12">
+            <div class="card-header">
+              <h2 class="card-title">Growth projection</h2>
+              <span class="muted">Compound growth simulator (informational, not financial advice)</span>
+            </div>
+            <div class="form-grid-3" style="margin-bottom:14px;">
+              <label class="field">Avg Monthly Contribution (€)
+                <input type="number" id="simMonthly" value="150" step="25" min="0" />
+              </label>
+              <label class="field">Expected Annual Return (%)
+                <input type="number" id="simRate" value="7" step="0.5" min="0" max="20" />
+              </label>
+              <label class="field">Horizon (Years)
+                <input type="number" id="simYears" value="15" step="1" min="1" max="40" />
+              </label>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="projChart"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: TRANSACTIONS LEDGER -->
+      <section class="view" id="view-transactions">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Transactions</h2>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input type="search" id="txSearch" aria-label="Search transactions" placeholder="Search merchant or account…" />
+              <select id="txAcctFilter" aria-label="Filter by account"></select>
+              <select id="txCatFilter" aria-label="Filter by category"></select>
+              <button class="btn btn-sm" id="btnSmartSortLedger" title="Fetch unknown brands/businesses via BE catalog, OpenStreetMap & Wikidata">Sort automatically</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Account / Scope</th>
+                  <th>Merchant / Description</th>
+                  <th>Category</th>
+                  <th>Transfer?</th>
+                  <th class="num">Amount</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="txLedgerBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: Add / Edit Account -->
+  <dialog class="modal" id="accountModal" aria-labelledby="accountModalTitle">
+      <div class="card-header">
+        <h2 class="card-title" id="accountModalTitle">Add Belgian Account</h2>
+        <button class="btn btn-sm" data-close-modal="accountModal">Close</button>
+      </div>
+      <div class="form-grid">
+        <label class="field">Bank Name <input type="text" id="aBank" placeholder="KBC / Belfius / Argenta" /></label>
+        <label class="field">Account Name <input type="text" id="aName" placeholder="Student Checking / Spaarrekening" /></label>
+        <label class="field">Account Type
+          <select id="aType">
+            <option value="Checking">Checking</option>
+            <option value="Savings">Savings / Buffer</option>
+            <option value="Broker Cash">Broker Cash</option>
+          </select>
+        </label>
+        <label class="field">Current Balance (€) <input type="number" id="aBalance" step="0.01" value="0" /></label>
+        <label class="field">Ownership
+          <select id="aOwnership">
+            <option value="personal">Personal (100% mine)</option>
+            <option value="shared">Shared / Joint Account</option>
+          </select>
+        </label>
+        <label class="field" id="aShareWrap">My Share (%)
+          <input type="number" id="aSharePct" min="1" max="100" step="1" value="100" />
+        </label>
+        <label class="field" id="aSharedWithWrap">Shared With (optional)
+          <input type="text" id="aSharedWith" placeholder="e.g. Partner, Roommate" />
+        </label>
+        <label class="field">IBAN (auto-masked; full IBAN enables transfer matching)
+          <input type="text" id="aIban" placeholder="BE68 5390 0754 7034" />
+        </label>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
+        <button class="btn" data-close-modal="accountModal">Cancel</button>
+        <button class="btn btn-primary" id="btnSaveAccount">Save Account</button>
+      </div>
+  </dialog>
+
+  <!-- MODAL: PSD2 / Bank Connect -->
+  <dialog class="modal" id="bankModal" aria-labelledby="bankModalTitle">
+      <div class="card-header">
+        <h2 class="card-title" id="bankModalTitle">Connect Belgian Bank</h2>
+        <button class="btn btn-sm" data-close-modal="bankModal">Close</button>
+      </div>
+      <p class="muted" id="bankModalDesc" style="line-height:1.5;"></p>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
+        <button class="btn" data-close-modal="bankModal">Cancel</button>
+        <button class="btn btn-primary" id="btnConfirmBankConnect">Continue</button>
+      </div>
+  </dialog>
+
+  <!-- MODAL: Add Holding -->
+  <dialog class="modal" id="holdingModal" aria-labelledby="holdingModalTitle">
+      <div class="card-header">
+        <h2 class="card-title" id="holdingModalTitle">Add Investment Holding</h2>
+        <button class="btn btn-sm" data-close-modal="holdingModal">Close</button>
+      </div>
+      <div class="form-grid">
+        <label class="field">Ticker / Name <input type="text" id="hTicker" placeholder="IWDA.AS" /></label>
+        <label class="field">Asset Class
+          <select id="hClass">
+            <option value="Equities">Equities</option>
+            <option value="Bonds">Bonds</option>
+            <option value="Cash">Cash</option>
+            <option value="Alternatives">Alternatives</option>
+          </select>
+        </label>
+        <label class="field">Shares <input type="number" id="hShares" step="0.0001" value="1" /></label>
+        <label class="field">Current Price (€) <input type="number" id="hPrice" step="0.01" value="100" /></label>
+        <label class="field">Avg Cost (€) <input type="number" id="hCost" step="0.01" value="100" /></label>
+        <label class="field">Broker <input type="text" id="hBroker" placeholder="Bolero / DEGIRO / Curvo" /></label>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
+        <button class="btn" data-close-modal="holdingModal">Cancel</button>
+        <button class="btn btn-primary" id="btnSaveHolding">Save Holding</button>
+      </div>
+  </dialog>
+
+  <!-- MODAL: Add Transaction -->
+  <dialog class="modal" id="txModal" aria-labelledby="txModalTitle">
+      <div class="card-header">
+        <h2 class="card-title" id="txModalTitle">Add Transaction</h2>
+        <button class="btn btn-sm" data-close-modal="txModal">Close</button>
+      </div>
+      <div class="form-grid">
+        <div class="entry-kind"><label><input type="radio" name="kind" id="expense" checked> Expense</label><label><input type="radio" name="kind" id="income"> Income</label></div>
+        <label class="field">Date <input type="date" id="tDate" required /></label>
+        <label class="field">Amount (€) <input type="number" inputmode="decimal" min="0.01" required id="tAmount" step="0.01" placeholder="0.00" /></label>
+        <label class="field">Merchant <input type="text" id="tMerchant" required placeholder="Colruyt / Student Paycheck" /></label>
+        <label class="field">Category <select id="tCategory"></select></label>
+        <label class="field" style="grid-column:span 2;">Account / Ownership <select id="tAccount"></select></label>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
+        <button class="btn" data-close-modal="txModal">Cancel</button>
+        <button class="btn btn-primary" id="btnSaveTx">Add Transaction</button>
+      </div>
+  </dialog>
+
+  <!-- MODAL: Curvo Portfolio Quick Add / Monthly Update -->
+  <dialog class="modal" id="curvoModal" aria-labelledby="curvoModalTitle">
+      <div class="card-header">
+        <h2 class="card-title" id="curvoModalTitle">Curvo Portfolio (NNEK)</h2>
+        <button class="btn btn-sm" data-close-modal="curvoModal">Close</button>
+      </div>
+      <p class="muted" style="margin-top:0;line-height:1.5;">
+        Curvo is an app-only Belgian index manager (no PSD2 bank API). Pick your Curvo profile and enter your total deposits and current value from the Curvo app — mixed profiles are automatically split into Equities &amp; Bonds for accurate allocation tracking.
+      </p>
+      <div class="form-grid">
+        <label class="field" style="grid-column:span 2;">Curvo Portfolio Profile
+          <select id="cProfile">
+            <option value="Growth|100|0">Growth (100% Equities)</option>
+            <option value="Energetic|70|30">Energetic (70% Equities / 30% Bonds)</option>
+            <option value="Smooth|50|50">Smooth (50% Equities / 50% Bonds)</option>
+            <option value="Calm|30|70">Calm (30% Equities / 70% Bonds)</option>
+            <option value="Protective|15|85">Protective (15% Equities / 85% Bonds)</option>
+          </select>
+        </label>
+        <label class="field">Total Deposited (€)
+          <input type="number" id="cDeposited" step="0.01" min="0" value="0" />
+        </label>
+        <label class="field">Current Value in Curvo App (€)
+          <input type="number" id="cCurrentVal" step="0.01" min="0" value="0" />
+        </label>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
+        <button class="btn" data-close-modal="curvoModal">Cancel</button>
+        <button class="btn btn-primary" id="btnSaveCurvo">Save / Update Curvo</button>
+      </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status"></div>
+</body>
+</html>

@@ -1,0 +1,532 @@
+/**
+ * Koffers Intelligent Merchant, Brand & Market Categorizer (Belgium / EU)
+ *
+ * 4-Tier Classification Pipeline:
+ *   Tier 1: User's personal custom rules (highest priority)
+ *   Tier 2: Bank descriptor cleaner + 200+ Belgian/EU brand, market & MCC catalog
+ *   Tier 3: Cloudflare KV shared merchant cache (instant repeat lookups)
+ *   Tier 4: Live external lookup for unknown local businesses & brands:
+ *           (a) OpenStreetMap Nominatim (Belgium-biased shop/amenity/brand tags)
+ *           (b) Wikidata Entity Search (international brands, SaaS, retailers)
+ *           (c) Optional Cloudflare Workers AI binding (if `env.AI` is configured)
+ *
+ * Privacy Guard:
+ *   Strips IBANs, card digits, dates, amounts, and payment codes before any
+ *   external lookup, and never sends personal P2P transfer names externally.
+ */
+
+export const VALID_CATEGORIES = [
+  "Student Paycheck",
+  "Allowance / Support",
+  "Kot / Housing",
+  "Utilities & Telecom",
+  "Groceries",
+  "Transportation",
+  "Dining & Cafés",
+  "Study & Books",
+  "Shopping",
+  "Subscriptions",
+  "Healthcare",
+  "Travel",
+  "Savings & Investing",
+  "Internal Transfer"
+];
+
+// Comprehensive Belgian & European brand/business/market catalog
+// Sorted by specificity; checked against normalized, noise-stripped descriptors.
+export const BELGIAN_BRAND_CATALOG = [
+  // --- GROCERIES & MARKETS ---
+  {
+    category: "Groceries", keywords: [
+      "delhaize", "ad delhaize", "proxy delhaize", "shop & go", "shop&go",
+      "colruyt", "okay", "bio-planet", "bioplanet", "collect&go", "collect and go", "spar",
+      "carrefour", "carrefour market", "carrefour express", "carrefour hyper",
+      "albert heijn", "ah to go", "lidl", "aldi", "intermarche", "intermarché",
+      "match", "smatch", "cora", "alvo", "louis delhaize", "makro",
+      "picard", "farm", "färm", "sequoia", "barn bio", "the barn", "rob gourmets",
+      "kazidomi", "crisp", "hellofresh", "too good to go", "tgtg", "gorillas", "getir",
+      "boulangerie", "bakkerij", "patisserie", "boucherie", "slagerij", "poissonnerie",
+      "viswinkel", "fromagerie", "kaaswinkel", "primeur", "groenten", "fruitwinkel",
+      "epicerie", "épicerie", "supermarche", "supermarché", "supermarkt", "voeding",
+      "alimentation", "night shop", "nightshop", "mini market", "minimarket",
+      "marche", "marché", "markt", "bioshop", "biowinkel", "organic market",
+      "kam yuen", "jin long", "tagawa", "shilla", "freshmed", "fresh med", "exotic market"
+    ]
+  },
+
+  // --- DINING, CAFÉS & TAKEAWAY ---
+  {
+    category: "Dining & Cafés", keywords: [
+      "exki", "panos", "paul ", "le pain quotidien", "pain quotidien",
+      "quick", "mcdonald", "mcdo", "burger king", "kfc", "five guys", "hector chicken",
+      "domino", "pizza hut", "pizzahut", "deliveroo", "uber eats", "ubereats",
+      "takeaway", "thuisbezorgd", "just eat", "wolt",
+      "starbucks", "pret a manger", "pret à manger", "coffee company", "or coffee",
+      "mok coffee", "kaffabar", "buddys", "corica", "belga", "cafe belga",
+      "bavet", "ellis gourmet", "ellis burger", "manhattn", "black and white burger",
+      "otacos", "o'tacos", "tacos", "kebab", "durum", "dürüm", "pita", "shoarma",
+      "frituur", "friterie", "fritkot", "maison antoine", "frit flagey",
+      "sushi", "makisu", "poke", "poké", "hawaiian poke", "wok", "ramen", "noodle",
+      "brasserie", "bistro", "bistrot", "trattoria", "osteria", "pizzeria", "restaurant",
+      "resto", "resto u", "alma ", "cantine", "taverne", "eetcafe", "eetcafé",
+      "cafe", "café", "koffie", "bar ", "pub ", "guinguette", "taproom", "brewery",
+      "chocolatier", "neuhaus", "leonidas", "galler", "marcolini", "glacier", "gelato", "ijssalon",
+      "dunkin", "waffle", "gaufre", "creperie", "crêperie", "sandwich", "broodjes"
+    ]
+  },
+
+  // --- TRANSPORTATION & MOBILITY ---
+  {
+    category: "Transportation", keywords: [
+      "nmbs", "sncb", "stib", "mivb", "de lijn", "delijn", "tec ", "infotec",
+      "villo", "velo antwerpen", "blue-bike", "bluebike", "swapfiets",
+      "dott", "lime", "tier ", "voi ", "bird ", "bolt", "uber", "heetch", "taxis verts",
+      "poppy", "cambio", "miles mobility", "getaround", "sixt", "hertz", "europcar",
+      "flixbus", "blablacar", "eurostar", "thalys", "ouigo", "ns ", "sncf", "db bahn",
+      "interparking", "q-park", "qpark", "indigo park", "4411", "seety", "parking", "parkeer",
+      "totalenergies", "total ", "shell", "q8", "esso", "texaco", "dats 24", "dats24",
+      "lukoil", "gabriels", "gabriëls", "octa+", "tinq", "fastned", "allego", "ionity", "tesla supercharger",
+      "auto5", "carglass", "mister auto", "decathlon velo"
+    ]
+  },
+
+  // --- UTILITIES & TELECOM ---
+  {
+    category: "Utilities & Telecom", keywords: [
+      "proximus", "scarlet", "mobile vikings", "viking", "telenet", "base ", "orange belgium",
+      "orange be", "hey telecom", "hey!", "voo ", "edpnet", "digi belgium", "lycamobile", "jim mobile",
+      "engie", "electrabel", "luminus", "eneco", "mega ", "bolt energie", "octa+ energie",
+      "totalenergies power", "lampiris", "essent", "elegant ", "cociter", "ecopower",
+      "vivaqua", "swde", "farys", "de watergroep", "water-link", "pidpa", "inbw",
+      "sibelga", "fluvius", "ores", "resa", "elia", "bpost", "postnl", "mondial relay", "dpd"
+    ]
+  },
+
+  // --- KOT / HOUSING ---
+  {
+    category: "Kot / Housing", keywords: [
+      "loyer", "huur", "kot", "upkot", "xior", "brik", "kots", "studentenkamers",
+      "syndic", "immoweb", "century 21", "era immo", "trevi", "caution", "waarborg",
+      "assurance habitation", "brandverzekering", "ethias", "ag insurance", "axa", "baloise", "kbc verzekeringen", "flora "
+    ]
+  },
+
+  // --- STUDY & BOOKS ---
+  {
+    category: "Study & Books", keywords: [
+      "standaard boekhandel", "fnac", "club ", "filigranes", "waterstones", "tropismes",
+      "acco", "story-scientia", "presses universitaires", "pub ulb", "duc ",
+      "copycenter", "copy center", "mister copy", "mr copy", "print", "repro", "papeterie", "ava ",
+      "ulb", "vub", "uclouvain", "ku leuven", "kuleuven", "ugent", "uantwerpen", "uliege", "unamur",
+      "umons", "uhasselt", "usaintlouis", "ephec", "ichec", "odisee", "hogent", "artevelde", "thomas more", "kdg",
+      "minerval", "studiegeld", "tuition", "inscription", "inschrijving",
+      "coursera", "udemy", "edx", "brilliant.org", "datacamp", "overleaf", "notion",
+      "openai", "chatgpt", "anthropic", "claude.ai", "perplexity", "github", "jetbrains", "figma", "wolfram"
+    ]
+  },
+
+  // --- SUBSCRIPTIONS & DIGITAL ---
+  {
+    category: "Subscriptions", keywords: [
+      "spotify", "netflix", "disney+", "disney plus", "apple.com/bill", "itunes", "icloud",
+      "google one", "google storage", "google play", "youtube", "amazon prime", "prime video",
+      "hbo", "max.com", "streamz", "vtm go", "play more", "dazn", "eleven sports", "crunchyroll",
+      "basic-fit", "basic fit", "jims", "aspria", "david lloyd", "stadium", "climb up", "arkose", "petite ile",
+      "microsoft 365", "office 365", "adobe", "canva", "dropbox", "nordvpn", "proton", "1password", "bitwarden",
+      "duolingo", "strava", "headspace", "calm", "audible", "kindle unlimited",
+      "playstation", "sony interactive", "steam", "steampowered", "xbox", "nintendo", "twitch", "patreon", "substack",
+      "de tijd", "l'echo", "le soir", "la libre", "de standaard", "de morgen", "hln", "nieuwsblad", "knack", "economist", "nytimes"
+    ]
+  },
+
+  // --- SHOPPING & RETAIL ---
+  {
+    category: "Shopping", keywords: [
+      "coolblue", "bol.com", "bol ", "amazon", "amzn", "mediamarkt", "media markt",
+      "vanden borre", "vandenborre", "krefel", "krëfel", "alternate", "megekko", "ldlc", "apple store",
+      "ikea", "action", "hema", "zeeman", "wibra", "blokker", "casa ", "jysk", "kwantum", "leen bakker",
+      "brico", "gamma", "hubo", "leroy merlin", "aveve", "dille & kamille", "flying tiger", "soeur",
+      "decathlon", "a.s.adventure", "as adventure", "intersport", "sport direct", "sports direct",
+      "zara", "h&m", "hennes", "uniqlo", "bershka", "pull&bear", "pull and bear", "stradivarius",
+      "mango", "primark", "c&a", "jbc", "e5 mode", "veritas", "cos ", "arket", "weekday", "massimo dutti",
+      "zalando", "vinted", "asos", "shein", "temu", "aliexpress", "about you",
+      "nike", "adidas", "courir", "foot locker", "jd sports", "snipes", "torfs", "brantano",
+      "inno", "galeria inno", "rituals", "ici paris xl", "sephora", "yves rocher", "lush", "sostrene grene",
+      "di ", "kruidvat", "hema"
+    ]
+  },
+
+  // --- HEALTHCARE & PHARMACY ---
+  {
+    category: "Healthcare", keywords: [
+      "pharmacie", "apotheek", "multipharma", "lloydspharma", "medi-market", "medimarket",
+      "newpharma", "farmaline", "benu", "holland & barrett",
+      "mutualite", "mutualité", "mutualiteit", "christelijke mutualiteit", "cm ", "solidaris",
+      "partenamut", "helan", "mc ", "neutre", "liberale mutualiteit", "hziv", "caami",
+      "dokter", "medecin", "médecin", "dr ", "dr.", "dentiste", "tandarts", "orthodont",
+      "hopital", "hôpital", "ziekenhuis", "uz ", "chu ", "clinique", "kliniek", "erasme", "saint-luc", "brugmann", "chirec",
+      "kine", "kiné", "physio", "osteo", "ostéo", "psy", "laboratoire", "labo ",
+      "opticien", "pearle", "hans anders", "grandoptical", "ace & tate"
+    ]
+  },
+
+  // --- TRAVEL & ACCOMMODATION ---
+  {
+    category: "Travel", keywords: [
+      "booking.com", "airbnb", "hostelworld", "expedia", "hotels.com", "agoda", "trivago",
+      "brussels airlines", "ryanair", "easyjet", "vueling", "transavia", "wizz air", "tui fly",
+      "lufthansa", "klm", "air france", "british airways", "iberia", "tap ", "swiss ",
+      "hotel", "hôtel", "hostel", "auberge", "ibis", "novotel", "meininger", "a&o ", "generator ",
+      "brussels airport", "charleroi airport", "zaventem", "duty free", "sunweb", "neckermann"
+    ]
+  },
+
+  // --- SAVINGS & INVESTING ---
+  {
+    category: "Savings & Investing", keywords: [
+      "bolero", "degiro", "curvo", "keytrade", "saxo", "medirect", "trade republic",
+      "interactive brokers", "ibkr", "bux", "re=bel", "rebel", "lynx", "etoro", "trading 212",
+      "yongo", "pensioensparen", "epargne-pension", "épargne-pension", "etf", "vanguard", "ishares", "kraken", "coinbase", "bitvavo"
+    ]
+  },
+
+  // --- INTERNAL TRANSFERS ---
+  {
+    category: "Internal Transfer", keywords: [
+      "spaarrekening", "compte epargne", "compte épargne", "epargne", "épargne",
+      "eigen rekening", "compte propre", "own account", "virement interne", "overdracht eigen",
+      "revolut", "wise", "n26", "belfius spaar", "argenta spaar", "kbc spaar", "ing spaar", "keypack"
+    ]
+  },
+
+  // --- STUDENT PAYCHECK ---
+  {
+    category: "Student Paycheck", keywords: [
+      "interim", "randstad", "adecco", "manpower", "synergie", "accent jobs", "tempo-team",
+      "start people", "nowjobs", "student.be", "young talents", "konvert", "unique ", "asap ",
+      "salaire", "loon", "wedde", "bezoldiging", "remuneration", "rémunération", "payroll",
+      "sd worx", "securex", "partena", "liantis", "acerta", "group s", "attentia", "jobstudent"
+    ]
+  },
+
+  // --- ALLOWANCE / SUPPORT ---
+  {
+    category: "Allowance / Support", keywords: [
+      "allocation", "allocations familiales", "famiris", "famiwal", "groeipakket", "kindergeld",
+      "bourse", "studietoelage", "studiebeurs", "cpas", "ocmw", "loyer parents", "argent de poche", "zakgeld"
+    ]
+  }
+];
+
+// Standard ISO 18245 Merchant Category Code (MCC) mapping (used when PSD2 bank provides MCC)
+const MCC_TO_CATEGORY = {
+  "5411": "Groceries", "5422": "Groceries", "5441": "Groceries", "5451": "Groceries", "5462": "Groceries", "5499": "Groceries",
+  "5811": "Dining & Cafés", "5812": "Dining & Cafés", "5813": "Dining & Cafés", "5814": "Dining & Cafés",
+  "4111": "Transportation", "4112": "Transportation", "4121": "Transportation", "4131": "Transportation", "5541": "Transportation", "5542": "Transportation", "7523": "Transportation",
+  "4812": "Utilities & Telecom", "4814": "Utilities & Telecom", "4816": "Utilities & Telecom", "4899": "Utilities & Telecom", "4900": "Utilities & Telecom",
+  "5942": "Study & Books", "5943": "Study & Books", "8220": "Study & Books", "8299": "Study & Books",
+  "5912": "Healthcare", "8011": "Healthcare", "8021": "Healthcare", "8062": "Healthcare", "8099": "Healthcare",
+  "4511": "Travel", "7011": "Travel", "4722": "Travel",
+  "5311": "Shopping", "5651": "Shopping", "5691": "Shopping", "5712": "Shopping", "5732": "Shopping", "5941": "Shopping",
+  "7997": "Subscriptions", "5815": "Subscriptions", "5816": "Subscriptions", "5817": "Subscriptions", "5818": "Subscriptions",
+  "6211": "Savings & Investing", "6513": "Kot / Housing"
+};
+
+/**
+ * Strips Belgian/EU bank statement noise so raw descriptors like
+ * "BCMC * SUMUP * DELHAIZE ETTERBEEK 1040 BE 19/12" become "delhaize".
+ */
+export function cleanBankDescriptor(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+
+  // Remove IBANs, card numbers, long reference codes, dates, euro amounts
+  s = s
+    .replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{10,28}\b/gi, " ")
+    .replace(/\b\d{2}[\/\-.]\d{2}(?:[\/\-.]\d{2,4})?\b/g, " ")
+    .replace(/\b\d{4,}\b/g, " ")
+    .replace(/€\s?[\d.,]+/g, " ");
+
+  // Remove common Belgian/European payment network prefixes
+  const noisePrefixes = [
+    /^(?:paiement|betaling|achat|aankoop|domiciliation|domiciliëring|virement|overschrijving|retrait|opname)\s+/gi,
+    /^(?:bancontact|bcmc|maestro|visa|mastercard|apple pay|google pay|payconiq|wero|sepa|instant)\s*[:\-*]?\s*/gi,
+    /^(?:sumup|zettle|izettle|sq|square|ccv|worldline|adyen|mollie|stripe|paypal|buckaroo|klarna)\s*\*?\s*/gi,
+    /^(?:pos|tpe|terminal|card|kaart|cb|mr|mme|nv|sa|bv|bvba|srl|sprl|asbl|vzw)\s+/gi
+  ];
+  for (let pass = 0; pass < 3; pass++) {
+    for (const rx of noisePrefixes) {
+      s = s.replace(rx, "");
+    }
+  }
+
+  // Remove Belgian legal suffixes & trailing city/country noise for cleaner lookups
+  s = s
+    .replace(/\b(sa|nv|bv|bvba|srl|sprl|asbl|vzw|scrl|cvba|gmbh|ltd|sarl)\b/gi, " ")
+    .replace(/\b(belgium|belgique|belgie|belgië|be|brussels|bruxelles|brussel|etterbeek|ixelles|elsene|uccle|ukkel|schaerbeek|anderlecht|woluwe|auderghem|watermael|gent|gand|antwerpen|anvers|leuven|louvain|namur|namen|liege|liège|luik|mons|charleroi|brugge|hasselt|mechelen|kortrijk|wavre|lln|louvain-la-neuve)\b/gi, " ")
+    .replace(/[*#|_/\\]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return s;
+}
+
+/**
+ * Checks if a descriptor looks like a private individual P2P transfer
+ * (so we never query external APIs with a friend's/landlord's personal name).
+ */
+function looksLikePrivateTransfer(raw, cleaned) {
+  const lower = String(raw || "").toLowerCase();
+  if (/\b(payconiq|wero|tikkie|tricount|splitwise|virement de|overschrijving van)\b/.test(lower)) {
+    return true;
+  }
+  if (!cleaned || cleaned.length < 3 || cleaned.length > 60) return true;
+  return false;
+}
+
+/**
+ * Tier 1 + Tier 2 deterministic matching (runs instantaneously, offline-safe).
+ */
+export function classifyLocal({ merchant, amount = 0, mcc = "", userRules = [] }) {
+  const rawLower = String(merchant || "").toLowerCase();
+  const cleaned = cleanBankDescriptor(merchant);
+  const cleanLower = cleaned.toLowerCase();
+
+  // Tier 1: User-defined custom rules (exact priority)
+  for (const r of userRules) {
+    const kw = String(r.keyword || "").trim().toLowerCase();
+    if (!kw || !r.category) continue;
+    if (rawLower.includes(kw) || cleanLower.includes(kw)) {
+      return {
+        category: r.category,
+        confidence: 1.0,
+        source: "user_rule",
+        cleanName: cleaned || merchant,
+        matchedKeyword: r.keyword
+      };
+    }
+  }
+
+  // Tier 2a: MCC code if provided by PSD2 bank
+  const mccStr = String(mcc || "").trim();
+  if (mccStr && MCC_TO_CATEGORY[mccStr]) {
+    return {
+      category: MCC_TO_CATEGORY[mccStr],
+      confidence: 0.92,
+      source: "mcc",
+      cleanName: cleaned || merchant,
+      matchedKeyword: `MCC ${mccStr}`
+    };
+  }
+
+  // Tier 2b: Comprehensive Belgian & European brand/market catalog
+  for (const group of BELGIAN_BRAND_CATALOG) {
+    for (const kw of group.keywords) {
+      if (rawLower.includes(kw) || cleanLower.includes(kw)) {
+        // Avoid classifying positive salary transfers as shopping/etc. unless explicit
+        if (amount > 0 && !["Student Paycheck", "Allowance / Support", "Internal Transfer", "Savings & Investing"].includes(group.category)) {
+          continue;
+        }
+        return {
+          category: group.category,
+          confidence: 0.95,
+          source: "be_brand_catalog",
+          cleanName: cleaned || merchant,
+          matchedKeyword: kw.trim()
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+// Map OpenStreetMap Nominatim class/type/extratags to Koffers categories
+function mapOsmResultToCategory(place) {
+  const cls = String(place.class || place.category || "").toLowerCase();
+  const type = String(place.type || "").toLowerCase();
+  const tags = place.extratags || {};
+  const shop = String(tags.shop || (cls === "shop" ? type : "")).toLowerCase();
+  const amenity = String(tags.amenity || (cls === "amenity" ? type : "")).toLowerCase();
+  const leisure = String(tags.leisure || (cls === "leisure" ? type : "")).toLowerCase();
+  const tourism = String(tags.tourism || (cls === "tourism" ? type : "")).toLowerCase();
+
+  if (["supermarket", "convenience", "greengrocer", "bakery", "butcher", "deli", "cheese", "seafood", "organic", "health_food", "farm", "general", "grocery", "pastry", "confectionery"].includes(shop) || amenity === "marketplace") {
+    return "Groceries";
+  }
+  if (["restaurant", "cafe", "fast_food", "bar", "pub", "biergarten", "ice_cream", "food_court", "nightclub"].includes(amenity) || ["coffee", "tea", "chocolate", "wine", "alcohol", "beverages"].includes(shop)) {
+    return "Dining & Cafés";
+  }
+  if (["pharmacy", "doctors", "dentist", "clinic", "hospital", "veterinary"].includes(amenity) || ["chemist", "optician", "medical_supply", "hearing_aids"].includes(shop)) {
+    return "Healthcare";
+  }
+  if (["fuel", "charging_station", "parking", "bicycle_rental", "car_rental", "car_sharing", "bus_station", "taxi"].includes(amenity) || cls === "railway" || cls === "public_transport" || ["bicycle", "car", "car_repair", "tyres"].includes(shop)) {
+    return "Transportation";
+  }
+  if (["books", "stationery", "copyshop", "newsagent"].includes(shop) || ["university", "college", "school", "library"].includes(amenity)) {
+    return "Study & Books";
+  }
+  if (["fitness_centre", "sports_centre", "swimming_pool", "climbing"].includes(leisure) || ["cinema", "theatre"].includes(amenity)) {
+    return "Subscriptions";
+  }
+  if (["hotel", "hostel", "motel", "guest_house", "apartment", "camp_site"].includes(tourism) || shop === "travel_agency") {
+    return "Travel";
+  }
+  if (shop) {
+    return "Shopping";
+  }
+  return null;
+}
+
+async function lookupOpenStreetMapBE(cleanName) {
+  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=be&extratags=1&limit=3&q=${encodeURIComponent(cleanName)}`;
+  const resp = await fetch(url, {
+    headers: {
+      "User-Agent": "KoffersPersonalFinance/2.1 (Cloudflare-Worker)",
+      "Accept-Language": "fr,nl,en"
+    }
+  });
+  if (!resp.ok) return null;
+  const results = await resp.json();
+  if (!Array.isArray(results) || results.length === 0) return null;
+
+  for (const place of results) {
+    const cat = mapOsmResultToCategory(place);
+    if (cat) {
+      return {
+        category: cat,
+        confidence: 0.85,
+        source: "osm_belgium",
+        cleanName,
+        matchedKeyword: cleanName.toLowerCase(),
+        detail: `${place.type || place.class} (${place.display_name?.split(",")[0] || cleanName})`
+      };
+    }
+  }
+  return null;
+}
+
+// Map Wikidata entity descriptions to Koffers categories
+function mapDescriptionToCategory(desc) {
+  const d = String(desc || "").toLowerCase();
+  if (!d) return null;
+  if (/(supermarket|grocery|hypermarket|food retailer|bakery|organic food|discount store chain)/.test(d)) return "Groceries";
+  if (/(restaurant|fast food|coffeehouse|coffee shop|cafe|café|food delivery|brewery|chocolate|bakery chain)/.test(d)) return "Dining & Cafés";
+  if (/(railway|public transport|transit|airline|carsharing|ride-hailing|bike-sharing|gas station|fuel|petrol|bus operator)/.test(d)) return "Transportation";
+  if (/(telecommunications|mobile network|internet service|electricity|energy company|utility|postal service)/.test(d)) return "Utilities & Telecom";
+  if (/(streaming|subscription|fitness|gym|newspaper|music service|video game|cloud storage|vpn)/.test(d)) return "Subscriptions";
+  if (/(pharmacy|drugstore|hospital|healthcare|health insurance|optical|clinic)/.test(d)) return "Healthcare";
+  if (/(university|college|bookstore|publisher|educational|e-learning|software company|artificial intelligence)/.test(d)) return "Study & Books";
+  if (/(hotel|hostel|airline|travel agency|booking|hospitality)/.test(d)) return "Travel";
+  if (/(broker|brokerage|investment|stockbroker|asset management|cryptocurrency exchange)/.test(d)) return "Savings & Investing";
+  if (/(retailer|clothing|fashion|department store|e-commerce|electronics store|furniture|sporting goods|cosmetics|shoe)/.test(d)) return "Shopping";
+  return null;
+}
+
+async function lookupWikidataBrand(cleanName) {
+  const url = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(cleanName)}&language=en&format=json&limit=3`;
+  const resp = await fetch(url, {
+    headers: { "User-Agent": "KoffersPersonalFinance/2.1 (Cloudflare-Worker)" }
+  });
+  if (!resp.ok) return null;
+  const data = await resp.json();
+  const entities = data?.search || [];
+  for (const ent of entities) {
+    const cat = mapDescriptionToCategory(`${ent.label || ""} ${ent.description || ""}`);
+    if (cat) {
+      return {
+        category: cat,
+        confidence: 0.82,
+        source: "wikidata",
+        cleanName,
+        matchedKeyword: cleanName.toLowerCase(),
+        detail: `${ent.label}: ${ent.description || ""}`
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Full 4-tier classification for a single transaction or merchant test query.
+ */
+export async function classifyMerchantIntelligent(item, env, userRules = [], { allowExternal = true } = {}) {
+  const merchant = String(item.merchant || "").trim();
+  const amount = Number(item.amount) || 0;
+  const mcc = item.mcc || "";
+
+  // Tier 1 & Tier 2: Local rules + MCC + 200+ Belgian/EU brand dictionary
+  const local = classifyLocal({ merchant, amount, mcc, userRules });
+  if (local) return local;
+
+  const cleanName = cleanBankDescriptor(merchant);
+  const cacheKey = cleanName ? `brand_cache:${cleanName.toLowerCase()}` : null;
+
+  // Tier 3: Cloudflare KV shared merchant cache
+  if (cacheKey && env.KOFFERS_VAULT) {
+    try {
+      const cached = await env.KOFFERS_VAULT.get(cacheKey, { type: "json" });
+      if (cached && cached.category && VALID_CATEGORIES.includes(cached.category)) {
+        return { ...cached, source: `${cached.source} (cached)` };
+      }
+    } catch (_) { }
+  }
+
+  // Tier 4: Live external lookup (OpenStreetMap Belgium -> Wikidata -> optional Workers AI)
+  if (allowExternal && cleanName && !looksLikePrivateTransfer(merchant, cleanName)) {
+    let found = null;
+    try {
+      found = await lookupOpenStreetMapBE(cleanName);
+    } catch (_) { }
+
+    if (!found) {
+      try {
+        found = await lookupWikidataBrand(cleanName);
+      } catch (_) { }
+    }
+
+    // Optional Cloudflare Workers AI fallback if user adds `"ai": { "binding": "AI" }` to wrangler.jsonc
+    if (!found && env.AI) {
+      try {
+        const aiRes = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fp8-fast", {
+          messages: [
+            {
+              role: "system",
+              content: `Classify a Belgian bank transaction merchant into exactly ONE of these categories: ${VALID_CATEGORIES.join(", ")}. Reply with ONLY the exact category name.`
+            },
+            { role: "user", content: `Merchant: "${cleanName}", Amount: ${amount} EUR` }
+          ]
+        });
+        const guess = String(aiRes?.response || "").trim();
+        const exact = VALID_CATEGORIES.find((c) => c.toLowerCase() === guess.toLowerCase());
+        if (exact) {
+          found = {
+            category: exact,
+            confidence: 0.78,
+            source: "workers_ai",
+            cleanName,
+            matchedKeyword: cleanName.toLowerCase()
+          };
+        }
+      } catch (_) { }
+    }
+
+    if (found) {
+      if (cacheKey && env.KOFFERS_VAULT) {
+        try {
+          await env.KOFFERS_VAULT.put(cacheKey, JSON.stringify(found), { expirationTtl: 60 * 60 * 24 * 30 });
+        } catch (_) { }
+      }
+      return found;
+    }
+  }
+
+  // Safe fallback
+  return {
+    category: amount > 0 ? "Student Paycheck" : "Shopping",
+    confidence: 0.25,
+    source: "fallback",
+    cleanName: cleanName || merchant,
+    matchedKeyword: null
+  };
+}
