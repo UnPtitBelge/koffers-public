@@ -6,10 +6,10 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>Koffers — Personal Finance &amp; Portfolio</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=account-1" />
+  <link rel="stylesheet" href="/styles.css?v=passphrase-1" />
   <script src="/vendor/chart.umd.min.js" defer></script>
-  <script src="/fr.js?v=account-1" defer></script>
-  <script src="/app.js?v=account-1" defer></script>
+  <script src="/fr.js?v=passphrase-1" defer></script>
+  <script src="/app.js?v=passphrase-1" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -769,15 +769,19 @@
     <form id="vaultForm">
       <h2 class="card-title" id="vaultDialogTitle"></h2>
       <p class="muted" id="vaultIntro"></p>
-      <label class="field">Vault passphrase
+      <label class="field"><span id="vaultPassLabel"></span>
         <input type="password" id="vaultPass" required />
       </label>
-      <label class="field" data-vault-new>Repeat the passphrase
+      <label class="field" data-vault-modes="change">New passphrase
+        <input type="password" id="vaultNext" autocomplete="new-password" />
+      </label>
+      <label class="field" data-vault-modes="enable change">Repeat the passphrase
         <input type="password" id="vaultRepeat" autocomplete="new-password" />
       </label>
-      <p data-vault-new>Nobody can recover a lost passphrase. Your online copy would then be unreadable.</p>
-      <p class="muted" data-vault-new>This browser keeps a readable copy. Bank connections, and transactions while they are being sorted, still pass through your Worker unencrypted. Cloudflare may keep the earlier readable copy in its recovery history for up to 30 days.</p>
-      <label class="guide-check" data-vault-new><input type="checkbox" id="vaultSaved" /> I downloaded a backup and stored both passphrases safely.</label>
+      <p data-vault-modes="enable change">Nobody can recover a lost passphrase. Your online copy would then be unreadable.</p>
+      <p class="muted" data-vault-modes="change">Your other browsers will ask for the new passphrase. Cloudflare may keep a copy that opens with the old one for up to 30 days. Backup files keep their own passphrase.</p>
+      <p class="muted" data-vault-modes="enable">This browser keeps a readable copy. Bank connections, and transactions while they are being sorted, still pass through your Worker unencrypted. Cloudflare may keep the earlier readable copy in its recovery history for up to 30 days.</p>
+      <label class="guide-check" data-vault-modes="enable change"><input type="checkbox" id="vaultSaved" /> <span id="vaultSavedLabel"></span></label>
       <p id="vaultError" role="alert"></p>
       <div class="entry-actions">
         <button class="btn" type="button" data-close-modal="vaultDialog">Not now</button>

@@ -365,25 +365,87 @@
       : vaultEncrypted() ? L("On. The stored copy can only be read with your passphrase.")
       : L("Off. Your Cloudflare account can read the stored copy.");
     const button = document.getElementById("openVaultDialog");
-    button.hidden = vaultEncrypted() && !locked;
-    button.textContent = locked ? L("Unlock vault") : L("Encrypt online vault");
+    button.textContent = locked ? L("Unlock vault") : vaultEncrypted() ? L("Change passphrase") : L("Encrypt online vault");
   }
+
+  // Returns "changed", "unchanged" or "unconfirmed" once a write was tried.
+  // "short", "same", "wrong" and "unsynced" mean that nothing was sent.
+  async function changeVaultPassphrase(current, next) {
+    [current, next] = [current, next].map(p => p.normalize("NFC"));
+    if (next.length < MIN_VAULT_PASSPHRASE) return "short";
+    if (next === current) return "same";
+    if (syncDirty) await syncVaultToCloud(true);
+    if (!edgeStatus.ok || !edgeStatus.kvEnabled || !vaultEncrypted() || !base || conflict || locked || syncDirty || syncInFlight) return "unsynced";
+    syncInFlight = true;
+    const sent = editNumber;
+    const readOnline = async () => {
+      const res = await fetch("/api/vault", { cache: "no-store" });
+      if (!res.ok) throw new Error("Vault read failed");
+      return res.json();
+    };
+    const finish = async entry => {
+      await rememberVaultKey(entry);
+      syncDirty = sent !== editNumber;
+      persistLocal();
+      setSyncButtonStatus(L("Synced ✓"));
+      return "changed";
+    };
+    try {
+      const online = await readOnline().catch(() => null);
+      const envelope = online?.data?.state;
+      if (online?.revision !== base || envelope?.version !== 3) return "unsynced";
+      // Check the passphrase against the stored copy, not only against this browser's key.
+      try {
+        await openVault(envelope, await deriveVaultKey(current, envelope.salt));
+      } catch {
+        return "wrong";
+      }
+      const entry = await deriveVaultKey(next, toBase64(crypto.getRandomValues(new Uint8Array(16))));
+      try {
+        return await putVault(state, { seal: true, sealWith: entry }) ? await finish(entry) : "unchanged";
+      } catch {
+        // The write may have arrived even when its answer did not. Ask the server which key it holds.
+        const now = await readOnline().catch(() => null);
+        if (!now?.data) return "unconfirmed";
+        if (now.data.state.salt !== entry.salt) return "unchanged";
+        base = now.revision;
+        return await finish(entry);
+      }
+    } finally {
+      syncInFlight = false;
+      if (syncDirty) scheduleCloudSync();
+      renderVaultStatus();
+    }
+  }
+
+  let vaultMode = "enable"; // "enable", "unlock" or "change"
 
   function openVaultDialog() {
     const el = id => document.getElementById(id);
     if (el("vaultDialog").open) return;
-    const unlocking = Boolean(locked);
+    vaultMode = locked ? "unlock" : vaultEncrypted() ? "change" : "enable";
+    const creating = vaultMode === "enable";
     el("vaultForm").reset();
     el("vaultError").textContent = "";
-    el("vaultDialogTitle").textContent = unlocking ? L("Unlock your online vault") : L("Encrypt your online vault");
-    el("vaultIntro").textContent = unlocking
-      ? L("Enter the passphrase you chose. This browser will remember the key, not the passphrase.")
-      : L("Choose a passphrase of at least 12 characters. Several unrelated words work well. You enter it once in each browser.");
-    for (const node of document.querySelectorAll("[data-vault-new]")) node.hidden = unlocking;
-    el("vaultRepeat").required = el("vaultSaved").required = !unlocking;
-    el("vaultPass").minLength = unlocking ? 0 : MIN_VAULT_PASSPHRASE;
-    el("vaultPass").autocomplete = unlocking ? "current-password" : "new-password";
-    el("vaultSubmit").textContent = unlocking ? L("Unlock") : L("Encrypt");
+    const [title, intro, submit] = {
+      unlock: [L("Unlock your online vault"), L("Enter the passphrase you chose. This browser will remember the key, not the passphrase."), L("Unlock")],
+      change: [L("Change your vault passphrase"), L("Your online vault is encrypted again with the new passphrase. Your data does not change."), L("Change")],
+      enable: [L("Encrypt your online vault"), L("Choose a passphrase of at least 12 characters. Several unrelated words work well. You enter it once in each browser."), L("Encrypt")]
+    }[vaultMode];
+    el("vaultDialogTitle").textContent = title;
+    el("vaultIntro").textContent = intro;
+    el("vaultSubmit").textContent = submit;
+    for (const node of document.querySelectorAll("[data-vault-modes]")) {
+      node.hidden = !node.dataset.vaultModes.split(" ").includes(vaultMode);
+    }
+    el("vaultPassLabel").textContent = vaultMode === "change" ? L("Current passphrase") : L("Vault passphrase");
+    el("vaultSavedLabel").textContent = creating
+      ? L("I downloaded a backup and stored both passphrases safely.") : L("I stored the new passphrase safely.");
+    el("vaultNext").required = vaultMode === "change";
+    el("vaultRepeat").required = el("vaultSaved").required = vaultMode !== "unlock";
+    el("vaultPass").minLength = creating ? MIN_VAULT_PASSPHRASE : 0;
+    el("vaultNext").minLength = MIN_VAULT_PASSPHRASE;
+    el("vaultPass").autocomplete = creating ? "new-password" : "current-password";
     el("vaultDialog").showModal();
     el("vaultPass").focus();
   }
@@ -391,21 +453,31 @@
   async function submitVaultDialog(event) {
     event.preventDefault();
     const el = id => document.getElementById(id);
-    const unlocking = Boolean(locked), passphrase = el("vaultPass").value;
-    if (!unlocking && passphrase !== el("vaultRepeat").value) {
+    const mode = vaultMode, passphrase = el("vaultPass").value, next = el("vaultNext").value;
+    if (mode !== "unlock" && (mode === "change" ? next : passphrase) !== el("vaultRepeat").value) {
       el("vaultError").textContent = L("The two passphrases differ.");
       return;
     }
     el("vaultSubmit").disabled = true;
     el("vaultError").textContent = L("Working…");
     try {
-      const done = unlocking ? await unlockVault(passphrase) : await enableVault(passphrase);
-      el("vaultError").textContent = done ? "" : unlocking ? L("Wrong passphrase.")
-        : L("Encryption could not be turned on. Sync your vault, then try again.");
-      if (!done) return;
+      let error;
+      if (mode === "unlock") error = await unlockVault(passphrase) ? "" : L("Wrong passphrase.");
+      else if (mode === "enable") error = await enableVault(passphrase) ? "" : L("Encryption could not be turned on. Sync your vault, then try again.");
+      else error = {
+        changed: "",
+        short: L("Use at least 12 characters."),
+        same: L("The new passphrase is the same as the current one."),
+        wrong: L("Wrong passphrase."),
+        unsynced: L("Nothing changed. Sync your vault, then try again."),
+        unchanged: L("Nothing changed. Your current passphrase still works. Try again."),
+        unconfirmed: L("The change was not confirmed. Keep both passphrases. Once you are back online, Koffers asks for the new one only if the change went through.")
+      }[await changeVaultPassphrase(passphrase, next)];
+      el("vaultError").textContent = error;
+      if (error) return;
       el("vaultDialog").close();
       el("vaultForm").reset();
-      showToast(unlocking ? L("Online vault unlocked.") : L("Online vault encrypted."));
+      showToast({ unlock: L("Online vault unlocked."), enable: L("Online vault encrypted."), change: L("Passphrase changed. Your other browsers will ask for it.") }[mode]);
     } finally {
       el("vaultSubmit").disabled = false;
     }
@@ -498,9 +570,9 @@
     return true;
   }
 
-  async function putVault(snapshot, { reset = false, keepalive = false, seal = vaultEncrypted() } = {}) {
-    if (seal && !vaultKey) throw new Error("Vault locked");
-    const body = JSON.stringify(seal ? await sealVault(snapshot, vaultKey) : snapshot);
+  async function putVault(snapshot, { reset = false, keepalive = false, seal = vaultEncrypted(), sealWith = vaultKey } = {}) {
+    if (seal && !sealWith) throw new Error("Vault locked");
+    const body = JSON.stringify(seal ? await sealVault(snapshot, sealWith) : snapshot);
     const headers = { "Content-Type": "application/json", "If-Match": '"' + base + '"' };
     if (reset) headers["X-Vault-Reset"] = "1";
     const res = await fetch("/api/vault", {
