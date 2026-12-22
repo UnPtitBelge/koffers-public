@@ -123,6 +123,10 @@ export async function verifyCloudflareAccess(request, env) {
   const requireAccess = String(env.REQUIRE_CF_ACCESS || "true").toLowerCase() !== "false";
 
   if (!requireAccess) {
+    // Never serve a vault to the internet because of one wrong setting.
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(request.url).hostname)) {
+      return { ok: false, status: 503, mode: "misconfigured", error: "REQUIRE_CF_ACCESS=false only works on localhost." };
+    }
     return { ok: true, email: "local-dev@koffers.local", mode: "dev-bypass" };
   }
 

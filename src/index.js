@@ -154,6 +154,7 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
           await env.KOFFERS_VAULT.put(`eb_state:${state}`, auth.email, { expirationTtl: 900 });
         }
         const authResp = await startBankAuth(env, { aspspName, state, validDays: 90 });
+        if (!/^https:\/\//i.test(authResp.url)) throw new Error("Invalid bank authorization address.");
         return jsonResponse({ ok: true, url: authResp.url, state });
       } catch (err) {
         return jsonResponse({ error: err.message }, err.status || 502);
@@ -168,15 +169,14 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
       const state = url.searchParams.get("state");
       const errParam = url.searchParams.get("error");
       if (errParam || !code) {
-        return Response.redirect(`${url.origin}/?bank_error=${encodeURIComponent(errParam || "missing_code")}`, 302);
+        return Response.redirect(`${url.origin}/?bank_error=${errParam ? "refused" : "missing_code"}`, 302);
       }
-      if (env.KOFFERS_VAULT && state) {
-        const expectedUser = await env.KOFFERS_VAULT.get(`eb_state:${state}`);
-        if (!expectedUser || expectedUser !== auth.email) {
-          return Response.redirect(`${url.origin}/?bank_error=invalid_state`, 302);
-        }
-        await env.KOFFERS_VAULT.delete(`eb_state:${state}`);
+      // Without this check, a crafted link could attach someone else's bank account to this vault.
+      const expectedUser = env.KOFFERS_VAULT && state ? await env.KOFFERS_VAULT.get(`eb_state:${state}`) : null;
+      if (!expectedUser || expectedUser !== auth.email) {
+        return Response.redirect(`${url.origin}/?bank_error=invalid_state`, 302);
       }
+      await env.KOFFERS_VAULT.delete(`eb_state:${state}`);
       try {
         const session = await completeBankSession(env, code);
         if (env.KOFFERS_VAULT) {
@@ -191,8 +191,8 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
           await env.KOFFERS_VAULT.put(sKey, JSON.stringify(existing));
         }
         return Response.redirect(`${url.origin}/?bank_connected=1`, 302);
-      } catch (err) {
-        return Response.redirect(`${url.origin}/?bank_error=${encodeURIComponent(err.message)}`, 302);
+      } catch {
+        return Response.redirect(`${url.origin}/?bank_error=failed`, 302);
       }
     }
 

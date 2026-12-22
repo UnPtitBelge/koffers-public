@@ -1,11 +1,10 @@
 /**
  * Koffers Intelligent Merchant, Brand & Market Categorizer (Belgium / EU)
  *
- * 4-Tier Classification Pipeline:
+ * 3-Tier Classification Pipeline:
  *   Tier 1: User's personal custom rules (highest priority)
  *   Tier 2: Bank descriptor cleaner + 200+ Belgian/EU brand, market & MCC catalog
- *   Tier 3: Cloudflare KV shared merchant cache (instant repeat lookups)
- *   Tier 4: Live external lookup for unknown local businesses & brands:
+ *   Tier 3: Live external lookup for unknown local businesses & brands:
  *           (a) OpenStreetMap Nominatim (Belgium-biased shop/amenity/brand tags)
  *           (b) Wikidata Entity Search (international brands, SaaS, retailers)
  *           (c) Optional Cloudflare Workers AI binding (if `env.AI` is configured)
@@ -452,7 +451,7 @@ async function lookupWikidataBrand(cleanName) {
 }
 
 /**
- * Full 4-tier classification for a single transaction or merchant test query.
+ * Full 3-tier classification for a single transaction or merchant test query.
  */
 export async function classifyMerchantIntelligent(item, env, userRules = [], { allowExternal = false, onLookup = () => {} } = {}) {
   const merchant = String(item.merchant || "").trim();
@@ -469,19 +468,8 @@ export async function classifyMerchantIntelligent(item, env, userRules = [], { a
   };
 
   const cleanName = cleanBankDescriptor(merchant);
-  const cacheKey = cleanName ? `brand_cache:${cleanName.toLowerCase()}` : null;
 
-  // Tier 3: Cloudflare KV shared merchant cache
-  if (cacheKey && env.KOFFERS_VAULT) {
-    try {
-      const cached = await env.KOFFERS_VAULT.get(cacheKey, { type: "json" });
-      if (cached && cached.category && VALID_CATEGORIES.includes(cached.category)) {
-        return { ...cached, source: `${cached.source} (cached)` };
-      }
-    } catch (_) { }
-  }
-
-  // Tier 4: Live external lookup (OpenStreetMap Belgium -> Wikidata -> optional Workers AI)
+  // Tier 3: Live external lookup (OpenStreetMap Belgium -> Wikidata -> optional Workers AI)
   if (allowExternal && cleanName && !looksLikePrivateTransfer(merchant, cleanName)) {
     onLookup();
     let found = null;
@@ -522,11 +510,6 @@ export async function classifyMerchantIntelligent(item, env, userRules = [], { a
     }
 
     if (found) {
-      if (cacheKey && env.KOFFERS_VAULT) {
-        try {
-          await env.KOFFERS_VAULT.put(cacheKey, JSON.stringify(found), { expirationTtl: 60 * 60 * 24 * 30 });
-        } catch (_) { }
-      }
       return found;
     }
   }
