@@ -347,7 +347,7 @@
       return;
     }
     const cloud = edgeStatus.kvEnabled;
-    if (!window.confirm(cloud ? L("Clear local and cloud financial data?") : L("Clear local financial data only?"))) return;
+    if (!window.confirm(cloud ? L("Clear local and cloud financial data and stored bank connections?") : L("Clear local financial data only?"))) return;
     clearTimeout(syncTimer);
     syncInFlight = true;
     const before = editNumber;
@@ -2189,10 +2189,14 @@
   }
 
   // ---------- AES-256-GCM BACKUP ----------
-  async function deriveAesKey(passphrase, salt) {
+  const BACKUP_FORMAT = "koffers-aes256gcm-v3";
+
+  async function deriveAesKey(passphrase, salt, format) {
+    // Files made before v3 used fewer iterations and must stay readable.
+    const iterations = format === BACKUP_FORMAT ? 600000 : 210000;
     const keyMat = await crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveKey"]);
     return crypto.subtle.deriveKey(
-      { name: "PBKDF2", salt, iterations: 210000, hash: "SHA-256" },
+      { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
       keyMat,
       { name: "AES-GCM", length: 256 },
       false,
@@ -2205,14 +2209,15 @@
     if (!pass || pass.length < 8) { showToast(L("Enter a passphrase of at least 8 characters.")); return; }
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const key = await deriveAesKey(pass, salt);
+    const key = await deriveAesKey(pass, salt, BACKUP_FORMAT);
     const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(state))));
-    const payload = {
-      format: "koffers-aes256gcm-v2",
-      salt: btoa(String.fromCharCode(...salt)),
-      iv: btoa(String.fromCharCode(...iv)),
-      ciphertext: btoa(String.fromCharCode(...cipher))
+    // Convert in chunks. Spreading a long history into one call overflows the stack.
+    const toBase64 = bytes => {
+      let text = "";
+      for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      return btoa(text);
     };
+    const payload = { format: BACKUP_FORMAT, salt: toBase64(salt), iv: toBase64(iv), ciphertext: toBase64(cipher) };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -2227,7 +2232,7 @@
     try {
       const payload = JSON.parse(await file.text());
       const toBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-      const key = await deriveAesKey(pass, toBytes(payload.salt));
+      const key = await deriveAesKey(pass, toBytes(payload.salt), payload.format);
       const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: toBytes(payload.iv) }, key, toBytes(payload.ciphertext));
       const restored = migrateState(JSON.parse(new TextDecoder().decode(plainBuf)));
       if (!window.confirm(L`Replace your current data with this backup (${restored.accounts.length} accounts, ${restored.transactions.length} transactions)? This replaces all local records and syncs to your vault when enabled.`)) return;

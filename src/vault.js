@@ -64,8 +64,11 @@ export class Vault {
       if (request.headers.get("If-Match") !== '"' + current.revision + '"') {
         return jsonResponse({ error: "Vault changed. Review the cloud copy before saving." }, 409);
       }
-      // The old KV snapshot must not survive an acknowledged reset.
-      if (reset && !preview) await this.env.KOFFERS_VAULT.delete(key);
+      // The old KV snapshot and bank sessions must not survive an acknowledged reset.
+      if (reset && !preview) {
+        await this.env.KOFFERS_VAULT.delete(key);
+        await this.env.KOFFERS_VAULT.delete("eb_sessions:" + email);
+      }
       const revision = crypto.randomUUID();
       const updatedAt = new Date().toISOString();
       this.write({ state, revision, updatedAt, updatedBy: email });

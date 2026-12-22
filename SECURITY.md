@@ -4,8 +4,8 @@ Koffers is designed for a single person per deployment. Treat the browser profil
 
 ## Data handling
 
-- Browser local storage contains readable financial data. The privacy button only obscures parts of the display. Encrypted exports use browser-side PBKDF2-HMAC-SHA256 (210,000 iterations) and AES-GCM. This encryption does not cover local storage or synchronized data.
-- The Worker can read vault records and banking sessions. Vault reset does not delete stored banking sessions, revoke authorization at a bank or erase copies on other devices. Revoke bank access separately.
+- Browser local storage contains readable financial data. The privacy button only obscures parts of the display. Encrypted exports use browser-side PBKDF2-HMAC-SHA256 (600,000 iterations, or 210,000 in backups made before format v3) and AES-GCM. This encryption does not cover local storage or synchronized data.
+- The Worker can read vault records and banking sessions. A cloud vault reset also deletes stored banking sessions. It does not revoke authorization at a bank or erase copies on other devices. Revoke bank access separately.
 - Merchants are categorized with your rules and a bundled catalog. Looking up unknown merchants online is off by default. If you turn it on in **Budget → Merchant categories**, cleaned merchant descriptions go to OpenStreetMap Nominatim, Wikidata and, when configured, Workers AI. Amounts and dates are not included. Descriptions can still contain personal details, including names in transfers. Previews always disable it.
 - All scripts, styles and fonts are served with the app. The interface loads nothing from another site.
 

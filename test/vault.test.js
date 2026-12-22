@@ -145,3 +145,16 @@ test("AI focus accepts only consented enum signals and discards invented model o
   output = null;
   assert.equal((await run(valid)).status, 503);
 });
+
+test("reset forgets the stored bank connections of this user only", async () => {
+  const f = fixture(), mine = "eb_sessions:local-dev@koffers.local", other = "eb_sessions:other@example.org";
+  const kv = new Map([[mine, [{ sessionId: "a" }]], [other, [{ sessionId: "b" }]]]);
+  f.env.KOFFERS_VAULT = { get: async key => kv.get(key) ?? null, delete: async key => { kv.delete(key); } };
+  const { revision } = await (await f.send()).json();
+  const saved = await (await f.send({ ...blank, value: 1 }, revision)).json();
+  assert.ok(kv.has(mine), "a normal save keeps the connections");
+  assert.equal((await f.send(blank, revision, true)).status, 409);
+  assert.ok(kv.has(mine), "a refused reset keeps the connections");
+  assert.equal((await f.send(blank, saved.revision, true)).status, 200);
+  assert.deepEqual([...kv.keys()], [other]);
+});
