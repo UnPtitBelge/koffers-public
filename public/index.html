@@ -6,12 +6,10 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>Koffers — Personal Finance &amp; Portfolio</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=ideas-1" />
+  <link rel="stylesheet" href="/styles.css?v=lang-1" />
   <script src="/vendor/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=ideas-1" defer></script>
+  <script src="/fr.js?v=lang-1" defer></script>
+  <script src="/app.js?v=lang-1" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -214,6 +212,10 @@
               <button class="btn btn-danger btn-sm" id="btnResetVault">Reset vault</button></details>
             </div>
             <div class="card">
+              <h2 class="card-title">Language / Langue</h2>
+              <label class="field language-field"><span class="sr-only">Language / Langue</span>
+                <select data-language><option value="en">English</option><option value="fr">Français</option></select></label>
+              <hr class="divider" />
               <h2 class="card-title">Setup guide</h2>
               <p class="muted">Review your income, add an account and see what each page does.</p>
               <button class="btn btn-sm" id="openGuide" type="button">Open the guide</button>
@@ -646,6 +648,8 @@
   <dialog class="modal" id="guide" aria-labelledby="guideTitle">
     <div class="card-label" id="guideCount"></div>
     <section data-guide-step="0">
+      <label class="field language-field">Language / Langue
+        <select data-language><option value="en">English</option><option value="fr">Français</option></select></label>
       <h2 class="card-title" id="guideTitle" tabindex="-1">Know what you can still spend</h2>
       <p>Koffers turns your income and fixed costs into a monthly plan. Setting it up takes about three minutes.</p>
       <ul class="guide-list">

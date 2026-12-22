@@ -2,6 +2,36 @@
   "use strict";
 
   const STORAGE_KEY = "koffers_state_v2";
+
+  // English is the source text. Stored values such as categories stay in English.
+  const LANG = localStorage.getItem("koffers_lang") ||
+    (typeof navigator !== "undefined" && /^fr\b/i.test(navigator.language || "") ? "fr" : "en");
+  const LOCALE = LANG === "fr" ? "fr-BE" : "en-GB";
+  const TEXTS = (LANG === "fr" && window.KOFFERS_FR) || {};
+  // Use it as a function or as a template tag. Values become {0}, {1}… in the lookup key.
+  function L(text, ...values) {
+    const key = Array.isArray(text) ? text.reduce((all, part, i) => all + `{${i - 1}}` + part) : String(text);
+    const found = Object.hasOwn(TEXTS, key) ? TEXTS[key] : key;
+    return Array.isArray(text) ? found.replace(/\{(\d)\}/g, (_, i) => {
+      const value = String(values[i]);
+      return LANG === "fr" && /^-?\d+\.\d+$/.test(value) ? value.replace(".", ",") : value;
+    }) : found;
+  }
+
+  function translatePage() {
+    if (LANG === "en") return;
+    document.documentElement.lang = LANG;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode, text = node.data.trim().replace(/\s+/g, " ");
+      if (text && L(text) !== text) node.data = node.data.replace(/\S[\s\S]*\S|\S/, () => L(text));
+    }
+    for (const el of document.querySelectorAll("[placeholder],[aria-label],[title]")) {
+      for (const name of ["placeholder", "aria-label", "title"]) {
+        if (el.hasAttribute(name)) el.setAttribute(name, L(el.getAttribute(name)));
+      }
+    }
+  }
   const CATEGORIES = [
     "Income", "Salary", "Self-employment", "Student Paycheck",
     "Allowance / Support",
@@ -29,21 +59,21 @@
   ]);
 
   const BELGIAN_BANKS = [
-    { name: "KBC", aspsp: "KBC", type: "Retail Bank", auth: "KBC Mobile / itsme®" },
-    { name: "CBC", aspsp: "CBC", type: "Retail Bank", auth: "CBC Mobile / itsme®" },
-    { name: "KBC Brussels", aspsp: "KBC Brussels", type: "Retail Bank", auth: "KBC Brussels Mobile" },
-    { name: "BNP Paribas Fortis", aspsp: "BNP Paribas Fortis", type: "Retail Bank", auth: "itsme® / Card Reader" },
-    { name: "Belfius", aspsp: "Belfius", type: "Retail Bank", auth: "Belfius Mobile / itsme®" },
-    { name: "ING Belgium", aspsp: "ING", type: "Retail Bank", auth: "ING Banking / itsme®" },
-    { name: "Argenta", aspsp: "Argenta", type: "Retail & Savings", auth: "Argenta App / itsme®" },
-    { name: "Crelan", aspsp: "Crelan", type: "Cooperative Bank", auth: "Crelan Sign / itsme®" },
-    { name: "Keytrade Bank", aspsp: "Keytrade Bank", type: "Bank & Broker", auth: "Keytrade ID / itsme®" },
-    { name: "Beobank", aspsp: "Beobank", type: "Retail & Cards", auth: "Beobank Mobile" },
-    { name: "vdk bank", aspsp: "vdk bank", type: "Ethical Bank", auth: "itsme®" },
-    { name: "Wise (BE)", aspsp: "Wise", type: "Multi-Currency", auth: "Wise App" },
-    { name: "Bolero", aspsp: "Bolero", type: "Belgian ETF Broker", auth: "CSV / Manual Holdings" },
-    { name: "DEGIRO", aspsp: "DEGIRO", type: "European Broker", auth: "CSV / Manual Holdings" },
-    { name: "Curvo", aspsp: "Curvo", type: "Belgian Index App", auth: "Manual Holdings" }
+    { name: "KBC", aspsp: "KBC", type: L("Retail Bank"), auth: "KBC Mobile / itsme®" },
+    { name: "CBC", aspsp: "CBC", type: L("Retail Bank"), auth: "CBC Mobile / itsme®" },
+    { name: "KBC Brussels", aspsp: "KBC Brussels", type: L("Retail Bank"), auth: "KBC Brussels Mobile" },
+    { name: "BNP Paribas Fortis", aspsp: "BNP Paribas Fortis", type: L("Retail Bank"), auth: "itsme® / Card Reader" },
+    { name: "Belfius", aspsp: "Belfius", type: L("Retail Bank"), auth: "Belfius Mobile / itsme®" },
+    { name: "ING Belgium", aspsp: "ING", type: L("Retail Bank"), auth: "ING Banking / itsme®" },
+    { name: "Argenta", aspsp: "Argenta", type: L("Retail & Savings"), auth: "Argenta App / itsme®" },
+    { name: "Crelan", aspsp: "Crelan", type: L("Cooperative Bank"), auth: "Crelan Sign / itsme®" },
+    { name: "Keytrade Bank", aspsp: "Keytrade Bank", type: L("Bank & Broker"), auth: "Keytrade ID / itsme®" },
+    { name: "Beobank", aspsp: "Beobank", type: L("Retail & Cards"), auth: "Beobank Mobile" },
+    { name: "vdk bank", aspsp: "vdk bank", type: L("Ethical Bank"), auth: "itsme®" },
+    { name: "Wise (BE)", aspsp: "Wise", type: L("Multi-Currency"), auth: "Wise App" },
+    { name: "Bolero", aspsp: "Bolero", type: L("Belgian ETF Broker"), auth: "CSV / Manual Holdings" },
+    { name: "DEGIRO", aspsp: "DEGIRO", type: L("European Broker"), auth: "CSV / Manual Holdings" },
+    { name: "Curvo", aspsp: "Curvo", type: L("Belgian Index App"), auth: "Manual Holdings" }
   ];
 
   function createEmptyState() {
@@ -215,7 +245,7 @@
   function scheduleCloudSync() {
     if (!edgeStatus.ok || !edgeStatus.kvEnabled || !base || conflict || syncInFlight) return;
     clearTimeout(syncTimer);
-    setSyncButtonStatus("Auto-saving…");
+    setSyncButtonStatus(L("Auto-saving…"));
     syncTimer = setTimeout(() => syncVaultToCloud(true), 2000);
   }
 
@@ -228,8 +258,8 @@
   function markConflict() {
     conflict = true;
     clearTimeout(syncTimer);
-    setSyncButtonStatus("Review conflict");
-    showToast("Cloud and local edits differ. Export a backup before loading the cloud copy.");
+    setSyncButtonStatus(L("Review conflict"));
+    showToast(L("Cloud and local edits differ. Export a backup before loading the cloud copy."));
   }
 
   async function reconcileVault(interactive = false) {
@@ -245,7 +275,7 @@
     if (!identical && (diverged || (base && !remote && revision !== base))) {
       markConflict();
       if (!interactive || !remote || !window.confirm(
-        "Replace this browser’s edits with the cloud copy? Cancel to keep local data and export an encrypted backup first."
+        L("Replace this browser’s edits with the cloud copy? Cancel to keep local data and export an encrypted backup first.")
       )) return false;
     }
     if (remote && (identical || revision !== base || !syncDirty)) {
@@ -258,7 +288,7 @@
     conflict = false;
     persistLocal();
     renderAll();
-    setSyncButtonStatus("Sync Vault");
+    setSyncButtonStatus(L("Sync Vault"));
     return true;
   }
 
@@ -284,7 +314,7 @@
     if (syncInFlight) return;
     if (!edgeStatus.ok) return checkEdgeStatus();
     if (!edgeStatus.kvEnabled) {
-      if (!silent) showToast("Saved locally. Cloud sync is disabled.");
+      if (!silent) showToast(L("Saved locally. Cloud sync is disabled."));
       return;
     }
     syncInFlight = true;
@@ -295,15 +325,15 @@
       }
       if (!syncDirty) return;
       const sent = editNumber;
-      setSyncButtonStatus("Saving…");
+      setSyncButtonStatus(L("Saving…"));
       if (!await putVault(state, { keepalive })) return;
       syncDirty = sent !== editNumber;
       persistLocal();
       saved = true;
-      setSyncButtonStatus("Synced ✓");
+      setSyncButtonStatus(L("Synced ✓"));
     } catch {
-      setSyncButtonStatus("Retry Sync");
-      if (!silent) showToast("Sync failed. Local edits retained. Click Retry Sync to retry.");
+      setSyncButtonStatus(L("Retry Sync"));
+      if (!silent) showToast(L("Sync failed. Local edits retained. Click Retry Sync to retry."));
     } finally {
       syncInFlight = false;
       // Only a new edit during a successful write warrants another upload.
@@ -313,11 +343,11 @@
 
   async function resetVault() {
     if (!edgeStatus.ok || syncInFlight || (edgeStatus.kvEnabled && (!base || conflict))) {
-      showToast("Sync or resolve the vault conflict before resetting.");
+      showToast(L("Sync or resolve the vault conflict before resetting."));
       return;
     }
     const cloud = edgeStatus.kvEnabled;
-    if (!window.confirm(cloud ? "Clear local and cloud financial data?" : "Clear local financial data only?")) return;
+    if (!window.confirm(cloud ? L("Clear local and cloud financial data?") : L("Clear local financial data only?"))) return;
     clearTimeout(syncTimer);
     syncInFlight = true;
     const before = editNumber;
@@ -338,10 +368,10 @@
       localStorage.removeItem("koffers_state_v1");
       persistLocal();
       renderAll();
-      showToast(cloud ? "Local and cloud vault reset." : "Local vault reset.");
+      showToast(cloud ? L("Local and cloud vault reset.") : L("Local vault reset."));
     } catch {
-      setSyncButtonStatus("Retry Sync");
-      showToast("Reset could not be confirmed. Check the cloud copy before retrying.");
+      setSyncButtonStatus(L("Retry Sync"));
+      showToast(L("Reset could not be confirmed. Check the cloud copy before retrying."));
     } finally {
       syncInFlight = false;
     }
@@ -414,8 +444,8 @@
     const base = `${a.bank} — ${a.name}${ibanTag}`;
     if (!includeOwnership) return base;
     const ownTag = a.ownership === "shared"
-      ? `Shared ${a.sharePct || 50}%${a.sharedWith ? ` · ${a.sharedWith}` : ""}`
-      : "Personal";
+      ? L`Shared ${a.sharePct || 50}%${a.sharedWith ? ` · ${a.sharedWith}` : ""}`
+      : L("Personal");
     return `${base} (${ownTag})`;
   }
 
@@ -508,7 +538,7 @@
     state.netWorthHistory.push({ label, scope: activeScope, value: Math.round(calcNetWorth() * 100) / 100 });
     saveState();
     renderOverview();
-    showToast(`Logged net worth snapshot (${label}).`);
+    showToast(L`Logged net worth snapshot (${label}).`);
   }
 
   function isExcluded(tx) {
@@ -551,10 +581,10 @@
     const sharedCount = state.accounts.filter((a) => a.ownership === "shared").length;
     const personalCount = state.accounts.length - sharedCount;
     const labels = {
-      personal: `${personalCount} personal account${personalCount === 1 ? "" : "s"}`,
-      my_share: "Personal accounts and your portion of shared accounts",
-      shared: "Shared accounts at full value",
-      all: "All accounts at full value"
+      personal: personalCount === 1 ? L`${personalCount} personal account` : L`${personalCount} personal accounts`,
+      my_share: L("Personal accounts and your portion of shared accounts"),
+      shared: L("Shared accounts at full value"),
+      all: L("All accounts at full value")
     };
     const el = document.getElementById("scopeSummaryText");
     if (el) el.textContent = labels[activeScope] || labels.personal;
@@ -572,8 +602,8 @@
     if (csvSel) {
       const prev = csvSel.value;
       csvSel.innerHTML = acctOpts +
-        `<option value="__personal__">Unlinked — Tag as Personal</option>` +
-        `<option value="__shared__">Unlinked — Tag as Shared / Joint</option>`;
+        `<option value="__personal__">${L("Unlinked — Tag as Personal")}</option>` +
+        `<option value="__shared__">${L("Unlinked — Tag as Shared / Joint")}</option>`;
       if (prev && [...csvSel.options].some(o => o.value === prev)) csvSel.value = prev;
       else csvSel.value = getVisibleAccounts()[0]?.id || (activeScope === "shared" ? "__shared__" : "__personal__");
     }
@@ -581,17 +611,17 @@
     if (tAcct) {
       const prev = tAcct.value;
       tAcct.innerHTML = acctOpts +
-        `<option value="__personal__">Manual — Personal</option>` +
-        `<option value="__shared__">Manual — Shared / Joint</option>`;
+        `<option value="__personal__">${L("Manual — Personal")}</option>` +
+        `<option value="__shared__">${L("Manual — Shared / Joint")}</option>`;
       if (prev && [...tAcct.options].some((o) => o.value === prev)) tAcct.value = prev;
     }
 
     if (txAcctFilter) {
       const prev = txAcctFilter.value;
       txAcctFilter.innerHTML =
-        `<option value="ALL">All accounts</option>` +
-        `<option value="OWN:personal">Personal Only</option>` +
-        `<option value="OWN:shared">Shared Only</option>` +
+        `<option value="ALL">${L("All accounts")}</option>` +
+        `<option value="OWN:personal">${L("Personal Only")}</option>` +
+        `<option value="OWN:shared">${L("Shared Only")}</option>` +
         state.accounts.map((a) => `<option value="ID:${escapeHtml(a.id)}">${escapeHtml(formatAccountLabel(a, true))}</option>`).join("");
       if (prev && [...txAcctFilter.options].some((o) => o.value === prev)) txAcctFilter.value = prev;
     }
@@ -606,10 +636,10 @@
   function incomeSources(b) {
     const cents = n => Math.round(Math.max(0, Number(n) || 0) * 100);
     return [
-      ["Salary", cents(b.salary), "salary"],
-      ["Self-employment", cents(b.independent), "independent"],
-      ["Hourly work", Math.round(cents(b.hourlyRate) * Math.max(0, Number(b.hoursMonth) || 0)), "hourlyRate"],
-      ["Support or other", cents(b.fixedSupport), "fixedSupport"]
+      [L("Salary"), cents(b.salary), "salary"],
+      [L("Self-employment"), cents(b.independent), "independent"],
+      [L("Hourly work"), Math.round(cents(b.hourlyRate) * Math.max(0, Number(b.hoursMonth) || 0)), "hourlyRate"],
+      [L("Support or other"), cents(b.fixedSupport), "fixedSupport"]
     ].filter(([, amount]) => amount > 0);
   }
 
@@ -674,12 +704,12 @@
 
   // ---------- NAVIGATION ----------
   const VIEW_META = {
-    overview: ["Overview", "Your finances this month"],
-    banks: ["Banks", "Connect an account, import a statement or manage backups."],
-    budget: ["Budget", "Plan your income, essentials and spending limits."],
-    plans: ["Plans", "Compare your current plan with another strategy."],
-    investments: ["Investments", "Track your holdings and explore future growth."],
-    transactions: ["Activity", "Find transactions and adjust what counts towards your budget."]
+    overview: [L("Overview"), L("Your finances this month")],
+    banks: [L("Banks"), L("Connect an account, import a statement or manage backups.")],
+    budget: [L("Budget"), L("Plan your income, essentials and spending limits.")],
+    plans: [L("Plans"), L("Compare your current plan with another strategy.")],
+    investments: [L("Investments"), L("Track your holdings and explore future growth.")],
+    transactions: [L("Activity"), L("Find transactions and adjust what counts towards your budget.")]
   };
 
   function switchView(viewId) {
@@ -711,10 +741,10 @@
     const b = state.budget;
     const limits = [b.envelopes, ...Object.values(b.limitsByScope || {})].some(set => Object.values(set).some(v => Number(v) > 0));
     return [
-      { title: "Describe your month", detail: "Income and essentials", target: "guide", done: b.survivalBaseline > 0 && incomeSources(b).length > 0 },
-      { title: "Add an account", detail: "Name and current balance", target: "account", done: state.accounts.length > 0 },
-      { title: "Add transactions", detail: "Statement or first expense", target: "banks", done: state.transactions.length > 0 },
-      { title: "Set a goal or a limit", detail: "Compare plans or cap a category", target: "plans", done: Number(b.goal?.target) > 0 || limits }
+      { title: L("Describe your month"), detail: L("Income and essentials"), target: "guide", done: b.survivalBaseline > 0 && incomeSources(b).length > 0 },
+      { title: L("Add an account"), detail: L("Name and current balance"), target: "account", done: state.accounts.length > 0 },
+      { title: L("Add transactions"), detail: L("Statement or first expense"), target: "banks", done: state.transactions.length > 0 },
+      { title: L("Set a goal or a limit"), detail: L("Compare plans or cap a category"), target: "plans", done: Number(b.goal?.target) > 0 || limits }
     ];
   }
 
@@ -724,9 +754,9 @@
     const card = document.getElementById("firstSteps");
     card.hidden = state.guide === "hidden" || !left;
     if (card.hidden) return;
-    document.getElementById("firstStepsCount").textContent = `${steps.length - left} of ${steps.length}`;
+    document.getElementById("firstStepsCount").textContent = L`${steps.length - left} of ${steps.length}`;
     document.getElementById("firstStepsList").innerHTML = steps.map(s => `<li class="${s.done ? "done" : ""}">
-      <button type="button" data-step-target="${s.target}"><strong>${s.title}</strong><small>${s.done ? "Done" : s.detail}</small></button></li>`).join("");
+      <button type="button" data-step-target="${s.target}"><strong>${s.title}</strong><small>${s.done ? L("Done") : s.detail}</small></button></li>`).join("");
   }
 
   // Returns a new budget. Unticked sources are cleared so they never count twice.
@@ -759,49 +789,49 @@
       const essential = Math.max(plan.baseline, stats.spend - stats.discretionarySpend);
       const gap = Math.round((essential - plan.totalIncome) * 100) / 100;
       if (!plan.baseline) {
-        add("setup", 5, 0, "Complete your plan", "Add monthly essentials to estimate your flexible budget.",
-          "Set up budget", "profileSettings");
+        add("setup", 5, 0, L("Complete your plan"), L("Add monthly essentials to estimate your flexible budget."),
+          L("Set up budget"), "profileSettings");
       } else if (gap > 0) {
-        add("shortfall", 6, gap, "Essentials exceed planned income",
-          `${fmtEUR(gap)} gap using the higher of planned and recorded essentials.`,
-          "Review plan", "profileSettings",
-          "Check for missing income and one-off essential expenses before changing the plan.",
-          "Compare your next pay date with upcoming essential bills to identify a timing gap.");
+        add("shortfall", 6, gap, L("Essentials exceed planned income"),
+          L`${fmtEUR(gap)} gap using the higher of planned and recorded essentials.`,
+          L("Review plan"), "profileSettings",
+          L("Check for missing income and one-off essential expenses before changing the plan."),
+          L("Compare your next pay date with upcoming essential bills to identify a timing gap."));
       } else if (stats.discretionarySpend - plan.toFun >= 0.005) {
         const over = stats.discretionarySpend - plan.toFun;
-        add("flexible", 4, over, "Flexible budget exceeded",
-          `${fmtEUR(stats.discretionarySpend)} spent against ${fmtEUR(plan.toFun)} planned. The difference is ${fmtEUR(over)}.`,
-          "Check limits", "limitScenario",
-          "Check the biggest flexible purchases for transfers or incorrect categories.",
-          "Preview the remaining month with your current limits before making changes.");
+        add("flexible", 4, over, L("Flexible budget exceeded"),
+          L`${fmtEUR(stats.discretionarySpend)} spent against ${fmtEUR(plan.toFun)} planned. The difference is ${fmtEUR(over)}.`,
+          L("Check limits"), "limitScenario",
+          L("Check the biggest flexible purchases for transfers or incorrect categories."),
+          L("Preview the remaining month with your current limits before making changes."));
       }
       const hours = studentHoursUsed(b);
       if (hours !== null && b.hoursQuota > 0 && hours >= 0.8 * b.hoursQuota) {
-        add("hours", hours >= b.hoursQuota ? 5 : 3, 0, "Check your student hours",
-          `${hours} of ${Number(b.hoursQuota)} hours logged. Verify the balance with Student@work.`,
-          "View hours", "studentTracker",
-          "Confirm that only student hours are included in this tracker.",
-          "Check upcoming shifts against the official balance before updating your income plan.");
+        add("hours", hours >= b.hoursQuota ? 5 : 3, 0, L("Check your student hours"),
+          L`${hours} of ${Number(b.hoursQuota)} hours logged. Verify the balance with Student@work.`,
+          L("View hours"), "studentTracker",
+          L("Confirm that only student hours are included in this tracker."),
+          L("Check upcoming shifts against the official balance before updating your income plan."));
       }
       if (plan.baseline > 0 && gap <= 0) {
         const scenario = flexibleScenario(plan, history, stats, limitsFor(scope), b.variableSources || {}, 50);
         if (scenario.variableCents && scenario.balance < 0 && scenario.balance + Math.floor(scenario.variableCents / 2) >= 0) {
-          add("variable", 3, -scenario.balance / 100, "What if variable pay halves?",
-            `A ${fmtEUR(-scenario.balance / 100)} gap would remain with current savings commitments and spending so far.`,
-            "Test half the variable pay", "limitScenario",
-            "Check which income sources are marked variable. Only those amounts are halved.",
-            "Compare a smaller change in hours before choosing a monthly spending limit.");
+          add("variable", 3, -scenario.balance / 100, L("What if variable pay halves?"),
+            L`A ${fmtEUR(-scenario.balance / 100)} gap would remain with current savings commitments and spending so far.`,
+            L("Test half the variable pay"), "limitScenario",
+            L("Check which income sources are marked variable. Only those amounts are halved."),
+            L("Compare a smaller change in hours before choosing a monthly spending limit."));
         }
         const target = plan.baseline * Number(b.targetRunwayMonths);
         const reserve = Number(b.bufferBalance) || 0;
         if (target > reserve) {
           const months = plan.toBuffer > 0 ? Math.ceil((target - reserve) / plan.toBuffer) : 0;
-          add("reserve", 2, Math.min(target - reserve, plan.baseline), "Reserve below your target",
-            `${fmtEUR(target - reserve)} left to reach ${fmtEUR(target)}.` +
-            (months ? ` About ${months} monthly deposits at ${fmtEUR(plan.toBuffer)}, assuming no withdrawals.` : " No monthly deposit planned."),
-            "Check reserve", "reserveCard",
-            "Check that the current reserve excludes money already needed for bills.",
-            "Compare the target with your essential expenses and the size of your planned deposits.");
+          add("reserve", 2, Math.min(target - reserve, plan.baseline), L("Reserve below your target"),
+            L`${fmtEUR(target - reserve)} left to reach ${fmtEUR(target)}.` +
+            (months ? L` About ${months} monthly deposits at ${fmtEUR(plan.toBuffer)}, assuming no withdrawals.` : L(" No monthly deposit planned.")),
+            L("Check reserve"), "reserveCard",
+            L("Check that the current reserve excludes money already needed for bills."),
+            L("Compare the target with your essential expenses and the size of your planned deposits."));
         }
       }
     }
@@ -811,31 +841,31 @@
       const spent = stats.byCat[category] || 0;
       const typical = history.suggestions.get(category);
       if (cap > 0 && spent - cap >= 0.005) {
-        add("limit", 4, spent - cap, category + " over limit",
-          `${fmtEUR(spent)} spent · ${fmtEUR(spent - cap)} above your monthly limit.`,
-          "View purchases", "activity",
-          "Check whether a single unusual purchase accounts for the excess.",
-          "Separate one-off purchases from repeat costs before revising this limit.", category);
+        add("limit", 4, spent - cap, L`${L(category)} over limit`,
+          L`${fmtEUR(spent)} spent · ${fmtEUR(spent - cap)} above your monthly limit.`,
+          L("View purchases"), "activity",
+          L("Check whether a single unusual purchase accounts for the excess."),
+          L("Separate one-off purchases from repeat costs before revising this limit."), category);
       } else if (typical && spent >= typical.limit * 1.2 && spent - typical.limit >= 5) {
-        add("trend", 2, spent - typical.limit, category + " above usual",
-          `${fmtEUR(spent)} already spent versus a ${fmtEUR(typical.limit)} monthly benchmark from ${typical.count} active months.`,
-          "View purchases", "activity",
-          "Check that the comparison months contain complete statements.",
-          "Compare repeat purchases with occasional ones before changing your budget.", category);
+        add("trend", 2, spent - typical.limit, L`${L(category)} above usual`,
+          L`${fmtEUR(spent)} already spent versus a ${fmtEUR(typical.limit)} monthly benchmark from ${typical.count} active months.`,
+          L("View purchases"), "activity",
+          L("Check that the comparison months contain complete statements."),
+          L("Compare repeat purchases with occasional ones before changing your budget."), category);
       }
     }
     const pending = history.recurring.filter(r => !r.paid);
     if (pending.length) {
       const amount = pending.reduce((sum, r) => sum + r.cents, 0) / 100;
-      add("recurring", 2, amount, "Check recurring payments",
-        `${pending.length} recurring ${pending.length === 1 ? "payment" : "payments"} · ${fmtEUR(amount)} unmatched this month. Amounts or dates may have changed.`,
-        "View patterns", "historyDetails",
-        "Check for a different payment amount or a delayed statement before assuming a bill is due.",
-        "Review which recurring services you still use before the next renewal.");
+      add("recurring", 2, amount, L("Check recurring payments"),
+        L`${pending.length} recurring ${pending.length === 1 ? L("payment") : L("payments")} · ${fmtEUR(amount)} unmatched this month. Amounts or dates may have changed.`,
+        L("View patterns"), "historyDetails",
+        L("Check for a different payment amount or a delayed statement before assuming a bill is due."),
+        L("Review which recurring services you still use before the next renewal."));
     }
     if (!ideas.length) {
-      add("summary", 0, 0, "This month", `${fmtEUR(stats.income)} recorded income · ${fmtEUR(stats.spend)} spending in this view.`,
-        "Check activity", "activity");
+      add("summary", 0, 0, L("This month"), L`${fmtEUR(stats.income)} recorded income · ${fmtEUR(stats.spend)} spending in this view.`,
+        L("Check activity"), "activity");
     }
     // Keep distinct topics when several categories breach their limits.
     const sorted = ideas.sort((a, b) => b.priority - a.priority || b.impact - a.impact);
@@ -855,7 +885,7 @@
       `<div class="insight-item sensitive ${idea.priority >= 4 ? "warn" : ""}">
         <strong>${escapeHtml(idea.title)}</strong>
         <div>${escapeHtml(idea.detail)}</div>
-        ${idea.check ? `<details><summary>What to check</summary>${escapeHtml(idea.check)}</details>` : ""}
+        ${idea.check ? `<details><summary>${L("What to check")}</summary>${escapeHtml(idea.check)}</details>` : ""}
         <button class="idea-link" data-idea="${index}">${escapeHtml(idea.action)} ›</button>
       </div>`).join("");
     document.getElementById("askIdeas").hidden = !edgeStatus.workersAiEnabled || edgeStatus.preview ||
@@ -871,16 +901,16 @@
 
     document.getElementById("ovNetWorth").textContent = fmtEUR(nw);
 
-    document.getElementById("ovMonthLabel").textContent = new Intl.DateTimeFormat("en-GB", {
+    document.getElementById("ovMonthLabel").textContent = new Intl.DateTimeFormat(LOCALE, {
       month: "short", year: "numeric", timeZone: "Europe/Brussels"
     }).format(new Date());
     const runwayMonths = wf.baseline > 0 ? cash / wf.baseline : 0;
     const runwayEl = document.getElementById("ovRunwayPill");
     if (wf.baseline > 0) {
-      runwayEl.textContent = `${runwayMonths.toFixed(1)} months of essentials`;
+      runwayEl.textContent = L`${runwayMonths.toFixed(1)} months of essentials`;
       runwayEl.className = `pill ${runwayMonths >= state.budget.targetRunwayMonths ? "pill-pos" : "pill-warn"}`;
     } else {
-      runwayEl.textContent = "Set monthly essentials in Budget";
+      runwayEl.textContent = L("Set monthly essentials in Budget");
       runwayEl.className = "pill pill-neutral";
     }
 
@@ -894,22 +924,22 @@
     progress.value = Math.min(stats.discretionarySpend, progress.max);
     progress.classList.toggle("over", stats.discretionarySpend > wf.toFun);
     document.getElementById("ovSafeNote").textContent = wf.shortfall > 0
-      ? `${fmtEUR(wf.shortfall)} below your monthly essentials.`
-      : `${fmtEUR(wf.toFun)} planned · ${fmtEUR(stats.discretionarySpend)} spent`;
+      ? L`${fmtEUR(wf.shortfall)} below your monthly essentials.`
+      : L`${fmtEUR(wf.toFun)} planned · ${fmtEUR(stats.discretionarySpend)} spent`;
     const planned = wf.totalIncome > stats.income;
-    document.getElementById("incomeLabel").textContent = planned ? "Planned income" : "Income";
-    document.getElementById("incomeLink").title = planned ? "View monthly plan" : "View this month’s income";
+    document.getElementById("incomeLabel").textContent = planned ? L("Planned income") : L("Income");
+    document.getElementById("incomeLink").title = planned ? L("View monthly plan") : L("View this month’s income");
     document.getElementById("excludedRow").hidden = !stats.excludedCount;
     document.getElementById("ovIncome").textContent = fmtEUR(effectiveMonthIncome);
     document.getElementById("ovSpend").textContent = fmtEUR(stats.spend);
-    document.getElementById("ovExcluded").textContent = `${fmtEUR(stats.excluded)} (${stats.excludedCount} tx)`;
+    document.getElementById("ovExcluded").textContent = L`${fmtEUR(stats.excluded)} (${stats.excludedCount} tx)`;
 
     // Accounts strip filtered by activeScope, with Ownership badges & inline Edit / Delete
     const visibleAccts = getVisibleAccounts(activeScope);
     const acctEl = document.getElementById("ovAccounts");
     const showPortfolioCard = activeScope !== "shared" && state.holdings.length > 0;
     if (!visibleAccts.length && !showPortfolioCard) {
-      acctEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">No accounts in this view. Add an account or change the filter above.</div>`;
+      acctEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${L("No accounts in this view. Add an account or change the filter above.")}</div>`;
     } else {
       const acctCards = visibleAccts.map((a) => {
         const isShared = a.ownership === "shared";
@@ -917,26 +947,26 @@
         const w = getAccountWeight(a, activeScope);
         const shownBal = (Number(a.balance) || 0) * w;
         const badge = isShared
-          ? `<span class="pill pill-shared">Shared · ${pct}%${a.sharedWith ? ` (${escapeHtml(a.sharedWith)})` : ""}</span>`
-          : `<span class="pill pill-personal">Personal</span>`;
+          ? `<span class="pill pill-shared">${L`Shared · ${pct}%${a.sharedWith ? ` (${escapeHtml(a.sharedWith)})` : ""}`}</span>`
+          : `<span class="pill pill-personal">${L("Personal")}</span>`;
         const subBal = a.balance != null && isShared && activeScope === "my_share"
-          ? `<div class="muted mono sensitive">Your ${pct}% share (Full: ${fmtEUR(a.balance)})</div>`
+          ? `<div class="muted mono sensitive">${L`Your ${pct}% share (Full: ${fmtEUR(a.balance)})`}</div>`
           : "";
         return `
           <div class="account-tile ${isShared ? "is-shared" : ""}">
             <div class="account-top">
               <div>
-                <div class="account-bank">${escapeHtml(a.bank)} · ${escapeHtml(a.type)}</div>
+                <div class="account-bank">${escapeHtml(a.bank)} · ${escapeHtml(L(a.type))}</div>
                 <div class="account-name">${escapeHtml(a.name)}</div>
               </div>
               <div style="display:flex;gap:4px;">
-                <button class="btn btn-sm" data-edit-acct="${escapeHtml(a.id)}">Edit</button>
-                <button class="btn btn-sm btn-danger" aria-label="Remove account" data-del-acct="${escapeHtml(a.id)}">×</button>
+                <button class="btn btn-sm" data-edit-acct="${escapeHtml(a.id)}">${L("Edit")}</button>
+                <button class="btn btn-sm btn-danger" aria-label="${L("Remove account")}" data-del-acct="${escapeHtml(a.id)}">×</button>
               </div>
             </div>
             <div style="margin:6px 0 8px;">${badge}</div>
-            <div class="account-iban mono">${escapeHtml(a.iban || "Manual / CSV")}</div>
-            <div class="account-bal mono sensitive">${a.balance == null ? "Unavailable" : fmtEUR(shownBal)}</div>
+            <div class="account-iban mono">${escapeHtml(a.iban || L("Manual / CSV"))}</div>
+            <div class="account-bal mono sensitive">${a.balance == null ? L("Unavailable") : fmtEUR(shownBal)}</div>
             ${subBal}
           </div>
         `;
@@ -944,10 +974,10 @@
 
       const portCard = showPortfolioCard ? `
         <div class="account-tile">
-          <div class="account-bank">Portfolio · ${state.holdings.length} positions</div>
-          <div class="account-name">Total Investments</div>
-          <div style="margin:6px 0 8px;"><span class="pill pill-personal">Personal</span></div>
-          <div class="account-iban mono">Holdings Value</div>
+          <div class="account-bank">${L`Portfolio · ${state.holdings.length} positions`}</div>
+          <div class="account-name">${L("Total Investments")}</div>
+          <div style="margin:6px 0 8px;"><span class="pill pill-personal">${L("Personal")}</span></div>
+          <div class="account-iban mono">${L("Holdings Value")}</div>
           <div class="account-bal mono sensitive">${fmtEUR(calcPortfolioTotal())}</div>
         </div>
       ` : "";
@@ -963,17 +993,17 @@
           const own = getTxOwnership(tx);
           const w = getTxWeight(tx, activeScope);
           const amt = (Number(tx.amount) || 0) * w;
-          const tag = own === "shared" ? `<span class="src-badge fallback">Shared</span>` : "";
+          const tag = own === "shared" ? `<span class="src-badge fallback">${L("Shared")}</span>` : "";
           return `
             <tr>
               <td class="mono">${escapeHtml(tx.date)}</td>
               <td><strong>${escapeHtml(tx.merchant)}</strong>${tag}</td>
-              <td><span class="pill pill-neutral">${escapeHtml(tx.category)}</span></td>
+              <td><span class="pill pill-neutral">${escapeHtml(L(tx.category))}</span></td>
               <td class="num mono sensitive" style="color:${amt >= 0 ? "var(--sage)" : "var(--text)"};font-weight:600;">${fmtEUR(amt)}</td>
             </tr>
           `;
         }).join("")
-      : `<tr><td colspan="4" class="muted">No transactions in this account view yet.</td></tr>`;
+      : `<tr><td colspan="4" class="muted">${L("No transactions in this account view yet.")}</td></tr>`;
 
     // Net Worth Chart
     const history = scopedHistory();
@@ -981,7 +1011,7 @@
     const toggle = document.getElementById("historyToggle");
     toggle.hidden = !history.length;
     if (toggle.hidden) panel.hidden = true;
-    toggle.textContent = panel.hidden ? "History" : "Hide history";
+    toggle.textContent = panel.hidden ? L("History") : L("Hide history");
     toggle.setAttribute("aria-expanded", String(!panel.hidden));
     if (!panel.hidden && !window.Chart) {
       panel.querySelector(".chart-wrap").innerHTML = history.map(point =>
@@ -989,7 +1019,7 @@
       ).join("");
     }
     if (!panel.hidden && window.Chart) {
-      const labels = [...history.map((h) => h.label), "Now"];
+      const labels = [...history.map((h) => h.label), L("Now")];
       const values = [...history.map((h) => h.value), Math.round(nw * 100) / 100];
       const ctx = document.getElementById("netWorthChart").getContext("2d");
       if (charts.netWorth) charts.netWorth.destroy();
@@ -998,7 +1028,7 @@
         data: {
           labels,
           datasets: [{
-            label: "Net Worth (€)",
+            label: L("Net Worth (€)"),
             data: values,
             borderColor: "#175A63",
             backgroundColor: "rgba(23, 90, 99, 0.12)",
@@ -1032,39 +1062,39 @@
     const live = edgeStatus.enableBankingEnabled;
     document.getElementById("btnLiveSync").hidden = !live;
     document.getElementById("ebStatusText").textContent = live
-      ? "Connect a supported bank through Enable Banking, or add an account manually."
-      : "Choose a bank to add an account manually. Live connections are off.";
+      ? L("Connect a supported bank through Enable Banking, or add an account manually.")
+      : L("Choose a bank to add an account manually. Live connections are off.");
     document.getElementById("bankAccounts").innerHTML = getVisibleAccounts().map(a => `
       <div class="bank-row">
         <div><strong>${escapeHtml(a.name)}</strong>
-          <div class="muted">${escapeHtml(a.bank)} · ${a.ownership === "shared" ? "Shared" : "Personal"} · ${a.uid ? "Linked" : "Manual"}</div>
+          <div class="muted">${escapeHtml(a.bank)} · ${a.ownership === "shared" ? L("Shared") : L("Personal")} · ${a.uid ? L("Linked") : L("Manual")}</div>
         </div>
-        <strong class="sensitive">${a.balance == null ? "Unavailable" : fmtEUR(a.balance)}</strong>
-        <button class="btn btn-sm" data-edit-acct="${escapeHtml(a.id)}" aria-label="Edit ${escapeHtml(a.name)}">Edit</button>
+        <strong class="sensitive">${a.balance == null ? L("Unavailable") : fmtEUR(a.balance)}</strong>
+        <button class="btn btn-sm" data-edit-acct="${escapeHtml(a.id)}" aria-label="${L`Edit ${escapeHtml(a.name)}`}">${L("Edit")}</button>
       </div>`).join("") || `<p class="muted">${state.accounts.length
-        ? "No accounts in this view. Try All to see your other accounts."
-        : "Add your first account to track its balance and link your statements."}</p>`;
+        ? L("No accounts in this view. Try All to see your other accounts.")
+        : L("Add your first account to track its balance and link your statements.")}</p>`;
 
     document.getElementById("bankDirectory").innerHTML = list.map(b => {
       const manual = !live || b.auth.includes("Manual");
       return `<div class="bank-row">
-        <div><strong>${escapeHtml(b.name)}</strong><div class="muted">${escapeHtml(b.type)}</div></div>
+        <div><strong>${escapeHtml(b.name)}</strong><div class="muted">${escapeHtml(L(b.type))}</div></div>
         <button class="btn btn-sm" data-connect-bank="${escapeHtml(b.aspsp)}" data-bank-label="${escapeHtml(b.name)}" data-manual="${manual}"
-          aria-label="${manual ? "Add" : "Connect"} ${escapeHtml(b.name)}">${manual ? "Add" : "Connect"}</button>
+          aria-label="${manual ? L("Add") : L("Connect")} ${escapeHtml(b.name)}">${manual ? L("Add") : L("Connect")}</button>
       </div>`;
-    }).join("") || '<p class="muted">No matches. You can still add an account above.</p>';
+    }).join("") || `<p class="muted">${L("No matches. You can still add an account above.")}</p>`;
   }
 
   // ---------- RENDER BUDGET & HOURS ----------
   // The text list carries the same information as the decorative strip.
   function allocationBreakdown(rows, total) {
     const parts = rows.map(([label, amount]) => ({
-      label: escapeHtml(label), amount, share: total > 0 ? 100 * amount / total : 0
+      label: escapeHtml(L(label)), amount, share: total > 0 ? 100 * amount / total : 0
     }));
     return `<div class="mix-strip" aria-hidden="true">${parts.map(p =>
       `<span style="width:${p.share}%"></span>`).join("")}</div>
       <ul class="mix-list">${parts.map(p => `<li>
-        <span>${p.label}</span><small>${p.share.toFixed(1)}%</small>
+        <span>${p.label}</span><small>${L`${p.share.toFixed(1)}%`}</small>
         <strong>${fmtEUR(p.amount)}</strong>
       </li>`).join("")}</ul>`;
   }
@@ -1138,15 +1168,15 @@
   function renderHistorySummary(history) {
     const { windows, suggestions, recurring } = history;
     document.getElementById("limitGuide").textContent = suggestions.size
-      ? "Historical benchmarks reflect past purchases. Limits stay fixed until you change them."
-      : "Suggestions need spending in a category in 3 of the last 6 closed months, including 1 of the last 2.";
+      ? L("Historical benchmarks reflect past purchases. Limits stay fixed until you change them.")
+      : L("Suggestions need spending in a category in 3 of the last 6 closed months, including 1 of the last 2.");
     document.getElementById("spendingSummary").innerHTML = windows.map(w =>
-      `<div class="history-window"><strong>${w.days} days</strong>
-        <span>${w.dates.size ? fmtEUR(w.spent / 100) + " spent" : "No records"}</span>
-        ${w.dates.size ? `<small>${fmtEUR(w.income / 100)} income · ${fmtEUR((w.income - w.spent) / 100)} net · ${w.dates.size} active days</small>` : ""}
-      </div>`).join("") + (recurring.length ? `<h3 class="card-label">Possible monthly charges</h3>
-        <p class="muted">Same amount and merchant in each of the last three closed months.</p>
-        ${recurring.map(r => `<div class="history-window"><span>${escapeHtml(r.merchant)} · ${r.paid ? "Matched" : "Check this month"}</span>
+      `<div class="history-window"><strong>${L`${w.days} days`}</strong>
+        <span>${w.dates.size ? L`${fmtEUR(w.spent / 100)} spent` : L("No records")}</span>
+        ${w.dates.size ? `<small>${L`${fmtEUR(w.income / 100)} income · ${fmtEUR((w.income - w.spent) / 100)} net · ${w.dates.size} active days`}</small>` : ""}
+      </div>`).join("") + (recurring.length ? `<h3 class="card-label">${L("Possible monthly charges")}</h3>
+        <p class="muted">${L("Same amount and merchant in each of the last three closed months.")}</p>
+        ${recurring.map(r => `<div class="history-window"><span>${escapeHtml(r.merchant)} · ${r.paid ? L("Matched") : L("Check this month")}</span>
           <strong>${fmtEUR(r.cents / 100)}</strong></div>`).join("")}` : "");
   }
 
@@ -1203,25 +1233,25 @@
     document.getElementById("variableOutput").textContent = percent + "%";
     const hourly = state.budget.variableSources?.hourlyRate && state.budget.hourlyRate > 0 && state.budget.hoursMonth > 0;
     document.getElementById("variableNote").textContent = variableCents
-      ? fmtEUR(variableCents / 100) + " variable" + (hourly ? " · " + Number((state.budget.hoursMonth * percent / 100).toFixed(2)) + " projected hours" : "")
-      : "All income is counted. Mark variable sources in Edit profile to test a lean month.";
+      ? (hourly ? L`${fmtEUR(variableCents / 100)} variable · ${Number((state.budget.hoursMonth * percent / 100).toFixed(2))} projected hours` : L`${fmtEUR(variableCents / 100)} variable`)
+      : L("All income is counted. Mark variable sources in Edit profile to test a lean month.");
     const money = n => fmtEUR(n / 100);
     document.getElementById("scenarioTotals").innerHTML = [
-      ["Income counted", income], ["Essentials", essential], ["Planned contributions", protectedCents],
-      ["Flexible spending so far", spent], [balance < 0 ? "Shortfall" : "Still available", Math.abs(balance)]
+      [L("Income counted"), income], [L("Essentials"), essential], [L("Planned contributions"), protectedCents],
+      [L("Flexible spending so far"), spent], [balance < 0 ? L("Shortfall") : L("Still available"), Math.abs(balance)]
     ].map(([label, amount]) => `<div><span>${label}</span><strong>${money(amount)}</strong></div>`).join("");
     document.getElementById("scenarioTotals").classList.toggle("shortfall", balance < 0);
-    const message = !state.budget.survivalBaseline ? "Enter your monthly essentials first."
-      : balance < 0 ? "This scenario cannot cover your plan and recorded spending. No changes proposed."
-      : !balance ? "No flexible spending left in this scenario."
-      : !rows.length ? "Set a flexible limit or add more spending history to get a proposal."
-      : rows.some(r => !r.proposed) ? "Too little remains to set positive limits for all categories."
-      : !applicable ? "Current limits fit this scenario. No changes needed."
-      : "Monthly caps include spending so far. Existing caps never increase. Categories without a limit or history stay uncapped.";
+    const message = !state.budget.survivalBaseline ? L("Enter your monthly essentials first.")
+      : balance < 0 ? L("This scenario cannot cover your plan and recorded spending. No changes proposed.")
+      : !balance ? L("No flexible spending left in this scenario.")
+      : !rows.length ? L("Set a flexible limit or add more spending history to get a proposal.")
+      : rows.some(r => !r.proposed) ? L("Too little remains to set positive limits for all categories.")
+      : !applicable ? L("Current limits fit this scenario. No changes needed.")
+      : L("Monthly caps include spending so far. Existing caps never increase. Categories without a limit or history stay uncapped.");
     const show = state.budget.survivalBaseline > 0 && applicable;
     document.getElementById("scenarioNote").textContent = message;
     document.getElementById("scenarioRows").innerHTML = show ? rows.map(r =>
-      `<div class="history-window"><span>${escapeHtml(r.category)}</span><strong>${r.current ? money(r.current) : "No limit"} → ${money(r.proposed)}</strong></div>`
+      `<div class="history-window"><span>${escapeHtml(L(r.category))}</span><strong>${r.current ? money(r.current) : L("No limit")} → ${money(r.proposed)}</strong></div>`
     ).join("") : "";
     document.getElementById("reviewScenario").hidden = !show;
   }
@@ -1288,19 +1318,19 @@
     document.getElementById("goalProgress").hidden = !target;
     document.getElementById("goalAmounts").textContent = `${fmtEUR(saved / 100)} / ${fmtEUR(target / 100)}`;
     document.getElementById("goalBar").style.width = `${percent}%`;
-    document.getElementById("goalNote").textContent = !target ? "Enter a goal amount to follow your progress."
-      : !left ? "Goal reached."
-      : months === null ? `${fmtEUR(left / 100)} left. Choose the Goal plan above to set money aside each month.`
-      : `${fmtEUR(left / 100)} left. About ${months} ${months === 1 ? "month" : "months"} with the ${fmtEUR(plan.toAside)} you set aside monthly.`;
+    document.getElementById("goalNote").textContent = !target ? L("Enter a goal amount to follow your progress.")
+      : !left ? L("Goal reached.")
+      : months === null ? L`${fmtEUR(left / 100)} left. Choose the Goal plan above to set money aside each month.`
+      : L`${fmtEUR(left / 100)} left. About ${months} ${months === 1 ? L("month") : L("months")} with the ${fmtEUR(plan.toAside)} you set aside monthly.`;
   }
 
   let planKind = "safety";
   const PLAN_NOTES = {
-    safety: "Moves part of your flexible budget to the emergency reserve.",
-    growth: "Moves part of your flexible budget to investing. Your reserve grows as planned today.",
-    economy: "Spends less each month and keeps the difference aside.",
-    exams: "Cuts paid hours next month only. Hours return to your plan the month after. This one-off test cannot be applied.",
-    goal: "Sets money aside each month for a trip, a purchase or a project."
+    safety: L("Moves part of your flexible budget to the emergency reserve."),
+    growth: L("Moves part of your flexible budget to investing. Your reserve grows as planned today."),
+    economy: L("Spends less each month and keeps the difference aside."),
+    exams: L("Cuts paid hours next month only. Hours return to your plan the month after. This one-off test cannot be applied."),
+    goal: L("Sets money aside each month for a trip, a purchase or a project.")
   };
 
   function renderPlans() {
@@ -1321,10 +1351,10 @@
     document.getElementById("planNote").textContent = PLAN_NOTES[kind];
 
     const fields = exams ? [hoursField] : [monthlyField];
-    const message = !(plan.baseline > 0) || !plan.sources.length ? "Add your income and monthly essentials in Budget to compare plans."
-      : fields.some(f => !f.validity.valid) ? "Enter amounts and hours of zero or more."
-      : exams && !(b.hourlyRate > 0 && b.hoursMonth > 0) ? "Add hourly pay and monthly hours in Budget to test an exam month."
-      : !exams && !(plan.toFun > 0) ? "Your plan has no flexible money to move. Review it in Budget first." : "";
+    const message = !(plan.baseline > 0) || !plan.sources.length ? L("Add your income and monthly essentials in Budget to compare plans.")
+      : fields.some(f => !f.validity.valid) ? L("Enter amounts and hours of zero or more.")
+      : exams && !(b.hourlyRate > 0 && b.hoursMonth > 0) ? L("Add hourly pay and monthly hours in Budget to test an exam month.")
+      : !exams && !(plan.toFun > 0) ? L("Your plan has no flexible money to move. Review it in Budget first.") : "";
     const status = document.getElementById("planStatus");
     document.getElementById("planComparison").hidden = Boolean(message);
     document.getElementById("reviewPlan").hidden = Boolean(message) || !planChange(kind, Number(monthlyField.value));
@@ -1339,29 +1369,29 @@
     const progress = goalProgress(b.goal, next.toSaved);
     const capped = !exams && next.moved < Math.round(choice.monthly * 100);
     status.textContent = [
-      capped ? `Limited to ${money(next.moved)}, your whole flexible budget.` : "",
-      exams ? `${money(next.loss)} less pay next month, taken from your reserve after its planned deposit.`
-        : `${money(next.flexible)} left for flexible spending each month instead of ${money(now.flexible)}.`,
-      kind === "goal" && progress.months ? `${money(progress.left)} left to save, reached in ${progress.months} ${progress.months === 1 ? "month" : "months"}.` : "",
-      next.points.at(-1).uncovered ? "Your reserve runs out in this plan. The uncovered gap needs another source of money." : ""
+      capped ? L`Limited to ${money(next.moved)}, your whole flexible budget.` : "",
+      exams ? L`${money(next.loss)} less pay next month, taken from your reserve after its planned deposit.`
+        : L`${money(next.flexible)} left for flexible spending each month instead of ${money(now.flexible)}.`,
+      kind === "goal" && progress.months ? L`${money(progress.left)} left to save, reached in ${progress.months} ${progress.months === 1 ? L("month") : L("months")}.` : "",
+      next.points.at(-1).uncovered ? L("Your reserve runs out in this plan. The uncovered gap needs another source of money.") : ""
     ].filter(Boolean).join(" ");
     status.classList.toggle("warn", next.points.at(-1).uncovered > 0);
 
-    const rows = [["Reserve", "reserve"], ["Invested from now", "invested"], ["Set aside", "saved"], ["Uncovered gap", "uncovered"]]
+    const rows = [[L("Reserve"), "reserve"], [L("Invested from now"), "invested"], [L("Set aside"), "saved"], [L("Uncovered gap"), "uncovered"]]
       .filter(([, key]) => ["reserve", "invested"].includes(key) || [now, next, low].some(r => r?.points.some(p => p[key])));
     document.getElementById("planRows").innerHTML = rows.map(([label, key]) => `<tr><th scope="row">${label}</th>${
       next.points.map((point, i) => {
         const current = now.points[i][key];
         return `<td><strong>${money(point[key])}</strong><small>${
-          current === point[key] ? "Same as now" : `Now ${money(current)}`}</small>${
-          low && low.points[i][key] !== point[key] ? `<small>Low ${money(low.points[i][key])}</small>` : ""}</td>`;
+          current === point[key] ? L("Same as now") : L`Now ${money(current)}`}</small>${
+          low && low.points[i][key] !== point[key] ? `<small>${L`Low ${money(low.points[i][key])}`}</small>` : ""}</td>`;
       }).join("")}</tr>`).join("");
     document.getElementById("planAssumptions").innerHTML = [
-      "Month 1 is next month. Income, essentials and contributions then repeat your current plan.",
-      "Flexible spending is counted in full, even if you usually spend less.",
-      "No investment returns, interest, inflation or tax are included.",
-      low ? "“Low” halves the income sources you marked as variable, every month."
-        : "No income source is marked as variable, so there is no low estimate."
+      L("Month 1 is next month. Income, essentials and contributions then repeat your current plan."),
+      L("Flexible spending is counted in full, even if you usually spend less."),
+      L("No investment returns, interest, inflation or tax are included."),
+      low ? L("“Low” halves the income sources you marked as variable, every month.")
+        : L("No income source is marked as variable, so there is no low estimate.")
     ].map(text => `<li>${text}</li>`).join("");
   }
 
@@ -1390,15 +1420,15 @@
     document.getElementById("separateField").hidden = b.tracking !== "separate";
     document.getElementById("trackingHint").textContent = tracking
       ? b.tracking === "hourly"
-        ? "All hourly work counts toward your tracker. For mixed work, enter student hours separately."
-        : "These student hours affect the tracker only. Enter the corresponding pay once below."
-      : "Your study status does not change your income.";
-    const profile = b.studies === "studying" ? "Student" : b.studies === "notStudying" ? "Not studying" : "";
+        ? L("All hourly work counts toward your tracker. For mixed work, enter student hours separately.")
+        : L("These student hours affect the tracker only. Enter the corresponding pay once below.")
+      : L("Your study status does not change your income.");
+    const profile = b.studies === "studying" ? L("Student") : b.studies === "notStudying" ? L("Not studying") : "";
     document.getElementById("profileSummary").textContent =
-      [profile, ...wf.sources.map(([label]) => label)].filter(Boolean).join(" · ") || "Set up your income sources";
+      [profile, ...wf.sources.map(([label]) => label)].filter(Boolean).join(" · ") || L("Set up your income sources");
     document.getElementById("incomeBreakdown").innerHTML = wf.sources.map(([label, amount]) =>
       `<div><span>${label}</span><strong>${fmtEUR(amount / 100)}</strong></div>`
-    ).join("") + `<div><span>Planned income</span><strong>${fmtEUR(wf.totalIncome)}</strong></div>`;
+    ).join("") + `<div><span>${L("Planned income")}</span><strong>${fmtEUR(wf.totalIncome)}</strong></div>`;
     setVal("bHourlyRate", b.hourlyRate);
     setVal("bHoursMonth", b.hoursMonth);
     setVal("bFixedSupport", b.fixedSupport);
@@ -1414,24 +1444,24 @@
 
     document.getElementById("planIncome").textContent = fmtEUR(wf.totalIncome);
     document.getElementById("allocatorBody").innerHTML = allocationBreakdown([
-      ["Essentials", wf.toBaseline], ["Reserve", wf.toBuffer],
-      ["Investing", wf.toInvest], ["Flexible", wf.toFun],
-      ...(wf.toAside > 0 ? [["Set aside", wf.toAside]] : [])
+      [L("Essentials"), wf.toBaseline], [L("Reserve"), wf.toBuffer],
+      [L("Investing"), wf.toInvest], [L("Flexible"), wf.toFun],
+      ...(wf.toAside > 0 ? [[L("Set aside"), wf.toAside]] : [])
     ], wf.totalIncome);
 
     const bufBox = document.getElementById("bufferCheckBox");
     if (wf.baseline === 0) {
       bufBox.className = "insight-item";
-      bufBox.textContent = "Add your monthly essentials to see how much is left.";
+      bufBox.textContent = L("Add your monthly essentials to see how much is left.");
     } else if (wf.shortfall > 0) {
       const canCover = (Number(b.bufferBalance) || 0) >= wf.shortfall;
       bufBox.className = `insight-item ${canCover ? "" : "warn"}`;
       bufBox.innerHTML = canCover
-        ? `Your reserve can cover this month’s gap of <strong>${fmtEUR(wf.shortfall)}</strong>.`
-        : `Your income falls short by <strong>${fmtEUR(wf.shortfall)}</strong>. Your reserve covers ${fmtEUR(b.bufferBalance)}.`;
+        ? L`Your reserve can cover this month’s gap of <strong>${fmtEUR(wf.shortfall)}</strong>.`
+        : L`Your income falls short by <strong>${fmtEUR(wf.shortfall)}</strong>. Your reserve covers ${fmtEUR(b.bufferBalance)}.`;
     } else {
       bufBox.className = "insight-item good";
-      bufBox.innerHTML = `<strong>${fmtEUR(wf.toFun)}</strong> for flexible spending this month.`;
+      bufBox.innerHTML = L`<strong>${fmtEUR(wf.toFun)}</strong> for flexible spending this month.`;
     }
 
     // Smoothing Buffer Progress
@@ -1446,7 +1476,7 @@
     const quota = Number(b.hoursQuota) || 0;
     const hPct = quota > 0 ? Math.min(100, (usedHours / quota) * 100) : 0;
     const hRem = Math.max(0, quota - usedHours);
-    document.getElementById("hoursQuotaText").textContent = `${usedHours} / ${quota} h (${hRem} h left)`;
+    document.getElementById("hoursQuotaText").textContent = L`${usedHours} / ${quota} h (${hRem} h left)`;
     const hBar = document.getElementById("hoursQuotaBar");
     hBar.style.width = `${hPct.toFixed(1)}%`;
     hBar.className = `bar-fill ${hPct >= 95 ? "over" : hPct >= 80 ? "warn" : ""}`;
@@ -1454,7 +1484,7 @@
     // Envelopes with inline editable cap
     const stats = getCurrentMonthStats();
     const { day, days, pacePct } = monthPace();
-    document.getElementById("paceLabel").textContent = `Day ${day} of ${days}`;
+    document.getElementById("paceLabel").textContent = L`Day ${day} of ${days}`;
 
     renderHistorySummary(history);
     renderScenario(history, stats);
@@ -1467,20 +1497,20 @@
       return `
         <div class="envelope">
           <div class="envelope-head">
-            <span><strong>${escapeHtml(cat)}</strong></span>
+            <span><strong>${escapeHtml(L(cat))}</strong></span>
             <span class="mono" style="display:flex;align-items:center;gap:6px;">
-              <span class="sensitive">${fmtEUR(spent)} spent</span>
-              <input type="number" class="inline-cap mono sensitive" inputmode="decimal" aria-label="${escapeHtml(cat)} monthly limit in euros" data-env-cap="${escapeHtml(cat)}" value="${cap}" step="0.01" min="0" />
+              <span class="sensitive">${L`${fmtEUR(spent)} spent`}</span>
+              <input type="number" class="inline-cap mono sensitive" inputmode="decimal" aria-label="${L`${escapeHtml(L(cat))} monthly limit in euros`}" data-env-cap="${escapeHtml(cat)}" value="${cap}" step="0.01" min="0" />
             </span>
           </div>
           <div class="bar-track sensitive" ${cap > 0 ? "" : "hidden"}>
             <div class="bar-fill ${cls}" style="width:${pct.toFixed(1)}%"></div>
-            <div class="pace-marker" style="left:${pacePct}%" title="Today's expected pace (${pacePct}%)"></div>
+            <div class="pace-marker" style="left:${pacePct}%" title="${L`Today's expected pace (${pacePct}%)`}"></div>
           </div>
           ${proposal ? `<div class="limit-proposal">
-            <span class="sensitive">Suggested <strong>${fmtEUR(proposal.limit)}</strong> · ${proposal.count} months</span>
+            <span class="sensitive">${L("Suggested")} <strong>${fmtEUR(proposal.limit)}</strong>${L` · ${proposal.count} months`}</span>
             <button type="button" class="btn btn-sm" data-proposal="${escapeHtml(cat)}" data-amount="${proposal.limit}"
-              aria-label="Review suggested limit for ${escapeHtml(cat)}">Review</button>
+              aria-label="${L`Review suggested limit for ${escapeHtml(L(cat))}`}">${L("Review")}</button>
           </div>` : ""}
         </div>
       `;
@@ -1491,8 +1521,8 @@
     document.getElementById("rulesBody").innerHTML = state.rules.map((r, idx) => `
       <tr>
         <td class="mono">${escapeHtml(r.keyword)}</td>
-        <td><span class="pill pill-info">${escapeHtml(r.category)}</span></td>
-        <td class="num"><button class="btn btn-sm" data-del-rule="${idx}">Remove</button></td>
+        <td><span class="pill pill-info">${escapeHtml(L(r.category))}</span></td>
+        <td class="num"><button class="btn btn-sm" data-del-rule="${idx}">${L("Remove")}</button></td>
       </tr>
     `).join("");
   }
@@ -1503,9 +1533,9 @@
     const flows = Number(meta.ytdNetContributions) || 0;
     const denominator = start + 0.5 * flows;
     if (denominator > 0) {
-      return { label: "Estimated YTD return", percent: 100 * (total - start - flows) / denominator };
+      return { label: L("Estimated YTD return"), percent: 100 * (total - start - flows) / denominator };
     }
-    return { label: "Return on cost", percent: cost > 0 ? 100 * (total - cost) / cost : null };
+    return { label: L("Return on cost"), percent: cost > 0 ? 100 * (total - cost) / cost : null };
   }
 
   function renderInvestments() {
@@ -1521,11 +1551,11 @@
     const result = portfolioReturn(total, totalCost, meta);
     document.getElementById("invTotal").textContent = fmtEUR(total);
     document.getElementById("invGainLabel").textContent = state.holdings.length
-      ? `${pnl >= 0 ? "+" : ""}${fmtEUR(pnl)} unrealized` : "Add a holding to start tracking its value.";
+      ? L`${pnl >= 0 ? "+" : ""}${fmtEUR(pnl)} unrealized` : L("Add a holding to start tracking its value.");
     document.getElementById("invReturnLabel").textContent = result.label;
     document.getElementById("invDietz").textContent = result.percent == null
-      ? "—" : `${result.percent >= 0 ? "+" : ""}${result.percent.toFixed(2)}%`;
-    document.getElementById("invDecompLabel").textContent = `Cost basis ${fmtEUR(totalCost)}`;
+      ? "—" : L`${result.percent >= 0 ? "+" : ""}${result.percent.toFixed(2)}%`;
+    document.getElementById("invDecompLabel").textContent = L`Cost basis ${fmtEUR(totalCost)}`;
 
     const classTotals = { Equities: 0, Bonds: 0, Cash: 0, Alternatives: 0 };
     document.getElementById("holdingsBody").innerHTML = state.holdings.length
@@ -1536,32 +1566,32 @@
           return `
             <tr>
               <td><strong>${escapeHtml(h.ticker)}</strong><div class="muted">${escapeHtml(h.broker || "")}</div></td>
-              <td><span class="pill pill-neutral">${escapeHtml(h.assetClass)}</span></td>
-              <td class="num mono sensitive" data-label="Shares">${escapeHtml(String(h.shares))}</td>
-              <td class="num mono sensitive" data-label="Price">${fmtEUR(h.price)}</td>
+              <td><span class="pill pill-neutral">${escapeHtml(L(h.assetClass))}</span></td>
+              <td class="num mono sensitive" data-label="${L("Shares")}">${escapeHtml(String(h.shares))}</td>
+              <td class="num mono sensitive" data-label="${L("Price")}">${fmtEUR(h.price)}</td>
               <td class="num mono sensitive"><strong>${fmtEUR(val)}</strong></td>
-              <td class="num mono sensitive" data-label="Weight">${w.toFixed(1)}%</td>
+              <td class="num mono sensitive" data-label="${L("Weight")}">${L`${w.toFixed(1)}%`}</td>
               <td class="num" style="white-space:nowrap;">
-                <button class="btn btn-sm" data-edit-holding="${escapeHtml(h.id)}">Edit</button>
-                <button class="btn btn-sm btn-danger" aria-label="Remove ${escapeHtml(h.ticker)}" data-del-holding="${escapeHtml(h.id)}">×</button>
+                <button class="btn btn-sm" data-edit-holding="${escapeHtml(h.id)}">${L("Edit")}</button>
+                <button class="btn btn-sm btn-danger" aria-label="${L`Remove ${escapeHtml(h.ticker)}`}" data-del-holding="${escapeHtml(h.id)}">×</button>
               </td>
             </tr>
           `;
         }).join("")
-      : `<tr><td colspan="7" class="muted">Use Add holding for individual assets or Curvo for a managed portfolio.</td></tr>`;
+      : `<tr><td colspan="7" class="muted">${L("Use Add holding for individual assets or Curvo for a managed portfolio.")}</td></tr>`;
 
     const flags = [];
     if (total === 0) {
-      flags.push("Your allocation will appear once your holdings have a positive value.");
+      flags.push(L("Your allocation will appear once your holdings have a positive value."));
     } else {
       for (const [cls, target] of Object.entries(meta.targetAllocation)) {
         const curr = ((classTotals[cls] || 0) / total) * 100;
         const drift = curr - target;
         if (Math.abs(drift) >= 5) {
-          flags.push(`<span class="pill pill-warn">${escapeHtml(cls)} ${drift > 0 ? "+" : ""}${drift.toFixed(1)} pts vs ${target}%</span>`);
+          flags.push(`<span class="pill pill-warn">${L`${escapeHtml(L(cls))} ${drift > 0 ? "+" : ""}${drift.toFixed(1)} pts vs ${target}%`}</span>`);
         }
       }
-      if (!flags.length) flags.push(`<span class="pill pill-pos">Within ±5 pt target band</span>`);
+      if (!flags.length) flags.push(`<span class="pill pill-pos">${L("Within ±5 pt target band")}</span>`);
     }
     document.getElementById("invFlags").innerHTML = flags.join(" ");
 
@@ -1582,13 +1612,13 @@
       monthly >= 0 && rate >= 0 && rate <= 0.2;
     plot.hidden = !valid;
     if (!valid) {
-      result.textContent = "Use a non-negative contribution, a rate from 0 to 20% and 1–40 whole years.";
+      result.textContent = L("Use a non-negative contribution, a rate from 0 to 20% and 1–40 whole years.");
       return;
     }
     const labels = [], totalSeries = [], contribSeries = [];
     let bal = startVal, contributed = startVal;
     for (let y = 0; y <= years; y++) {
-      labels.push(`Yr ${y}`);
+      labels.push(L`Yr ${y}`);
       totalSeries.push(Math.round(bal));
       contribSeries.push(Math.round(contributed));
       if (y === years) break;
@@ -1598,9 +1628,9 @@
       }
     }
 
-    result.innerHTML = `<span>After ${years} ${years === 1 ? "year" : "years"} <strong>${fmtEUR(bal)}</strong></span>
-      <span>Starting value + deposits <strong>${fmtEUR(contributed)}</strong></span>
-      <span>Estimated growth <strong>${fmtEUR(bal - contributed)}</strong></span>`;
+    result.innerHTML = `<span>${L`After ${years} ${years === 1 ? L("year") : L("years")}`} <strong>${fmtEUR(bal)}</strong></span>
+      <span>${L("Starting value + deposits")} <strong>${fmtEUR(contributed)}</strong></span>
+      <span>${L("Estimated growth")} <strong>${fmtEUR(bal - contributed)}</strong></span>`;
     const canvas = document.getElementById("projChart");
     const fallback = document.getElementById("projectionFallback");
     canvas.hidden = !window.Chart;
@@ -1609,12 +1639,12 @@
       const high = Math.max(1, ...totalSeries, ...contribSeries);
       const points = series => series.map((value, i) =>
         `${i * 600 / years},${148 - 144 * value / high}`).join(" ");
-      fallback.innerHTML = `<div class="plot-key">Projected value <span>Starting value + deposits</span></div>
-        <svg viewBox="0 0 600 152" preserveAspectRatio="none" role="img" aria-label="Projected value over ${years} years">
+      fallback.innerHTML = `<div class="plot-key">${L("Projected value")} <span>${L("Starting value + deposits")}</span></div>
+        <svg viewBox="0 0 600 152" preserveAspectRatio="none" role="img" aria-label="${L`Projected value over ${years} years`}">
           <polygon fill="var(--primary-soft)" points="0,148 ${points(totalSeries)} 600,148"/>
           <polyline fill="none" stroke="var(--primary)" stroke-width="3" vector-effect="non-scaling-stroke" points="${points(totalSeries)}"/>
           <polyline fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke" points="${points(contribSeries)}"/>
-        </svg><div class="plot-axis"><span>Today</span><span>Year ${years}</span></div>`;
+        </svg><div class="plot-axis"><span>${L("Today")}</span><span>${L`Year ${years}`}</span></div>`;
       return;
     }
     const ctx = canvas.getContext("2d");
@@ -1624,15 +1654,15 @@
       data: {
         labels,
         datasets: [
-          { label: "Projected Portfolio (€)", data: totalSeries, borderColor: "#175A63", backgroundColor: "rgba(23, 90, 99, 0.12)", fill: true, tension: 0.3 },
-          { label: "Starting value + deposits (€)", data: contribSeries, borderColor: "#B25841", borderDash: [5, 5], fill: false, tension: 0.1 }
+          { label: L("Projected Portfolio (€)"), data: totalSeries, borderColor: "#175A63", backgroundColor: "rgba(23, 90, 99, 0.12)", fill: true, tension: 0.3 },
+          { label: L("Starting value + deposits (€)"), data: contribSeries, borderColor: "#B25841", borderDash: [5, 5], fill: false, tension: 0.1 }
         ]
       },
       options: {
         animation: false, responsive: true, maintainAspectRatio: false,
         scales: {
           x: { ticks: { maxTicksLimit: 6, maxRotation: 0 } },
-          y: { ticks: { maxTicksLimit: 6, callback: value => value.toLocaleString("en-GB", {
+          y: { ticks: { maxTicksLimit: 6, callback: value => value.toLocaleString(LOCALE, {
             style: "currency", currency: "EUR", notation: "compact", maximumFractionDigits: 1
           }) } }
         }
@@ -1675,7 +1705,7 @@
     const monthKey = months.join(",");
     if (monthSelect.dataset.months !== monthKey) {
       monthSelect.dataset.months = monthKey;
-      const formatter = new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
+      const formatter = new Intl.DateTimeFormat(LOCALE, { month: "short", year: "numeric", timeZone: "UTC" });
       monthSelect.options.length = 1;
       for (const key of months) {
         const date = new Date(key + "-01T00:00:00Z");
@@ -1687,16 +1717,16 @@
     const flow = document.getElementById("txFlow").value;
     const rows = ledgerRows(visible, { q, month, cat, acctF, flow });
     const filterCount = [month, flow, cat !== "ALL", acctF !== "ALL"].filter(Boolean).length;
-    document.getElementById("txToggle").textContent = filterCount ? `Filters (${filterCount})` : "Filters";
+    document.getElementById("txToggle").textContent = filterCount ? L`Filters (${filterCount})` : L("Filters");
     const filtered = !!(q || filterCount);
     document.getElementById("txClear").hidden = !filtered;
     document.getElementById("txCount").textContent =
-      (flow ? flow[0].toUpperCase() + flow.slice(1) + (month ? " · " + month : "") + " · " : "") +
-      (filtered ? rows.length + " of " : "") + visible.length +
-      (visible.length === 1 ? " transaction" : " transactions");
+      (flow ? L(flow[0].toUpperCase() + flow.slice(1)) + (month ? " · " + month : "") + " · " : "") +
+      (filtered ? L`${rows.length} of ${visible.length} transactions`
+        : visible.length === 1 ? L`${visible.length} transaction` : L`${visible.length} transactions`);
 
     const optionsHtml = (selected) =>
-      CATEGORIES.map((c) => `<option value="${escapeHtml(c)}" ${c === selected ? "selected" : ""}>${escapeHtml(c)}</option>`).join("");
+      CATEGORIES.map((c) => `<option value="${escapeHtml(c)}" ${c === selected ? "selected" : ""}>${escapeHtml(L(c))}</option>`).join("");
 
     document.getElementById("txLedgerBody").innerHTML = rows.length
       ? rows.map((t) => {
@@ -1704,30 +1734,30 @@
           const w = getTxWeight(t, activeScope);
           const shownAmt = (Number(t.amount) || 0) * w;
           const ownPill = own === "shared" ? "pill-shared" : "pill-personal";
-          const ownLabel = own === "shared" ? "Shared" : "Personal";
+          const ownLabel = own === "shared" ? L("Shared") : L("Personal");
           const shareNote = own === "shared" && activeScope === "my_share"
-            ? `<div class="muted mono">${Math.round(w * 100)}% of ${fmtEUR(t.amount)}</div>`
+            ? `<div class="muted mono">${L`${Math.round(w * 100)}% of ${fmtEUR(t.amount)}`}</div>`
             : "";
           return `
             <tr>
               <td class="mono">${escapeHtml(t.date)}</td>
               <td>
-                <div>${escapeHtml(t.account || "Manual")}</div>
-                <button class="pill ${ownPill}" style="border:none;cursor:pointer;margin-top:3px;" data-tx-own="${escapeHtml(t.id)}" title="Click to switch between Personal and Shared">${ownLabel}</button>
+                <div>${escapeHtml(L(t.account || "Manual"))}</div>
+                <button class="pill ${ownPill}" style="border:none;cursor:pointer;margin-top:3px;" data-tx-own="${escapeHtml(t.id)}" title="${L("Click to switch between Personal and Shared")}">${ownLabel}</button>
               </td>
               <td><strong>${escapeHtml(t.merchant)}</strong>${renderSourceBadge(t.catSource)}</td>
-              <td><select aria-label="Category" data-tx-cat="${escapeHtml(t.id)}">${optionsHtml(t.category)}</select></td>
+              <td><select aria-label="${L("Category")}" data-tx-cat="${escapeHtml(t.id)}">${optionsHtml(t.category)}</select></td>
               <td>
                 <button class="btn btn-sm ${isExcluded(t) ? "btn-primary" : ""}" data-tx-transfer="${escapeHtml(t.id)}">
-                  ${isExcluded(t) ? "Excluded" : "Counted"}
+                  ${isExcluded(t) ? L("Excluded") : L("Counted")}
                 </button>
               </td>
               <td class="num mono sensitive" style="font-weight:700;color:${shownAmt >= 0 ? "var(--sage)" : "var(--text)"};">${fmtEUR(shownAmt)}${shareNote}</td>
-              <td class="num"><button class="btn btn-sm btn-danger" aria-label="Remove transaction" data-del-tx="${escapeHtml(t.id)}">×</button></td>
+              <td class="num"><button class="btn btn-sm btn-danger" aria-label="${L("Remove transaction")}" data-del-tx="${escapeHtml(t.id)}">×</button></td>
             </tr>
           `;
         }).join("")
-      : `<tr><td colspan="7" class="muted">${filtered ? "No matches. Try clearing the filters." : "No transactions in this view yet. Add one or import a CSV in Banks."}</td></tr>`;
+      : `<tr><td colspan="7" class="muted">${filtered ? L("No matches. Try clearing the filters.") : L("No transactions in this view yet. Add one or import a CSV in Banks.")}</td></tr>`;
   }
 
   function renderAll() {
@@ -1839,17 +1869,17 @@
   function renderSourceBadge(src) {
     if (!src) return "";
     const map = {
-      own_transfer: ["Own Transfer", "live"],
-      user_rule: ["Rule", ""],
-      learned: ["Learned", "live"],
-      be_brand_catalog: ["BE Brand", ""],
+      own_transfer: [L("Own Transfer"), "live"],
+      user_rule: [L("Rule"), ""],
+      learned: [L("Learned"), "live"],
+      be_brand_catalog: [L("BE Brand"), ""],
       mcc: ["MCC", ""],
       osm_belgium: ["OSM BE", "live"],
       "osm_belgium (cached)": ["OSM BE", "live"],
       wikidata: ["Wikidata", "live"],
       "wikidata (cached)": ["Wikidata", "live"],
-      workers_ai: ["Edge AI", "live"],
-      fallback: ["Unmatched", "fallback"]
+      workers_ai: [L("Edge AI"), "live"],
+      fallback: [L("Unmatched"), "fallback"]
     };
     const [label, cls] = map[src] || [src, ""];
     return `<span class="src-badge ${cls}">${escapeHtml(label)}</span>`;
@@ -1913,15 +1943,15 @@
     if (!targets.length && ownFlagged > 0) {
       saveState();
       renderAll();
-      if (showFeedback) showToast(`Auto-flagged ${ownFlagged} own/shared account transfer(s) as Internal Transfer.`);
+      if (showFeedback) showToast(L`Auto-flagged ${ownFlagged} own/shared account transfer(s) as Internal Transfer.`);
       return;
     }
     if (!targets.length) {
-      if (showFeedback) showToast("All transactions are already intelligently categorized.");
+      if (showFeedback) showToast(L("All transactions are already intelligently categorized."));
       return;
     }
 
-    if (showFeedback) showToast(`Smart-sorting ${targets.length} transaction(s) ${state.merchantLookup ? "with online lookup" : "on your own instance"}…`);
+    if (showFeedback) showToast(L`Smart-sorting ${targets.length} transaction(s) ${state.merchantLookup ? L("with online lookup") : L("on your own instance")}…`);
     let updated = 0;
 
     // Process in chunks of 35 to stay inside Worker batch limits
@@ -1960,7 +1990,7 @@
     if (initialState !== state) return;
     saveState();
     renderAll();
-    if (showFeedback) showToast(`Smart Categorizer sorted ${updated} transaction(s).`);
+    if (showFeedback) showToast(L`Smart Categorizer sorted ${updated} transaction(s).`);
   }
 
   function learnRuleFromEdit(merchant, category) {
@@ -2038,20 +2068,20 @@
     const { pending, skipped, invalid } = review;
     document.getElementById("csvDestination").textContent = destination;
     document.getElementById("csvStats").innerHTML = [
-      ["New", pending.length], ["Duplicates", skipped], ["Invalid", invalid]
+      [L("New"), pending.length], [L("Duplicates"), skipped], [L("Invalid"), invalid]
     ].map(([label, count]) => `<div><strong>${count}</strong>${label}</div>`).join("");
     document.getElementById("csvSample").innerHTML = pending.slice(0, 4).map(t => `
       <div class="bank-row">
         <div><strong>${escapeHtml(t.merchant)}</strong><div class="muted">${escapeHtml(t.date)}</div></div>
         <strong>${fmtEUR(t.amount)}</strong>
       </div>`).join("");
-    const extra = pending.length > 4 ? `Showing 4 of ${pending.length} new transactions. ` : "";
+    const extra = pending.length > 4 ? L`Showing 4 of ${pending.length} new transactions. ` : "";
     document.getElementById("csvNote").textContent = pending.length
-      ? extra + "Only new transactions will be added. Your balance stays unchanged."
-      : invalid ? "No new transactions. Check your dates, amounts and column separators." : "All transactions are already recorded.";
+      ? extra + L("Only new transactions will be added. Your balance stays unchanged.")
+      : invalid ? L("No new transactions. Check your dates, amounts and column separators.") : L("All transactions are already recorded.");
     const confirm = document.getElementById("confirmCsv");
     confirm.hidden = !pending.length;
-    confirm.textContent = `Import ${pending.length} ${pending.length === 1 ? "transaction" : "transactions"}`;
+    confirm.textContent = L`Import ${pending.length} ${pending.length === 1 ? L("transaction") : L("transactions")}`;
     document.getElementById("csvReview").showModal();
   }
 
@@ -2151,8 +2181,8 @@
     const ownFlagged = detectOwnAccountTransfers();
     saveState();
     renderAll();
-    const xferNote = ownFlagged > 0 ? ` (${ownFlagged} own/shared transfer(s) auto-excluded)` : "";
-    showToast(`Synced ${accountsList.length} live accounts & ${addedTx} new tx${xferNote}. ${missing} balances unavailable, ${invalid} invalid rows skipped.`);
+    const xferNote = ownFlagged > 0 ? L` (${ownFlagged} own/shared transfer(s) auto-excluded)` : "";
+    showToast(L`Synced ${accountsList.length} live accounts & ${addedTx} new tx${xferNote}. ${missing} balances unavailable, ${invalid} invalid rows skipped.`);
     if (addedTx > 0) {
       runSmartCategorizeBatch(state.transactions.slice(0, addedTx), { showFeedback: false });
     }
@@ -2172,7 +2202,7 @@
 
   async function exportEncryptedBackup() {
     const pass = document.getElementById("vaultPassphrase").value;
-    if (!pass || pass.length < 8) { showToast("Enter a passphrase of at least 8 characters."); return; }
+    if (!pass || pass.length < 8) { showToast(L("Enter a passphrase of at least 8 characters.")); return; }
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const key = await deriveAesKey(pass, salt);
@@ -2188,26 +2218,26 @@
     a.href = URL.createObjectURL(blob);
     a.download = `koffers-backup-${belgianDate()}.koffers.enc`;
     a.click();
-    showToast("Encrypted backup downloaded.");
+    showToast(L("Encrypted backup downloaded."));
   }
 
   async function importEncryptedBackup(file) {
     const pass = document.getElementById("vaultPassphrase").value;
-    if (!pass || pass.length < 8) { showToast("Enter your backup passphrase first."); return; }
+    if (!pass || pass.length < 8) { showToast(L("Enter your backup passphrase first.")); return; }
     try {
       const payload = JSON.parse(await file.text());
       const toBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
       const key = await deriveAesKey(pass, toBytes(payload.salt));
       const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: toBytes(payload.iv) }, key, toBytes(payload.ciphertext));
       const restored = migrateState(JSON.parse(new TextDecoder().decode(plainBuf)));
-      if (!window.confirm(`Replace your current data with this backup (${restored.accounts.length} accounts, ${restored.transactions.length} transactions)? This replaces all local records and syncs to your vault when enabled.`)) return;
+      if (!window.confirm(L`Replace your current data with this backup (${restored.accounts.length} accounts, ${restored.transactions.length} transactions)? This replaces all local records and syncs to your vault when enabled.`)) return;
       state = restored;
       delete state._sync;
       saveState();
       renderAll();
-      showToast("Encrypted backup restored.");
+      showToast(L("Encrypted backup restored."));
     } catch (_) {
-      showToast("Decryption failed — wrong passphrase or invalid file.");
+      showToast(L("Decryption failed — wrong passphrase or invalid file."));
     }
   }
 
@@ -2215,10 +2245,10 @@
   async function checkEdgeStatus() {
     const params = new URLSearchParams(window.location.search);
     if (params.get("bank_connected") === "1") {
-      showToast("Belgian bank authorized! Open Banks and choose Sync linked accounts.");
+      showToast(L("Belgian bank authorized! Open Banks and choose Sync linked accounts."));
       history.replaceState({}, "", "/");
     } else if (params.get("bank_error")) {
-      showToast(`Bank auth error: ${params.get("bank_error")}`);
+      showToast(L`Bank auth error: ${params.get("bank_error")}`);
       history.replaceState({}, "", "/");
     }
 
@@ -2232,12 +2262,12 @@
       const detail = document.getElementById("secDetail");
       if (edgeStatus.authMode === "cf-access") {
         dot.className = "dot";
-        label.textContent = edgeStatus.preview ? "Preview · Test data only" : "Zero Trust Protected";
-        detail.textContent = `${edgeStatus.user} · Cloud: ${edgeStatus.kvEnabled ? "On" : "Local"}`;
+        label.textContent = edgeStatus.preview ? L("Preview · Test data only") : L("Zero Trust Protected");
+        detail.textContent = L`${edgeStatus.user} · Cloud: ${edgeStatus.kvEnabled ? L("On") : L("Local")}`;
       } else {
         dot.className = "dot warn";
-        label.textContent = "Local Dev Mode";
-        detail.textContent = `CSP Active · Cloud: ${edgeStatus.kvEnabled ? "On" : "Local"}`;
+        label.textContent = L("Local Dev Mode");
+        detail.textContent = L`CSP Active · Cloud: ${edgeStatus.kvEnabled ? L("On") : L("Local")}`;
       }
       if (edgeStatus.kvEnabled) {
         syncInFlight = true;
@@ -2251,10 +2281,10 @@
       renderAll();
     } catch (_) {
       edgeStatus.ok = false;
-      setSyncButtonStatus("Retry Sync");
+      setSyncButtonStatus(L("Retry Sync"));
       document.getElementById("secDot").className = "dot warn";
-      document.getElementById("secLabel").textContent = "Offline / Local Storage";
-      document.getElementById("secDetail").textContent = "Deploy to Cloudflare Workers for edge auth";
+      document.getElementById("secLabel").textContent = L("Offline / Local Storage");
+      document.getElementById("secDetail").textContent = L("Deploy to Cloudflare Workers for edge auth");
     }
   }
 
@@ -2281,7 +2311,7 @@
 
   function openAccountModal(account = null) {
     editingAccountId = account ? account.id : null;
-    document.getElementById("accountModalTitle").textContent = editingAccountId ? "Edit account" : "Add account";
+    document.getElementById("accountModalTitle").textContent = editingAccountId ? L("Edit account") : L("Add account");
     document.getElementById("aBank").value = account ? account.bank : "";
     document.getElementById("aName").value = account ? account.name : "";
     document.getElementById("aType").value = account ? account.type : "Checking";
@@ -2297,7 +2327,7 @@
 
   function openHoldingModal(holding = null) {
     editingHoldingId = holding ? holding.id : null;
-    document.getElementById("holdingModalTitle").textContent = holding ? `Edit ${holding.ticker}` : "Add holding";
+    document.getElementById("holdingModalTitle").textContent = holding ? L`Edit ${holding.ticker}` : L("Add holding");
     document.getElementById("hTicker").value = holding ? holding.ticker : "";
     document.getElementById("hClass").value = holding ? holding.assetClass : "Equities";
     document.getElementById("hShares").value = holding ? holding.shares : 1;
@@ -2313,9 +2343,9 @@
     const ruleCat = document.getElementById("ruleCategory");
     const txCatFilter = document.getElementById("txCatFilter");
     const tCat = document.getElementById("tCategory");
-    ruleCat.innerHTML = CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+    ruleCat.innerHTML = CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(L(c))}</option>`).join("");
     tCat.innerHTML = ruleCat.innerHTML;
-    txCatFilter.innerHTML = `<option value="ALL">All categories</option>` + ruleCat.innerHTML;
+    txCatFilter.innerHTML = `<option value="ALL">${L("All categories")}</option>` + ruleCat.innerHTML;
     document.getElementById("tDate").value = belgianDate();
   }
 
@@ -2343,23 +2373,23 @@
       }
       el("gTrackField").hidden = studies === "notStudying" || !sources.hourlyRate;
       const plan = monthlyPlan(applyGuideBudget(state.budget, answers()));
-      el("gResult").textContent = !plan.totalIncome || !plan.baseline ? "Add an income and your essentials to see what is left."
-        : plan.shortfall > 0 ? `Essentials exceed this income by ${fmtEUR(plan.shortfall)}. You can still continue.`
-        : `${fmtEUR(plan.totalIncome - plan.baseline)} left after essentials, including ${fmtEUR(plan.toFun)} to spend freely. You can change the split later in Budget.`;
+      el("gResult").textContent = !plan.totalIncome || !plan.baseline ? L("Add an income and your essentials to see what is left.")
+        : plan.shortfall > 0 ? L`Essentials exceed this income by ${fmtEUR(plan.shortfall)}. You can still continue.`
+        : L`${fmtEUR(plan.totalIncome - plan.baseline)} left after essentials, including ${fmtEUR(plan.toFun)} to spend freely. You can change the split later in Budget.`;
       const bank = BELGIAN_BANKS.find(b => b.name === el("gBank").value);
       const live = edgeStatus.enableBankingEnabled && bank && !bank.auth.includes("Manual");
       el("gAccountFields").hidden = !el("gBank").value;
       for (const id of ["gAccount", "gBalance"]) el(id).disabled = !el("gBank").value;
       el("gConnect").hidden = !live;
-      if (live) el("gConnect").textContent = `Connect ${bank.name} automatically`;
+      if (live) el("gConnect").textContent = L`Connect ${bank.name} automatically`;
     }
 
     function show(next) {
       step = next;
       dialog.querySelectorAll("[data-guide-step]").forEach(s => { s.hidden = Number(s.dataset.guideStep) !== step; });
-      el("guideCount").textContent = `Step ${step + 1} of ${LAST + 1}`;
+      el("guideCount").textContent = L`Step ${step + 1} of ${LAST + 1}`;
       el("guideBack").hidden = !step;
-      el("guideNext").textContent = step === LAST ? "Go to my overview" : step ? "Continue" : "Set up my budget";
+      el("guideNext").textContent = step === LAST ? L("Go to my overview") : step ? L("Continue") : L("Set up my budget");
       el("guideSkip").hidden = step === LAST;
       refresh();
       dialog.querySelector(`[data-guide-step="${step}"] h2`).focus();
@@ -2374,8 +2404,8 @@
       for (const [id, key] of [["gSalary", "salary"], ["gIndependent", "independent"], ["gRate", "hourlyRate"],
         ["gHours", "hoursMonth"], ["gSupport", "fixedSupport"], ["gEssentials", "survivalBaseline"]]) el(id).value = b[key] || "";
       for (const key of Object.keys(SOURCES)) el("g-" + key).checked = b[key] > 0;
-      el("gBank").innerHTML = `<option value="">Choose later</option>` + BELGIAN_BANKS.map(bank =>
-        `<option>${escapeHtml(bank.name)}</option>`).join("") + "<option>Other</option>";
+      el("gBank").innerHTML = `<option value="">${L("Choose later")}</option>` + BELGIAN_BANKS.map(bank =>
+        `<option>${escapeHtml(bank.name)}</option>`).join("") + `<option value="Other">${L("Other")}</option>`;
       el("gAccount").value = el("gBalance").value = "";
       dialog.showModal();
       show(at);
@@ -2387,7 +2417,7 @@
       if ([...section.querySelectorAll("input")].some(input => !input.disabled && !input.reportValidity())) return false;
       if (step === 1) state.budget = applyGuideBudget(state.budget, answers());
       if (step === 2 && el("gBank").value) {
-        const fields = { bank: el("gBank").value, name: el("gAccount").value.trim() || "Everyday", balance: el("gBalance").valueAsNumber };
+        const fields = { bank: el("gBank").value, name: el("gAccount").value.trim() || L("Everyday"), balance: el("gBalance").valueAsNumber };
         const existing = state.accounts.find(a => a.id === accountId);
         // Going back edits the same account instead of adding it twice.
         if (existing) Object.assign(existing, fields);
@@ -2444,7 +2474,7 @@
       state.guide = "hidden";
       saveState();
       renderFirstSteps();
-      showToast("Hidden. Find the setup guide again in Banks.");
+      showToast(L("Hidden. Find the setup guide again in Banks."));
     });
     el("firstStepsList").addEventListener("click", event => {
       const target = event.target.closest("[data-step-target]")?.dataset.stepTarget;
@@ -2473,7 +2503,7 @@
     document.getElementById("btnPrivacy").addEventListener("click", event => {
       const masked = document.body.classList.toggle("privacy-blur");
       event.currentTarget.setAttribute("aria-pressed", String(masked));
-      event.currentTarget.title = masked ? "Show amounts" : "Hide amounts";
+      event.currentTarget.title = masked ? L("Show amounts") : L("Hide amounts");
     });
     document.getElementById("btnSyncCloud").addEventListener("click", () => syncVaultToCloud(false));
     document.getElementById("btnQuickCsv").addEventListener("click", () => {
@@ -2516,7 +2546,7 @@
 
     document.getElementById("btnSaveAccount").addEventListener("click", () => {
       const bank = document.getElementById("aBank").value.trim();
-      const name = document.getElementById("aName").value.trim() || "Account";
+      const name = document.getElementById("aName").value.trim() || L("Account");
       const type = document.getElementById("aType").value;
       const balance = document.getElementById("aBalance").valueAsNumber;
       const ownership = document.getElementById("aOwnership").value === "shared" ? "shared" : "personal";
@@ -2552,7 +2582,7 @@
       document.getElementById("accountModal").close();
       renderAll();
       if (!editingAccountId) document.getElementById("csvTargetAccount").value = state.accounts[state.accounts.length - 1].id;
-      showToast(editingAccountId ? "Account updated." : "Account added.");
+      showToast(editingAccountId ? L("Account updated.") : L("Account added."));
     });
 
     document.getElementById("ovAccounts").addEventListener("click", (e) => {
@@ -2563,12 +2593,12 @@
         return;
       }
       const delBtn = e.target.closest("[data-del-acct]");
-      if (delBtn && !window.confirm("Remove this account?")) return;
+      if (delBtn && !window.confirm(L("Remove this account?"))) return;
       if (delBtn) {
         state.accounts = state.accounts.filter((a) => a.id !== delBtn.dataset.delAcct);
         saveState();
         renderAll();
-        showToast("Account removed.");
+        showToast(L("Account removed."));
       }
     });
 
@@ -2592,23 +2622,23 @@
       fileInput.value = "";
       const accountId = target.value;
       choose.disabled = target.disabled = true;
-      status.textContent = "Reading statement…";
+      status.textContent = L("Reading statement…");
       try {
         const text = await file.text();
         if (target.value !== accountId) {
-          status.textContent = "Destination changed. Choose the file again.";
+          status.textContent = L("Destination changed. Choose the file again.");
           return;
         }
         review = prepareCsv(text, file.name, accountId);
         if (!review) {
-          status.textContent = "No readable rows. Check the header and CSV format.";
+          status.textContent = L("No readable rows. Check the header and CSV format.");
           return;
         }
         status.textContent = "";
         displayCsvPreview(review, target.options[target.selectedIndex].textContent);
       } catch {
         review = null;
-        status.textContent = "Could not read the file. Try a UTF-8 CSV export.";
+        status.textContent = L("Could not read the file. Try a UTF-8 CSV export.");
       } finally {
         choose.disabled = target.disabled = false;
       }
@@ -2619,8 +2649,8 @@
       const imported = commitCsv(review);
       dialog.close();
       status.textContent = imported
-        ? `Added ${count} ${count === 1 ? "transaction" : "transactions"}. Review in Activity.`
-        : "Your data changed. Choose the file again to refresh the preview.";
+        ? L`Added ${count} ${count === 1 ? L("transaction") : L("transactions")}. Review in Activity.`
+        : L("Your data changed. Choose the file again to refresh the preview.");
     });
 
     document.getElementById("bankSearch").addEventListener("input", renderBanks);
@@ -2633,10 +2663,10 @@
         return;
       }
       selectedBank = { aspsp: btn.dataset.connectBank, label: btn.dataset.bankLabel };
-      document.getElementById("bankModalTitle").textContent = `Connect ${selectedBank.label}`;
+      document.getElementById("bankModalTitle").textContent = L`Connect ${selectedBank.label}`;
       document.getElementById("bankModalDesc").textContent = edgeStatus.enableBankingEnabled
-        ? `You will be redirected to ${selectedBank.label}'s official PSD2 Strong Customer Authentication (itsme® or mobile app) via Enable Banking. Consent is read-only and lasts 90 days.`
-        : `Live PSD2 secrets are not configured yet. Click Continue to add a manual/CSV account card for ${selectedBank.label} with your real balance.`;
+        ? L`You will be redirected to ${selectedBank.label}'s official PSD2 Strong Customer Authentication (itsme® or mobile app) via Enable Banking. Consent is read-only and lasts 90 days.`
+        : L`Live PSD2 secrets are not configured yet. Click Continue to add a manual/CSV account card for ${selectedBank.label} with your real balance.`;
       document.getElementById("bankModal").showModal();
     });
 
@@ -2651,21 +2681,21 @@
         });
         const data = await res.json();
         if (data.url) { window.location.href = data.url; return; }
-        showToast(data.error || "Could not start PSD2 auth.");
+        showToast(L(data.error || "Could not start PSD2 auth."));
       } else {
-        openAccountModal({ id: null, bank: selectedBank.label, name: "Everyday", type: "Checking", balance: 0, iban: "" });
+        openAccountModal({ id: null, bank: selectedBank.label, name: L("Everyday"), type: "Checking", balance: 0, iban: "" });
         editingAccountId = null;
       }
     });
 
     document.getElementById("btnLiveSync").addEventListener("click", async () => {
       if (!edgeStatus.enableBankingEnabled) {
-        showToast("Configure Enable Banking secrets on Cloudflare first (see README.md).");
+        showToast(L("Configure Enable Banking secrets on Cloudflare first (see README.md)."));
         return;
       }
       const res = await fetch("/api/banking/sync", { method: "POST" });
       const data = await res.json();
-      if (!res.ok) showToast(data.error || "PSD2 sync failed.");
+      if (!res.ok) showToast(L(data.error || "PSD2 sync failed."));
       else mergeEnableBankingPayload(data.accounts || []);
     });
 
@@ -2715,7 +2745,7 @@
       field.addEventListener("blur", () => {
         if (field.validity.badInput || field.validity.rangeUnderflow || field.validity.rangeOverflow) {
           field.value = state.budget[key];
-          showToast("Outside the allowed range. Previous value restored.");
+          showToast(L("Outside the allowed range. Previous value restored."));
         }
       });
       field.addEventListener("input", () => {
@@ -2748,7 +2778,7 @@
         renderPlans();
       });
       field.addEventListener("blur", () => {
-        if (!field.validity.valid) showToast("Outside the allowed range. Previous value restored.");
+        if (!field.validity.valid) showToast(L("Outside the allowed range. Previous value restored."));
         field.value = state.budget.goal[key];
       });
     }
@@ -2759,10 +2789,10 @@
       const change = activeScope === "personal" && planChange(planKind, Number(document.getElementById("planMonthly").value));
       if (!change) { renderPlans(); return; }
       pendingPlan = { shares: change.shares, revision: editNumber, snapshot: state };
-      document.getElementById("planChanges").innerHTML = [["Reserve", "toBuffer"], ["Investing", "toInvest"],
-        ["Set aside", "toAside"], ["Flexible", "toFun"]].filter(([, key]) => change.before[key] || change.after[key])
+      document.getElementById("planChanges").innerHTML = [[L("Reserve"), "toBuffer"], [L("Investing"), "toInvest"],
+        [L("Set aside"), "toAside"], [L("Flexible"), "toFun"]].filter(([, key]) => change.before[key] || change.after[key])
         .map(([label, key]) => `<div class="history-window"><span>${label}</span><strong>${
-          change.before[key] === change.after[key] ? `${fmtEUR(change.after[key])} · unchanged`
+          change.before[key] === change.after[key] ? L`${fmtEUR(change.after[key])} · unchanged`
             : `${fmtEUR(change.before[key])} → ${fmtEUR(change.after[key])}`}</strong></div>`).join("");
       planDialog.showModal();
     });
@@ -2772,7 +2802,7 @@
       planDialog.close();
       if (!item || activeScope !== "personal" || item.snapshot !== state || item.revision !== editNumber) {
         renderPlans();
-        showToast("Your data changed. Review the plan again.");
+        showToast(L("Your data changed. Review the plan again."));
         return;
       }
       Object.assign(state.budget, item.shares);
@@ -2780,7 +2810,7 @@
       document.getElementById("planMonthly").value = "0";
       saveState();
       renderAll();
-      showToast("Monthly plan updated. Adjust it any time in Budget.");
+      showToast(L("Monthly plan updated. Adjust it any time in Budget."));
     });
     document.getElementById("plansPersonal").addEventListener("click", () => {
       document.getElementById("showPersonal").click();
@@ -2790,16 +2820,16 @@
       const scenario = currentScenario();
       if (!scenario.applicable) { renderScenario(); return; }
       const changes = scenario.changes.map(r =>
-        r.category + " • " + (r.current ? fmtEUR(r.current / 100) : "No limit") + " → " + fmtEUR(r.proposed / 100));
-      if (!window.confirm(["Apply these personal limits until you change them?", ...changes,
-        "Your planned income, hours and savings will stay unchanged."].join("\n"))) return;
+        L(r.category) + " • " + (r.current ? fmtEUR(r.current / 100) : L("No limit")) + " → " + fmtEUR(r.proposed / 100));
+      if (!window.confirm([L("Apply these personal limits until you change them?"), ...changes,
+        L("Your planned income, hours and savings will stay unchanged.")].join("\n"))) return;
       const overrides = state.budget.limitsByScope || {};
       const personal = { ...overrides.personal };
       for (const row of scenario.changes) personal[row.category] = row.proposed / 100;
       state.budget.limitsByScope = { ...overrides, personal };
       saveState();
       renderBudget();
-      showToast("Personal spending limits updated.");
+      showToast(L("Personal spending limits updated."));
     });
 
     const limitDialog = document.getElementById("limitReview");
@@ -2811,24 +2841,24 @@
       const proposal = spendingHistory().suggestions.get(category);
       if (!proposal || proposal.limit !== Number(button.dataset.amount)) {
         renderBudget();
-        showToast("Your history changed. Review the updated figures.");
+        showToast(L("Your history changed. Review the updated figures."));
         return;
       }
       const current = Number(limitsFor()[category]) || 0;
-      const names = { personal: "Personal", shared: "Shared", my_share: "My share", all: "All" };
+      const names = { personal: L("Personal"), shared: L("Shared"), my_share: L("My share"), all: L("All") };
       pendingLimit = { category, amount: proposal.limit, scope: activeScope, revision: editNumber, snapshot: state };
-      document.getElementById("limitTitle").textContent = category;
-      document.getElementById("limitScope").textContent = "Monthly limit · " + names[activeScope];
-      document.getElementById("limitCurrent").textContent = current > 0 ? fmtEUR(current) : "No limit";
+      document.getElementById("limitTitle").textContent = L(category);
+      document.getElementById("limitScope").textContent = L`Monthly limit · ${names[activeScope]}`;
+      document.getElementById("limitCurrent").textContent = current > 0 ? fmtEUR(current) : L("No limit");
       document.getElementById("limitSuggested").textContent = fmtEUR(proposal.limit);
       document.getElementById("limitReason").textContent =
-        `Median spending in ${proposal.count} of the last 6 closed months, rounded up to the next euro. Months without spending are omitted. Missing statements can affect this estimate.`;
-      const monthFormat = new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
+        L`Median spending in ${proposal.count} of the last 6 closed months, rounded up to the next euro. Months without spending are omitted. Missing statements can affect this estimate.`;
+      const monthFormat = new Intl.DateTimeFormat(LOCALE, { month: "short", year: "numeric", timeZone: "UTC" });
       document.getElementById("limitEvidence").innerHTML = proposal.observations.map(({ month, cents }) =>
         `<div><span>${monthFormat.format(new Date(month + "-01T00:00:00Z"))}</span><strong>${fmtEUR(cents / 100)}</strong></div>`
       ).join("");
       document.getElementById("applyLimit").disabled = current === proposal.limit;
-      document.getElementById("applyLimit").textContent = current === proposal.limit ? "Already set" : "Apply limit";
+      document.getElementById("applyLimit").textContent = current === proposal.limit ? L("Already set") : L("Apply limit");
       limitDialog.showModal();
     });
     limitDialog.addEventListener("close", () => { pendingLimit = null; });
@@ -2838,14 +2868,14 @@
       if (!item || item.scope !== activeScope || item.snapshot !== state || item.revision !== editNumber ||
           spendingHistory().suggestions.get(item.category)?.limit !== item.amount) {
         renderBudget();
-        showToast("Your data changed. Review the limit again.");
+        showToast(L("Your data changed. Review the limit again."));
         return;
       }
       setLimit(item.category, item.amount);
       renderBudget();
       const input = [...document.querySelectorAll("[data-env-cap]")].find(el => el.dataset.envCap === item.category);
       input?.focus({ preventScroll: true });
-      showToast("Monthly limit updated for this view.");
+      showToast(L("Monthly limit updated for this view."));
     });
 
     // Editable Envelope Caps (updates progress bar in-place so typing never loses focus)
@@ -2874,7 +2904,7 @@
     document.getElementById("merchantLookup").addEventListener("change", event => {
       state.merchantLookup = event.target.checked;
       saveState();
-      showToast(state.merchantLookup ? "Online lookup turned on." : "Online lookup turned off. Merchant names stay on your instance.");
+      showToast(state.merchantLookup ? L("Online lookup turned on.") : L("Online lookup turned off. Merchant names stay on your instance."));
     });
     // Rules
     // Live Merchant Lookup Tester
@@ -2883,7 +2913,7 @@
       if (!raw) return;
       const box = document.getElementById("testMerchantResult");
       box.className = "tester-result show";
-      box.textContent = state.merchantLookup ? "Checking your rules, the brand catalog and online sources…" : "Checking your rules and the brand catalog…";
+      box.textContent = state.merchantLookup ? L("Checking your rules, the brand catalog and online sources…") : L("Checking your rules and the brand catalog…");
       try {
         const res = await fetch("/api/categorize", {
           method: "POST",
@@ -2898,10 +2928,10 @@
         const r = data.results?.[0];
         if (!r) throw new Error("No result");
         const detail = r.detail ? ` — ${escapeHtml(r.detail)}` : "";
-        box.innerHTML = `<strong>Cleaned:</strong> <span class="mono">${escapeHtml(r.cleanName)}</span> → <span class="pill pill-info">${escapeHtml(r.category)}</span> ${renderSourceBadge(r.source)}<div class="muted" style="margin-top:4px;">Confidence: ${Math.round((r.confidence || 0) * 100)}%${detail}</div>`;
+        box.innerHTML = `<strong>${L("Cleaned:")}</strong> <span class="mono">${escapeHtml(r.cleanName)}</span> → <span class="pill pill-info">${escapeHtml(L(r.category))}</span> ${renderSourceBadge(r.source)}<div class="muted" style="margin-top:4px;">${L`Confidence: ${Math.round((r.confidence || 0) * 100)}%${detail}`}</div>`;
       } catch (_) {
         const localCat = autoCategorize(raw, -10);
-        box.innerHTML = `Offline fallback: <strong>${escapeHtml(localCat)}</strong> (server unavailable).`;
+        box.innerHTML = L`Offline fallback: <strong>${escapeHtml(L(localCat))}</strong> (server unavailable).`;
       }
     });
 
@@ -2921,7 +2951,7 @@
       document.getElementById("ruleKeyword").value = "";
       saveState();
       renderBudget();
-      showToast(`Rule added: "${kw}" → ${cat}`);
+      showToast(L`Rule added: "${kw}" → ${L(cat)}`);
     });
     document.getElementById("rulesBody").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-del-rule]");
@@ -2981,7 +3011,7 @@
       saveState();
       document.getElementById("curvoModal").close();
       renderAll();
-      showToast(`Curvo ${profileName} portfolio saved (${fmtEUR(currentVal)}).`);
+      showToast(L`Curvo ${profileName} portfolio saved (${fmtEUR(currentVal)}).`);
     });
 
     document.getElementById("btnSaveHolding").addEventListener("click", () => {
@@ -3008,7 +3038,7 @@
       saveState();
       document.getElementById("holdingModal").close();
       renderAll();
-      showToast(editingHoldingId ? `Updated ${ticker}.` : `Added holding ${ticker}.`);
+      showToast(editingHoldingId ? L`Updated ${ticker}.` : L`Added holding ${ticker}.`);
     });
 
     document.getElementById("holdingsBody").addEventListener("click", (e) => {
@@ -3019,7 +3049,7 @@
         return;
       }
       const delBtn = e.target.closest("[data-del-holding]");
-      if (delBtn && !window.confirm("Remove this holding?")) return;
+      if (delBtn && !window.confirm(L("Remove this holding?"))) return;
       if (!delBtn) return;
       state.holdings = state.holdings.filter((h) => h.id !== delBtn.dataset.delHolding);
       saveState();
@@ -3074,14 +3104,14 @@
     dialogIdeas.addEventListener("close", () => activeRequest?.abort());
     consent.addEventListener("click", async () => {
       if (reviewed !== visibleIdeas) {
-        answer.textContent = "Your budget changed. Reopen this panel to review the new signals.";
+        answer.textContent = L("Your budget changed. Reopen this panel to review the new signals.");
         return;
       }
       const request = new AbortController();
       activeRequest = request;
       const timer = setTimeout(() => request.abort(), 8000);
       consent.disabled = goal.disabled = true;
-      answer.textContent = "Choosing a focus…";
+      answer.textContent = L("Choosing a focus…");
       try {
         const response = await fetch("/api/budget-focus", {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -3095,7 +3125,7 @@
       } catch {
         if (dialogIdeas.open) {
           const first = visibleIdeas.find(i => i.check);
-          answer.textContent = first ? "Local priority — " + first.title + ". " + first.check : "No AI selection available.";
+          answer.textContent = first ? L`Local priority — ${first.title}. ${first.check}` : L("No AI selection available.");
         }
       } finally {
         clearTimeout(timer);
@@ -3141,9 +3171,9 @@
     const amountInput = document.getElementById("tAmount");
     const merchantInput = document.getElementById("tMerchant");
     function defaultCategory() {
-      document.getElementById("merchantLabel").textContent = expense.checked ? "Merchant" : "Received from";
-      merchantInput.placeholder = expense.checked ? "e.g. Colruyt" : "e.g. Employer";
-      document.getElementById("btnSaveTx").textContent = expense.checked ? "Add expense" : "Add income";
+      document.getElementById("merchantLabel").textContent = expense.checked ? L("Merchant") : L("Received from");
+      merchantInput.placeholder = expense.checked ? L("e.g. Colruyt") : L("e.g. Employer");
+      document.getElementById("btnSaveTx").textContent = expense.checked ? L("Add expense") : L("Add income");
       document.getElementById("tCategory").value = expense.checked ? "Shopping" : "Income";
     }
     function newTransaction() {
@@ -3185,7 +3215,7 @@
       saveState();
       document.getElementById("txModal").close();
       renderAll();
-      showToast("Transaction added.");
+      showToast(L("Transaction added."));
     });
     document.getElementById("txLedgerBody").addEventListener("change", (e) => {
       const sel = e.target.closest("[data-tx-cat]");
@@ -3199,7 +3229,7 @@
         learnRuleFromEdit(tx.merchant, tx.category);
         saveState();
         renderAll();
-        showToast(`Updated & learned rule for "${cleanMerchantLocal(tx.merchant)}" → ${tx.category}`);
+        showToast(L`Updated & learned rule for "${cleanMerchantLocal(tx.merchant)}" → ${L(tx.category)}`);
       }
     });
     document.getElementById("txLedgerBody").addEventListener("click", (e) => {
@@ -3210,7 +3240,7 @@
           tx.ownership = getTxOwnership(tx) === "shared" ? "personal" : "shared";
           saveState();
           renderAll();
-          showToast(`Tagged transaction as ${tx.ownership === "shared" ? "Shared" : "Personal"}.`);
+          showToast(L`Tagged transaction as ${tx.ownership === "shared" ? L("Shared") : L("Personal")}.`);
         }
         return;
       }
@@ -3226,7 +3256,7 @@
         return;
       }
       const delBtn = e.target.closest("[data-del-tx]");
-      if (delBtn && !window.confirm("Remove this transaction?")) return;
+      if (delBtn && !window.confirm(L("Remove this transaction?"))) return;
       if (delBtn) {
         state.transactions = state.transactions.filter((t) => t.id !== delBtn.dataset.delTx);
         saveState();
@@ -3241,6 +3271,14 @@
   window.addEventListener("pagehide", flushCloudSyncOnExit);
 
   document.addEventListener("DOMContentLoaded", () => {
+    translatePage();
+    for (const select of document.querySelectorAll("[data-language]")) {
+      select.value = LANG;
+      select.addEventListener("change", () => {
+        localStorage.setItem("koffers_lang", select.value);
+        location.reload();
+      });
+    }
     populateSelects();
     bindEvents();
     renderAll();
