@@ -4,6 +4,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 const files = [
+  "CONTRIBUTING.md", "docs/deployment.md",
+  "docs/images/banner.png", "docs/images/social.png", "docs/images/overview.png",
+  "docs/images/phone.png", "docs/images/entry.png", "docs/images/activity.png",
   ".dev.vars.example", ".gitignore", ".node-version", "LICENSE", "README.md", "SECURITY.md",
   "package.json", "package-lock.json", "wrangler.jsonc", "samples/belgian-bank-sample.csv",
   "public/app.js", "public/favicon.svg", "public/index.html", "public/styles.css", "public/valley.svg",
@@ -15,12 +18,12 @@ const destination = resolve(process.argv[2] || "../koffers-public");
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
 const revision = git(".", "rev-parse", "HEAD").trim();
 const snapshot = files.map(file => {
-  const data = git(".", "show", revision + ":" + file);
+  const data = execFileSync("git", ["show", revision + ":" + file], { maxBuffer: 8 * 1024 * 1024 });
   const credentials = /-----BEGIN [A-Z ]*PRIVATE KEY-----|github_pat_[\w]+|gh[pousr]_[\w]{30,}|AKIA[A-Z0-9]{16}/;
-  if (credentials.test(data)) throw new Error("Review credentials in " + file);
+  if (credentials.test(data.toString("utf8"))) throw new Error("Review credentials in " + file);
   return [file, data];
 });
-const config = JSON.parse(new Map(snapshot).get("wrangler.jsonc"));
+const config = JSON.parse(new Map(snapshot).get("wrangler.jsonc").toString("utf8"));
 if (config.kv_namespaces[0].id !== "0".repeat(32) ||
     Object.keys(config.vars).some(k => k !== "REQUIRE_CF_ACCESS") ||
     Object.keys(config.previews.vars).some(k => !["REQUIRE_CF_ACCESS", "KOFFERS_PREVIEW"].includes(k))) {
