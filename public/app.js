@@ -2090,6 +2090,7 @@
       be_brand_catalog: [L("BE Brand"), ""],
       mcc: ["MCC", ""],
       osm_belgium: ["OSM BE", "live"],
+      // Labels saved in vaults by earlier versions keep "(cached)".
       "osm_belgium (cached)": ["OSM BE", "live"],
       wikidata: ["Wikidata", "live"],
       "wikidata (cached)": ["Wikidata", "live"],
@@ -2469,7 +2470,13 @@
       showToast(L("Belgian bank authorized! Open Banks and choose Sync linked accounts."));
       history.replaceState({}, "", "/");
     } else if (params.get("bank_error")) {
-      showToast(L`Bank auth error: ${params.get("bank_error")}`);
+      // The address can be crafted by anyone. Only show our own text.
+      showToast({
+        __proto__: null,
+        not_configured: L("Bank connections are not configured on this Worker."),
+        refused: L("The bank connection was cancelled or refused."),
+        invalid_state: L("This bank connection link has expired or was not started here. Nothing was linked.")
+      }[params.get("bank_error")] || L("The bank connection failed. Try again."));
       history.replaceState({}, "", "/");
     }
 
