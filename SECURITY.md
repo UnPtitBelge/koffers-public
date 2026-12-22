@@ -1,6 +1,6 @@
 # Security and privacy
 
-Koffers is designed for a single person per deployment. Treat the browser profile and the Cloudflare account as trusted. Do not share a browser profile between users. Browser storage uses a common origin-wide key.
+Koffers is designed for a single person per deployment, except in [hosted mode](docs/deployment.md#hosted-instance-for-several-people). Treat the browser profile and the Cloudflare account as trusted. Do not share a browser profile between users. Browser storage uses a common origin-wide key.
 
 ## Data handling
 
@@ -13,6 +13,13 @@ Koffers is designed for a single person per deployment. Treat the browser profil
 - Workers invocation logs are turned off and query strings are redacted, so bank authorization codes are not kept in Workers Logs.
 - Signing out leaves a readable copy in the browser. **My account → Erase this browser** removes that copy and the encryption key, then signs out. It refuses when some data may not be online yet.
 - All scripts, styles and fonts are served with the app. The interface loads nothing from another site.
+
+## Hosted mode
+
+- Each signed-in address has its own vault. The Worker sets the owner from the verified Access token and checks a member list on every request.
+- The browser encrypts before the first upload. The server refuses readable vaults, and a reset without the passphrase stores nothing.
+- The operator still sees email addresses, vault sizes and save times, and serves the app itself. Merchant names and amounts pass through the server while transactions are sorted. They are not stored.
+- If another person signs in on the same browser, Koffers asks to erase the earlier copy or signs out. The earlier copy is readable on that computer until then.
 
 ## Deployment checklist
 

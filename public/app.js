@@ -240,6 +240,10 @@
   // A separate entry, so another open tab learns about it before its next upload.
   const vaultEncrypted = () => localStorage.getItem(VAULT_FLAG) === "1";
 
+  // A hosted instance serves several people and never receives readable data.
+  const needsEncryption = () => Boolean(edgeStatus.ok && edgeStatus.hosted && edgeStatus.kvEnabled && base) &&
+    !locked && !conflict && !vaultEncrypted();
+
   function setVaultEncrypted(on) {
     if (on) localStorage.setItem(VAULT_FLAG, "1");
     else {
@@ -333,8 +337,10 @@
 
   async function enableVault(passphrase) {
     if (passphrase.normalize("NFC").length < MIN_VAULT_PASSPHRASE) return false;
-    if (!base || conflict || syncDirty) await syncVaultToCloud(false);
-    if (!edgeStatus.kvEnabled || !base || conflict || syncDirty || syncInFlight || locked || vaultEncrypted()) return false;
+    // On a hosted instance the first upload is already encrypted, so edits may still be waiting.
+    const waiting = () => syncDirty && !edgeStatus.hosted;
+    if (!base || conflict || waiting()) await syncVaultToCloud(false);
+    if (!edgeStatus.kvEnabled || !base || conflict || waiting() || syncInFlight || locked || vaultEncrypted()) return false;
     syncInFlight = true;
     const sent = editNumber;
     try {
@@ -344,7 +350,7 @@
         syncDirty = sent !== editNumber;
         persistLocal();
         setSyncButtonStatus(L("Synced ✓"));
-      }
+      } else if (edgeStatus.hosted) await reconcileVault(); // Another browser may have chosen first.
     } catch {
       // The write may have arrived even when its answer did not. Ask the server.
       await reconcileVault().catch(() => setSyncButtonStatus(L("Retry Sync")));
@@ -418,18 +424,19 @@
     }
   }
 
-  let vaultMode = "enable"; // "enable", "unlock" or "change"
+  let vaultMode = "enable"; // "enable", "start", "unlock" or "change". "start" cannot be skipped.
 
   function openVaultDialog() {
     const el = id => document.getElementById(id);
     if (el("vaultDialog").open) return;
-    vaultMode = locked ? "unlock" : vaultEncrypted() ? "change" : "enable";
-    const creating = vaultMode === "enable";
+    vaultMode = locked ? "unlock" : vaultEncrypted() ? "change" : edgeStatus.hosted ? "start" : "enable";
+    const creating = vaultMode === "enable" || vaultMode === "start";
     el("vaultForm").reset();
     el("vaultError").textContent = "";
     const [title, intro, submit] = {
       unlock: [L("Unlock your online vault"), L("Enter the passphrase you chose. This browser will remember the key, not the passphrase."), L("Unlock")],
       change: [L("Change your vault passphrase"), L("Your online vault is encrypted again with the new passphrase. Your data does not change."), L("Change")],
+      start: [L("Protect your data"), L("Choose a passphrase of at least 12 characters. Several unrelated words work well. Your data is encrypted in this browser before it goes online."), L("Continue")],
       enable: [L("Encrypt your online vault"), L("Choose a passphrase of at least 12 characters. Several unrelated words work well. You enter it once in each browser."), L("Encrypt")]
     }[vaultMode];
     el("vaultDialogTitle").textContent = title;
@@ -439,7 +446,7 @@
       node.hidden = !node.dataset.vaultModes.split(" ").includes(vaultMode);
     }
     el("vaultPassLabel").textContent = vaultMode === "change" ? L("Current passphrase") : L("Vault passphrase");
-    el("vaultSavedLabel").textContent = creating
+    el("vaultSavedLabel").textContent = vaultMode === "start" ? L("I stored this passphrase safely.") : creating
       ? L("I downloaded a backup and stored both passphrases safely.") : L("I stored the new passphrase safely.");
     el("vaultNext").required = vaultMode === "change";
     el("vaultRepeat").required = el("vaultSaved").required = vaultMode !== "unlock";
@@ -463,7 +470,7 @@
     try {
       let error;
       if (mode === "unlock") error = await unlockVault(passphrase) ? "" : L("Wrong passphrase.");
-      else if (mode === "enable") error = await enableVault(passphrase) ? "" : L("Encryption could not be turned on. Sync your vault, then try again.");
+      else if (mode === "enable" || mode === "start") error = await enableVault(passphrase) ? "" : L("Encryption could not be turned on. Sync your vault, then try again.");
       else error = {
         changed: "",
         short: L("Use at least 12 characters."),
@@ -474,10 +481,16 @@
         unconfirmed: L("The change was not confirmed. Keep both passphrases. Once you are back online, Koffers asks for the new one only if the change went through.")
       }[await changeVaultPassphrase(passphrase, next)];
       el("vaultError").textContent = error;
+      if (error && mode === "start" && locked) {
+        el("vaultDialog").close();
+        openVaultDialog();
+        el("vaultError").textContent = L("You already chose a passphrase in another browser. Enter that one.");
+      }
       if (error) return;
       el("vaultDialog").close();
       el("vaultForm").reset();
-      showToast({ unlock: L("Online vault unlocked."), enable: L("Online vault encrypted."), change: L("Passphrase changed. Your other browsers will ask for it.") }[mode]);
+      showToast({ unlock: L("Online vault unlocked."), enable: L("Online vault encrypted."), start: L("Online vault encrypted."), change: L("Passphrase changed. Your other browsers will ask for it.") }[mode]);
+      if (mode === "start" && guideNeeded()) openGuide();
     } finally {
       el("vaultSubmit").disabled = false;
     }
@@ -504,14 +517,14 @@
   }
 
   function scheduleCloudSync() {
-    if (!edgeStatus.ok || !edgeStatus.kvEnabled || !base || conflict || locked || syncInFlight) return;
+    if (!edgeStatus.ok || !edgeStatus.kvEnabled || !base || conflict || locked || syncInFlight || needsEncryption()) return;
     clearTimeout(syncTimer);
     setSyncButtonStatus(L("Auto-saving…"));
     syncTimer = setTimeout(() => syncVaultToCloud(true), 2000);
   }
 
   function flushCloudSyncOnExit() {
-    if (syncDirty && base && !conflict && !locked && edgeStatus.kvEnabled && !syncInFlight) {
+    if (syncDirty && base && !conflict && !locked && !needsEncryption() && edgeStatus.kvEnabled && !syncInFlight) {
       void syncVaultToCloud(true, true);
     }
   }
@@ -529,6 +542,7 @@
     const { data, revision } = await res.json();
     if (!revision) throw new Error("Missing revision");
     let remote = data?.state;
+    if (remote && remote.version !== 3 && edgeStatus.hosted) throw new Error("Readable vault refused");
     if (remote?.version === 3) {
       const opened = await openWithSavedKey(remote);
       if (!opened) {
@@ -552,7 +566,14 @@
     const diverged = (base && revision !== base && syncDirty) || (localOnly && remote);
     if (!identical && (diverged || (base && !remote && revision !== base))) {
       markConflict();
-      if (!interactive || !remote || !window.confirm(
+      if (!remote && edgeStatus.hosted) {
+        if (!interactive || !window.confirm(
+          L("The online vault is empty. This is normal only if you reset it from another browser. Erase this browser’s copy too and start over? Cancel to keep it and export a backup first.")
+        )) return false;
+        state = createEmptyState();
+        syncDirty = false;
+        setVaultEncrypted(false);
+      } else if (!interactive || !remote || !window.confirm(
         L("Replace this browser’s edits with the cloud copy? Cancel to keep local data and export an encrypted backup first.")
       )) return false;
     }
@@ -572,6 +593,7 @@
 
   async function putVault(snapshot, { reset = false, keepalive = false, seal = vaultEncrypted(), sealWith = vaultKey } = {}) {
     if (seal && !sealWith) throw new Error("Vault locked");
+    if (edgeStatus.hosted && !seal && !reset) throw new Error("Refusing to upload readable data");
     const body = JSON.stringify(seal ? await sealVault(snapshot, sealWith) : snapshot);
     const headers = { "Content-Type": "application/json", "If-Match": '"' + base + '"' };
     if (reset) headers["X-Vault-Reset"] = "1";
@@ -604,6 +626,7 @@
       if (!base || conflict || locked || (vaultEncrypted() && !vaultKey) || (!silent && !syncDirty)) {
         if (!await reconcileVault(!silent)) return;
       }
+      if (needsEncryption()) return setSyncButtonStatus(L("Choose a passphrase"));
       if (!syncDirty) return;
       const sent = editNumber;
       setSyncButtonStatus(L("Saving…"));
@@ -617,7 +640,7 @@
       if (!silent) showToast(L("Sync failed. Local edits retained. Click Retry Sync to retry."));
     } finally {
       syncInFlight = false;
-      if (locked && !silent && document.getElementById("vaultDialog")) openVaultDialog();
+      if ((locked || needsEncryption()) && !silent && document.getElementById("vaultDialog")) openVaultDialog();
       // Only a new edit during a successful write warrants another upload.
       if (saved && syncDirty) scheduleCloudSync();
     }
@@ -634,7 +657,7 @@
     syncInFlight = true;
     const before = editNumber, previous = base;
     // Once Koffers forgets a connection, it can no longer close it.
-    const banks = cloud && !edgeStatus.preview ? await closeBanks({ all: true }) : null;
+    const banks = cloud && !edgeStatus.preview && !edgeStatus.hosted ? await closeBanks({ all: true }) : null;
     if (banks && !banks.done && !window.confirm(
       L("Some bank connections could not be closed. If you continue, Koffers forgets them but access can stay valid for up to 90 days, unless you revoke it at your bank. Reset anyway?")
     )) {
@@ -670,6 +693,7 @@
       localStorage.removeItem("koffers_state_v1");
       persistLocal();
       renderAll();
+      if (needsEncryption() && document.getElementById("vaultDialog")) openVaultDialog();
       showToast(cloud ? L("Local and cloud vault reset.") : L("Local vault reset."));
     } catch {
       base = previous;
@@ -1393,6 +1417,29 @@
     else location.reload();
   }
 
+  const OWNER_KEY = "koffers_owner";
+
+  async function forgetBrowser() {
+    await keyStore("readwrite", store => store.delete("vault"));
+    for (const key of [STORAGE_KEY, "koffers_state_v1", "koffers_scope", VAULT_FLAG, OWNER_KEY]) localStorage.removeItem(key);
+  }
+
+  // Two people can share a hosted instance and a computer. Never mix their data.
+  function claimBrowser() {
+    if (!edgeStatus.hosted) return true;
+    const owner = localStorage.getItem(OWNER_KEY);
+    if (!owner || owner === edgeStatus.user) {
+      localStorage.setItem(OWNER_KEY, edgeStatus.user);
+      return true;
+    }
+    edgeStatus.ok = false;
+    if (window.confirm(L`This browser holds the data of ${owner}, but you signed in as ${edgeStatus.user}. Erase it here and continue? Edits that are not online yet would be lost. Cancel to sign out.`)) {
+      erased = true;
+      void forgetBrowser().then(() => location.reload());
+    } else location.assign(LOGOUT_URL);
+    return false;
+  }
+
   async function eraseBrowser() {
     // Another tab can have edits that this one does not know about.
     const pending = () => syncDirty || conflict || syncInFlight || (!base && hasMeaningfulState(state)) ||
@@ -1408,14 +1455,13 @@
     }
     if (!window.confirm(L("Erase the copy and the encryption key kept in this browser, then sign out? Your online vault stays. If it is encrypted, you will need your passphrase to open it again."))) return;
     if (pending()) return refuse();
-    await keyStore("readwrite", store => store.delete("vault"));
-    for (const key of [STORAGE_KEY, "koffers_state_v1", "koffers_scope", VAULT_FLAG]) localStorage.removeItem(key);
+    await forgetBrowser();
     leaveErased();
   }
 
   // ---------- BANK CONNECTIONS ----------
   async function loadBankSessions() {
-    if (!edgeStatus.kvEnabled || edgeStatus.preview) return;
+    if (!edgeStatus.kvEnabled || edgeStatus.preview || edgeStatus.hosted) return;
     const res = await fetch("/api/banking/sessions", { cache: "no-store" }).catch(() => null);
     bankSessions = res?.ok ? (await res.json()).sessions : false;
     renderBankSessions();
@@ -1936,6 +1982,7 @@
     }).join("");
 
     document.getElementById("merchantLookup").checked = state.merchantLookup === true;
+    document.getElementById("merchantLookupChoice").hidden = Boolean(edgeStatus.hosted);
     // Rules
     document.getElementById("rulesBody").innerHTML = state.rules.map((r, idx) => `
       <tr>
@@ -2690,6 +2737,7 @@
       if (!res.ok) throw new Error("status failed");
       edgeStatus = await res.json();
       if (!edgeStatus.ok) throw new Error("Invalid status");
+      if (!claimBrowser()) return;
       const dot = document.getElementById("secDot");
       const label = document.getElementById("secLabel");
       const detail = document.getElementById("secDetail");
@@ -3150,6 +3198,9 @@
     document.getElementById("btnErase").addEventListener("click", eraseBrowser);
     document.getElementById("openVaultDialog").addEventListener("click", openVaultDialog);
     document.getElementById("vaultForm").addEventListener("submit", submitVaultDialog);
+    // Browsers let a second Escape through, so closing is checked as well.
+    document.getElementById("vaultDialog").addEventListener("cancel", event => { if (vaultMode === "start") event.preventDefault(); });
+    document.getElementById("vaultDialog").addEventListener("close", () => { if (needsEncryption()) openVaultDialog(); });
 
     document.getElementById("editProfile").addEventListener("click", () => {
       document.getElementById("profileSettings").open = true;
@@ -3727,6 +3778,6 @@
     populateSelects();
     bindEvents();
     renderAll();
-    void checkEdgeStatus().then(() => { if (locked) openVaultDialog(); else if (guideNeeded()) openGuide(); });
+    void checkEdgeStatus().then(() => { if (locked || needsEncryption()) openVaultDialog(); else if (guideNeeded()) openGuide(); });
   });
 })();

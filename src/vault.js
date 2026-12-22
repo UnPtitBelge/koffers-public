@@ -48,6 +48,7 @@ export class Vault {
     const key = "vault:" + email;
     const preview = this.env.KOFFERS_PREVIEW === "true";
     const reset = request.headers.get("X-Vault-Reset") === "1";
+    const hosted = this.env.KOFFERS_HOSTED === "true";
     let state;
     if (request.method === "PUT") {
       const raw = await request.arrayBuffer();
@@ -59,6 +60,9 @@ export class Vault {
       }
       if (!readableVault(state) && !sealedVault(state)) {
         return jsonResponse({ error: "Invalid vault" }, 400);
+      }
+      if (hosted && state.version !== 3 && !reset) {
+        return jsonResponse({ error: "This instance only stores encrypted vaults" }, 400);
       }
     } else if (request.method !== "GET") {
       return jsonResponse({ error: "Method not allowed" }, 405);
@@ -84,7 +88,8 @@ export class Vault {
       if (!preview && reset) await this.env.KOFFERS_VAULT.delete("eb_sessions:" + email);
       const revision = crypto.randomUUID();
       const updatedAt = new Date().toISOString();
-      this.write({ state, revision, updatedAt, updatedBy: email });
+      // A hosted reset without the key leaves nothing behind, instead of a readable blank vault.
+      this.write({ ...(hosted && state.version !== 3 ? {} : { state }), revision, updatedAt, updatedBy: email });
       return jsonResponse({ ok: true, revision, updatedAt });
     });
   }

@@ -1,7 +1,7 @@
 /**
  * Koffers Edge Security Module
  * - Verifies Cloudflare Zero Trust Access JWTs (Cf-Access-Jwt-Assertion) using Web Crypto RS256 + JWKS
- * - Enforces email allowlist (defense in depth)
+ * - Enforces an email allowlist, or the member list of a hosted instance (defense in depth)
  * - Injects strict CSP & OWASP HTTP security headers on every response
  * - Enforces same-origin CSRF checks on mutating API calls
  */
@@ -133,7 +133,9 @@ export async function verifyCloudflareAccess(request, env) {
   const teamDomain = (env.CF_ACCESS_TEAM_DOMAIN || "").trim().replace(/\/+$/, "");
   const expectedAud = (env.CF_ACCESS_AUD || "").trim();
 
-  if (!teamDomain || !expectedAud || !(env.ALLOWED_EMAILS || "").split(",").some(s => s.trim())) {
+  const hosted = env.KOFFERS_HOSTED === "true";
+  const hasList = hosted ? Boolean(env.KOFFERS_VAULT) : (env.ALLOWED_EMAILS || "").split(",").some(s => s.trim());
+  if (!teamDomain || !expectedAud || !hasList) {
     return {
       ok: false,
       status: 503,
@@ -211,6 +213,11 @@ export async function verifyCloudflareAccess(request, env) {
     }
 
     const email = (payload.email || "").toLowerCase();
+    if (hosted) {
+      return email && await env.KOFFERS_VAULT.get("member:" + email)
+        ? { ok: true, email, mode: "cf-access" }
+        : { ok: false, status: 403, mode: "not-member", error: "This address is not part of the beta." };
+    }
     const allowlist = (env.ALLOWED_EMAILS || "")
       .split(",")
       .map((s) => s.trim().toLowerCase())

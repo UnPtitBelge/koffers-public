@@ -59,6 +59,13 @@ async function closeSessions(env, email, sessions) {
   return jsonResponse({ ok: !failed, failed, sessions: left.map(describeSession) }, failed ? 502 : 200);
 }
 
+const notMemberPage = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Koffers</title>
+<style>body{font-family:system-ui,sans-serif;background:#FCF5E7;color:#0E393E;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box}
+main{max-width:440px;background:#FFFCF6;border-radius:16px;padding:32px;line-height:1.6}h1{margin:0 0 8px;font-size:22px}a{color:#9B4829}</style></head><body><main>
+<h1>Koffers est en bêta privée</h1><p>Cette adresse e-mail n’a pas encore d’accès. Demande une invitation à la personne qui t’a parlé de Koffers, ou change d’adresse.</p>
+<p lang="en">Koffers is in private beta. This email address has no access yet. Ask for an invitation, or use another address.</p>
+<p><a href="/cdn-cgi/access/logout">Changer d’adresse · Use another address</a></p></main></body></html>`;
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -69,7 +76,7 @@ export default {
       if (url.pathname.startsWith("/api/")) {
         return jsonResponse({ error: auth.error, mode: auth.mode }, auth.status || 401);
       }
-      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Koffers — Access Required</title>
+      const html = auth.mode === "not-member" ? notMemberPage : `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Koffers — Access Required</title>
 <style>body{font-family:system-ui,sans-serif;background:#F8F7F3;color:#1F2421;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;}
 .card{max-width:480px;background:#fff;border:1px solid #E6E2D8;border-radius:16px;padding:32px;box-shadow:0 8px 24px rgba(0,0,0,0.04);}
 h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;font-size:14px;}code{background:#F1EFEA;padding:2px 6px;border-radius:4px;}</style>
@@ -90,8 +97,11 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
     // namespace so a missing binding cannot initialize a blank vault.
     const preview = env.KOFFERS_PREVIEW === "true";
     const vaultEnabled = Boolean(env.VAULTS && (preview || env.KOFFERS_VAULT));
-    if (preview && url.pathname.startsWith("/api/banking/")) {
-      return jsonResponse({ error: "Banking is disabled in previews" }, 403);
+    // Hosted instances serve several people. Bank links need a commercial contract, and no name may leave the server.
+    const hosted = env.KOFFERS_HOSTED === "true";
+    const restricted = preview || hosted;
+    if (restricted && url.pathname.startsWith("/api/banking/")) {
+      return jsonResponse({ error: "Banking is disabled on this instance" }, 403);
     }
 
     // 3. API Routes
@@ -102,9 +112,10 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
         user: auth.email,
         authMode: auth.mode,
         preview,
+        hosted,
         kvEnabled: vaultEnabled,
-        enableBankingEnabled: !preview && isEnableBankingConfigured(env),
-        workersAiEnabled: Boolean(env.AI),
+        enableBankingEnabled: !restricted && isEnableBankingConfigured(env),
+        workersAiEnabled: !hosted && Boolean(env.AI),
         brandCatalogCount: brandCount,
         region: request.cf?.country || "BE",
         timestamp: new Date().toISOString()
@@ -113,7 +124,7 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
 
     if (url.pathname === "/api/budget-focus") {
       if (request.method !== "POST") return jsonResponse({ error: "POST required" }, 405);
-      if (preview || !env.AI || auth.mode !== "cf-access") {
+      if (restricted || !env.AI || auth.mode !== "cf-access") {
         return jsonResponse({ error: "AI focus unavailable" }, 403);
       }
       return prioritizeIdeas(request, env.AI);
@@ -125,7 +136,7 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
         const body = await request.json();
         const items = Array.isArray(body.items) ? body.items.slice(0, MAX_CATEGORIZE_BATCH) : [];
         const userRules = Array.isArray(body.userRules) ? body.userRules : [];
-        const allowExternal = !preview && body.allowExternal === true;
+        const allowExternal = !restricted && body.allowExternal === true;
 
         // Deduplicate external lookups within the same batch
         const results = [];
