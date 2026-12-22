@@ -51,8 +51,8 @@ A four-step guide opens on first launch to describe your month, add an account a
 Use Node.js 24, npm and a separate browser profile. The sample works without a bank connection.
 
 ```sh
-git clone https://github.com/UnPtitBelge/koffers-public.git
-cd koffers-public
+git clone https://github.com/chouket-be/koffers.git
+cd koffers
 npm ci
 cp -n .dev.vars.example .dev.vars
 npm run dev -- --ip 127.0.0.1

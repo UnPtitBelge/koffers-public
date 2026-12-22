@@ -240,7 +240,7 @@
               <h2 class="card-title">Setup guide</h2>
               <p class="muted">Review your income, add an account and see what each page does.</p>
               <button class="btn btn-sm" id="openGuide" type="button">Open the guide</button>
-              <p class="muted">Koffers is free software under the AGPL v3. <a href="https://github.com/UnPtitBelge/koffers-public" target="_blank" rel="noopener">Get the source code</a></p>
+              <p class="muted">Koffers is free software under the AGPL v3. <a href="https://github.com/chouket-be/koffers" target="_blank" rel="noopener">Get the source code</a></p>
             </div>
             <div class="card danger-card">
               <h2 class="card-title">Erase data</h2>
@@ -432,8 +432,10 @@
               <summary>Merchant categories</summary>
               <p class="muted">Check a merchant or set rules for future transactions.</p>
               <button class="btn btn-sm" id="btnRecatAllBudget">Sort transactions</button>
-              <label class="guide-check"><input type="checkbox" id="merchantLookup"> Look up unknown merchants online</label>
-              <p class="muted">Off by default. When on, names of unknown merchants go to OpenStreetMap, Wikidata and, if configured, Cloudflare Workers AI. Amounts, dates and account numbers are not sent. A name can still reveal personal habits.</p>
+              <div id="merchantLookupChoice">
+                <label class="guide-check"><input type="checkbox" id="merchantLookup"> Look up unknown merchants online</label>
+                <p class="muted">Off by default. When on, names of unknown merchants go to OpenStreetMap, Wikidata and, if configured, Cloudflare Workers AI. Amounts, dates and account numbers are not sent. A name can still reveal personal habits.</p>
+              </div>
               <hr class="divider" />
               <div class="card-label" style="margin-bottom:6px;">Find a merchant</div>
               <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
@@ -775,16 +777,17 @@
       <label class="field" data-vault-modes="change">New passphrase
         <input type="password" id="vaultNext" autocomplete="new-password" />
       </label>
-      <label class="field" data-vault-modes="enable change">Repeat the passphrase
+      <label class="field" data-vault-modes="enable change start">Repeat the passphrase
         <input type="password" id="vaultRepeat" autocomplete="new-password" />
       </label>
-      <p data-vault-modes="enable change">Nobody can recover a lost passphrase. Your online copy would then be unreadable.</p>
+      <p data-vault-modes="enable change start">Nobody can recover a lost passphrase. Your online copy would then be unreadable.</p>
       <p class="muted" data-vault-modes="change">Your other browsers will ask for the new passphrase. Cloudflare may keep a copy that opens with the old one for up to 30 days. Backup files keep their own passphrase.</p>
       <p class="muted" data-vault-modes="enable">This browser keeps a readable copy. Bank connections, and transactions while they are being sorted, still pass through your Worker unencrypted. Cloudflare may keep the earlier readable copy in its recovery history for up to 30 days.</p>
-      <label class="guide-check" data-vault-modes="enable change"><input type="checkbox" id="vaultSaved" /> <span id="vaultSavedLabel"></span></label>
+      <p class="muted" data-vault-modes="start">This browser keeps a readable copy. Merchant names and amounts pass through the server while transactions are being sorted. They are not stored there.</p>
+      <label class="guide-check" data-vault-modes="enable change start"><input type="checkbox" id="vaultSaved" /> <span id="vaultSavedLabel"></span></label>
       <p id="vaultError" role="alert"></p>
       <div class="entry-actions">
-        <button class="btn" type="button" data-close-modal="vaultDialog">Not now</button>
+        <button class="btn" type="button" data-close-modal="vaultDialog" data-vault-modes="enable change unlock">Not now</button>
         <button class="btn btn-primary" type="submit" id="vaultSubmit"></button>
       </div>
     </form>

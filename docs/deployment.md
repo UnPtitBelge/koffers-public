@@ -58,6 +58,17 @@ Each preview uses isolated SQLite storage. No preview KV, bank credentials or AI
 
 Check that a signed-out visitor cannot read the app. After login check `/api/status` for `authMode: "cf-access"`, `kvEnabled: true` (vault availability) and the correct `preview` flag. Verify that a sample edit syncs to a second browser. Preview banking must be disabled.
 
+## Hosted instance for several people
+
+This mode is for a small private beta. Use a Worker, a KV namespace and an Access application that are separate from your own instance.
+
+1. Create the namespace with `npx wrangler kv namespace create koffers-beta`.
+2. Connect a second Worker named `koffers-beta` to the repository. Set `KOFFERS_HOSTED` to `true`, `KOFFERS_KV_ID` to the new namespace and `CF_ACCESS_TEAM_DOMAIN`. Leave out `ALLOWED_EMAILS`, `KOFFERS_AI` and the banking settings. The build refuses them.
+3. Protect the hostname with its own Access application and store its audience in the Worker secret `CF_ACCESS_AUD`.
+4. Manage people with `npm run members -- add EMAIL`, `remove EMAIL` or `list`. Allow the same address in the Access policy. Both must agree. A change can take about a minute, without a deployment.
+
+Removing a member closes access and keeps the encrypted vault. Hosted mode requires a passphrase before the first upload and refuses readable vaults. Bank connections, online merchant lookup and Workers AI are off.
+
 ## Storage and recovery
 
 - The browser stores a local copy. The first production vault request for a user imports any previous KV snapshot into that user's SQLite Durable Object. New writes go to SQLite. KV still stores banking sessions and may retain the legacy snapshot until a confirmed reset. Rolling back to a KV-only release can expose stale balances.

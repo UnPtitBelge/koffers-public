@@ -17,7 +17,17 @@ const kv = required("KOFFERS_KV_ID", /^(?!0+$)[a-f0-9]{32}$/i,
   "use the existing KOFFERS_VAULT namespace ID (32 hexadecimal characters, no quotes)");
 config.kv_namespaces[0].id = kv;
 config.vars.CF_ACCESS_TEAM_DOMAIN = required("CF_ACCESS_TEAM_DOMAIN", /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/i, "use https://TEAM.cloudflareaccess.com without a trailing slash");
-config.vars.ALLOWED_EMAILS = required("ALLOWED_EMAILS", /^[^@,\s]+@[^@,\s]+(,\s*[^@,\s]+@[^@,\s]+)*$/, "use a comma-separated list of login emails");
+const hosted = read("KOFFERS_HOSTED");
+if (hosted) {
+  // A separate Worker for several people. Members are listed in KV, so nobody is named here.
+  if (hosted !== "true") errors.push("Invalid KOFFERS_HOSTED — use true or leave it out");
+  for (const name of ["ALLOWED_EMAILS", "KOFFERS_AI", "ENABLE_BANKING_APP_ID", "ENABLE_BANKING_REDIRECT_URI"]) {
+    if (read(name)) errors.push("Remove " + name + " — a hosted instance does not use it");
+  }
+  config.name = "koffers-beta";
+  config.workers_dev = config.preview_urls = false;
+  config.vars.KOFFERS_HOSTED = "true";
+} else config.vars.ALLOWED_EMAILS = required("ALLOWED_EMAILS", /^[^@,\s]+@[^@,\s]+(,\s*[^@,\s]+@[^@,\s]+)*$/, "use a comma-separated list of login emails");
 if (read("ENABLE_BANKING_APP_ID") || read("ENABLE_BANKING_REDIRECT_URI")) {
   config.vars.ENABLE_BANKING_APP_ID = required("ENABLE_BANKING_APP_ID", /^[a-z0-9-]+$/i, "set both banking fields or omit both");
   config.vars.ENABLE_BANKING_REDIRECT_URI = required("ENABLE_BANKING_REDIRECT_URI", /^https:\/\/[a-z0-9.-]+\/api\/banking\/callback$/i, "use the registered HTTPS URL ending in /api/banking/callback");

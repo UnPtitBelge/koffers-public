@@ -748,5 +748,13 @@ window.KOFFERS_FR = {
   "Nothing changed. Sync your vault, then try again.": "Rien n’a changé. Synchronise ton coffre, puis réessaie.",
   "Nothing changed. Your current passphrase still works. Try again.": "Rien n’a changé. Ta phrase actuelle fonctionne toujours. Réessaie.",
   "The change was not confirmed. Keep both passphrases. Once you are back online, Koffers asks for the new one only if the change went through.": "Le changement n’est pas confirmé. Garde les deux phrases. De retour en ligne, Koffers demandera la nouvelle seulement si le changement a abouti.",
-  "Passphrase changed. Your other browsers will ask for it.": "Phrase secrète changée. Tes autres navigateurs la demanderont."
+  "Passphrase changed. Your other browsers will ask for it.": "Phrase secrète changée. Tes autres navigateurs la demanderont.",
+  "Protect your data": "Protège tes données",
+  "Choose a passphrase of at least 12 characters. Several unrelated words work well. Your data is encrypted in this browser before it goes online.": "Choisis une phrase secrète d’au moins 12 caractères. Plusieurs mots sans lien conviennent bien. Tes données sont chiffrées dans ce navigateur avant d’être envoyées en ligne.",
+  "I stored this passphrase safely.": "J’ai rangé cette phrase secrète en lieu sûr.",
+  "You already chose a passphrase in another browser. Enter that one.": "Tu as déjà choisi une phrase secrète dans un autre navigateur. Saisis celle-là.",
+  "Choose a passphrase": "Choisir une phrase secrète",
+  "The online vault is empty. This is normal only if you reset it from another browser. Erase this browser’s copy too and start over? Cancel to keep it and export a backup first.": "Le coffre en ligne est vide. C’est normal seulement si tu l’as réinitialisé depuis un autre navigateur. Effacer aussi la copie de ce navigateur et recommencer ? Annule pour la garder et exporter d’abord une sauvegarde.",
+  "This browser holds the data of {0}, but you signed in as {1}. Erase it here and continue? Edits that are not online yet would be lost. Cancel to sign out.": "Ce navigateur contient les données de {0}, mais tu es connecté avec {1}. Les effacer ici et continuer ? Les modifications pas encore en ligne seraient perdues. Annule pour te déconnecter.",
+  "This browser keeps a readable copy. Merchant names and amounts pass through the server while transactions are being sorted. They are not stored there.": "Ce navigateur garde une copie lisible. Les noms des commerçants et les montants passent par le serveur pendant le tri des opérations. Ils n’y sont pas conservés."
 };
