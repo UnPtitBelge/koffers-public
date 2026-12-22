@@ -6,10 +6,10 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>Koffers — Personal Finance &amp; Portfolio</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=banks-1" />
+  <link rel="stylesheet" href="/styles.css?v=account-1" />
   <script src="/vendor/chart.umd.min.js" defer></script>
-  <script src="/fr.js?v=banks-1" defer></script>
-  <script src="/app.js?v=banks-1" defer></script>
+  <script src="/fr.js?v=account-1" defer></script>
+  <script src="/app.js?v=account-1" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -45,6 +45,7 @@
         <div class="topbar-actions">
           <button class="btn" id="btnPrivacy" aria-label="Hide amounts" aria-pressed="false" title="Hide amounts"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12Q12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg></button>
           <button class="btn" id="btnSyncCloud" title="Sync with cloud vault">Sync vault</button>
+          <button class="btn nav-account" id="btnAccount" data-view="account" aria-label="My account" title="My account"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7"/></svg></button>
           <button class="btn btn-primary" id="quickTx" aria-label="Add transaction" title="Add transaction"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg><span>Add transaction</span></button>
         </div>
       </header>
@@ -198,6 +199,20 @@
                 <p class="muted">Use a header row with date, merchant and amount. Separate fields with commas or semicolons. Belgian dates and decimal commas work, for example 01/06/2026 and -14,50.</p>
               </details>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 7: ACCOUNT -->
+      <section class="view" id="view-account">
+        <div class="bento-grid">
+          <div class="dashboard-column span-7">
+            <div class="card">
+              <h2 class="card-title">Session</h2>
+              <p><strong id="accountUser"></strong></p>
+              <p class="muted" id="accountSync" role="status"></p>
+              <button class="btn btn-sm" id="btnSignOut" type="button" hidden>Sign out</button>
+            </div>
             <div class="card" id="vaultEncryption" hidden>
               <h2 class="card-title">Online vault encryption</h2>
               <p class="muted" id="vaultStatus" role="status"></p>
@@ -214,13 +229,9 @@
                   <input type="file" id="encFileInput" accept=".enc,.json" style="display:none;" />
                 </div>
               </div>
-
-              <hr class="divider" />
-
-              <details class="reset-tools"><summary>Reset vault</summary>
-              <p class="muted" style="margin-top:0;">Clears all accounts, shifts, holdings, and transactions locally. When the cloud vault is enabled, also clears it and disconnects your banks.</p>
-              <button class="btn btn-danger btn-sm" id="btnResetVault">Reset vault</button></details>
             </div>
+          </div>
+          <div class="dashboard-column span-5">
             <div class="card">
               <h2 class="card-title">Language / Langue</h2>
               <label class="field language-field"><span class="sr-only">Language / Langue</span>
@@ -230,6 +241,16 @@
               <p class="muted">Review your income, add an account and see what each page does.</p>
               <button class="btn btn-sm" id="openGuide" type="button">Open the guide</button>
               <p class="muted">Koffers is free software under the AGPL v3. <a href="https://github.com/UnPtitBelge/koffers-public" target="_blank" rel="noopener">Get the source code</a></p>
+            </div>
+            <div class="card danger-card">
+              <h2 class="card-title">Erase data</h2>
+              <h3 class="card-label">This browser</h3>
+              <p class="muted">Removes the copy and the encryption key kept in this browser, then signs you out. Your online vault stays. Use this on a shared or borrowed computer.</p>
+              <button class="btn btn-danger btn-sm" id="btnErase" type="button">Erase this browser</button>
+              <hr class="divider" />
+              <h3 class="card-label">Everywhere</h3>
+              <p class="muted" style="margin-top:0;">Clears all accounts, shifts, holdings, and transactions locally. When the cloud vault is enabled, also clears it and disconnects your banks.</p>
+              <button class="btn btn-danger btn-sm" id="btnResetVault">Reset vault</button>
             </div>
           </div>
         </div>
@@ -723,7 +744,8 @@
         <li><strong>Budget</strong> Income, savings split and spending limits.</li>
         <li><strong>Plans</strong> Simulations and your savings goal.</li>
         <li><strong>Invest</strong> Holdings and growth projections.</li>
-        <li><strong>Banks</strong> Accounts, statements, backups and this guide.</li>
+        <li><strong>Banks</strong> Accounts, connections and statements.</li>
+        <li><strong>My account</strong> Encryption, backups, language and this guide.</li>
       </ul>
     </section>
     <div class="entry-actions guide-footer">

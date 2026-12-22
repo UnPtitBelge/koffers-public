@@ -42,7 +42,7 @@ After an €8.50 café visit, **€91.50** remains for flexible spending. The ov
 - See up to three priorities for the month. An optional Workers AI choice receives signal types only, without amounts or merchants.
 - Follow one savings goal with the amount already saved.
 
-A four-step guide opens on first launch to describe your month, add an account and import a statement. You can reopen it from **Banks**.
+A four-step guide opens on first launch to describe your month, add an account and import a statement. You can reopen it from **My account**.
 
 <p align="center"><img src="docs/images/guide.png" width="70%" alt="Setup guide with fictional hourly income, support and essentials"></p>
 
