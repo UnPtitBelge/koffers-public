@@ -226,6 +226,189 @@
     );
   }
 
+  // ---------- ENCRYPTED ONLINE VAULT ----------
+  // Once turned on, the Worker only receives { version: 3, format, salt, iv, ciphertext }.
+  // The passphrase is never stored. This browser keeps a key that scripts cannot export.
+  const VAULT_FORMAT = "koffers-vault-v1";
+  const VAULT_FLAG = "koffers_vault_encrypted";
+  const MIN_VAULT_PASSPHRASE = 12;
+  let vaultKey = null; // { key, salt }
+  let locked = null; // { revision, envelope } while this browser cannot open the online vault
+
+  // A separate entry, so another open tab learns about it before its next upload.
+  const vaultEncrypted = () => localStorage.getItem(VAULT_FLAG) === "1";
+
+  function setVaultEncrypted(on) {
+    if (on) localStorage.setItem(VAULT_FLAG, "1");
+    else {
+      localStorage.removeItem(VAULT_FLAG);
+      vaultKey = null;
+      void keyStore("readwrite", store => store.delete("vault"));
+    }
+  }
+
+  // Without IndexedDB the key lives in memory and the passphrase is asked again after a reload.
+  function keyStore(mode, action) {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open("koffers", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("keys");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction("keys", mode);
+        const request = action(tx.objectStore("keys"));
+        tx.oncomplete = () => { open.result.close(); resolve(request.result); };
+        tx.onabort = () => { open.result.close(); reject(tx.error); };
+      };
+    }).catch(() => null);
+  }
+
+  async function deriveVaultKey(passphrase, salt) {
+    return { salt, key: await deriveAesKey(passphrase.normalize("NFC"), fromBase64(salt), BACKUP_FORMAT) };
+  }
+
+  async function rememberVaultKey(entry) {
+    vaultKey = entry;
+    await keyStore("readwrite", store => store.put(entry, "vault"));
+  }
+
+  async function sealVault(snapshot, { key, salt }) {
+    // Read the state before the first await, so later edits cannot slip in half-way.
+    const plain = new TextEncoder().encode(JSON.stringify(snapshot));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cipher = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(VAULT_FORMAT) }, key, plain);
+    return { version: 3, format: VAULT_FORMAT, salt, iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(cipher)) };
+  }
+
+  async function openVault(envelope, { key }) {
+    if (envelope.format !== VAULT_FORMAT) throw new Error("Unsupported vault format");
+    const plain = await crypto.subtle.decrypt({
+      name: "AES-GCM", iv: fromBase64(envelope.iv), additionalData: new TextEncoder().encode(VAULT_FORMAT)
+    }, key, fromBase64(envelope.ciphertext));
+    const opened = JSON.parse(new TextDecoder().decode(plain));
+    if (opened.version !== 2) throw new Error("Unsupported vault version");
+    return opened;
+  }
+
+  async function openWithSavedKey(envelope) {
+    if (vaultKey?.salt !== envelope.salt) vaultKey = await keyStore("readonly", store => store.get("vault"));
+    if (vaultKey?.salt !== envelope.salt) return null;
+    return openVault(envelope, vaultKey).catch(() => null);
+  }
+
+  function lockVault(revision, envelope) {
+    locked = { revision, envelope };
+    clearTimeout(syncTimer);
+    setSyncButtonStatus(L("Unlock vault"));
+    renderVaultStatus();
+  }
+
+  async function reconcileNow(interactive) {
+    syncInFlight = true;
+    try {
+      await reconcileVault(interactive);
+    } finally {
+      syncInFlight = false;
+    }
+    if (syncDirty) scheduleCloudSync();
+  }
+
+  async function unlockVault(passphrase) {
+    const target = locked;
+    if (!target || syncInFlight) return false;
+    const entry = await deriveVaultKey(passphrase, target.envelope.salt);
+    try {
+      await openVault(target.envelope, entry);
+    } catch {
+      return false;
+    }
+    await rememberVaultKey(entry);
+    setVaultEncrypted(true);
+    locked = null;
+    await reconcileNow(true).catch(() => setSyncButtonStatus(L("Retry Sync")));
+    return true;
+  }
+
+  async function enableVault(passphrase) {
+    if (passphrase.normalize("NFC").length < MIN_VAULT_PASSPHRASE) return false;
+    if (!base || conflict || syncDirty) await syncVaultToCloud(false);
+    if (!edgeStatus.kvEnabled || !base || conflict || syncDirty || syncInFlight || locked || vaultEncrypted()) return false;
+    syncInFlight = true;
+    const sent = editNumber;
+    try {
+      await rememberVaultKey(await deriveVaultKey(passphrase, toBase64(crypto.getRandomValues(new Uint8Array(16)))));
+      if (await putVault(state, { seal: true })) {
+        setVaultEncrypted(true);
+        syncDirty = sent !== editNumber;
+        persistLocal();
+        setSyncButtonStatus(L("Synced ✓"));
+      }
+    } catch {
+      // The write may have arrived even when its answer did not. Ask the server.
+      await reconcileVault().catch(() => setSyncButtonStatus(L("Retry Sync")));
+    } finally {
+      syncInFlight = false;
+    }
+    if (syncDirty) scheduleCloudSync();
+    renderVaultStatus();
+    return vaultEncrypted();
+  }
+
+  function renderVaultStatus() {
+    const box = document.getElementById("vaultEncryption");
+    if (!box) return;
+    box.hidden = !edgeStatus.ok || !edgeStatus.kvEnabled;
+    document.getElementById("vaultStatus").textContent = locked
+      ? L("Encrypted. This browser needs your passphrase before it can sync.")
+      : vaultEncrypted() ? L("On. The stored copy can only be read with your passphrase.")
+      : L("Off. Your Cloudflare account can read the stored copy.");
+    const button = document.getElementById("openVaultDialog");
+    button.hidden = vaultEncrypted() && !locked;
+    button.textContent = locked ? L("Unlock vault") : L("Encrypt online vault");
+  }
+
+  function openVaultDialog() {
+    const el = id => document.getElementById(id);
+    if (el("vaultDialog").open) return;
+    const unlocking = Boolean(locked);
+    el("vaultForm").reset();
+    el("vaultError").textContent = "";
+    el("vaultDialogTitle").textContent = unlocking ? L("Unlock your online vault") : L("Encrypt your online vault");
+    el("vaultIntro").textContent = unlocking
+      ? L("Enter the passphrase you chose. This browser will remember the key, not the passphrase.")
+      : L("Choose a passphrase of at least 12 characters. Several unrelated words work well. You enter it once in each browser.");
+    for (const node of document.querySelectorAll("[data-vault-new]")) node.hidden = unlocking;
+    el("vaultRepeat").required = el("vaultSaved").required = !unlocking;
+    el("vaultPass").minLength = unlocking ? 0 : MIN_VAULT_PASSPHRASE;
+    el("vaultPass").autocomplete = unlocking ? "current-password" : "new-password";
+    el("vaultSubmit").textContent = unlocking ? L("Unlock") : L("Encrypt");
+    el("vaultDialog").showModal();
+    el("vaultPass").focus();
+  }
+
+  async function submitVaultDialog(event) {
+    event.preventDefault();
+    const el = id => document.getElementById(id);
+    const unlocking = Boolean(locked), passphrase = el("vaultPass").value;
+    if (!unlocking && passphrase !== el("vaultRepeat").value) {
+      el("vaultError").textContent = L("The two passphrases differ.");
+      return;
+    }
+    el("vaultSubmit").disabled = true;
+    el("vaultError").textContent = L("Working…");
+    try {
+      const done = unlocking ? await unlockVault(passphrase) : await enableVault(passphrase);
+      el("vaultError").textContent = done ? "" : unlocking ? L("Wrong passphrase.")
+        : L("Encryption could not be turned on. Sync your vault, then try again.");
+      if (!done) return;
+      el("vaultDialog").close();
+      el("vaultForm").reset();
+      showToast(unlocking ? L("Online vault unlocked.") : L("Online vault encrypted."));
+    } finally {
+      el("vaultSubmit").disabled = false;
+    }
+  }
+
   // Persist the base revision with the edits, but never export it or send it
   // as part of the vault. A pending edit survives offline reloads.
   function persistLocal() {
@@ -243,14 +426,14 @@
   }
 
   function scheduleCloudSync() {
-    if (!edgeStatus.ok || !edgeStatus.kvEnabled || !base || conflict || syncInFlight) return;
+    if (!edgeStatus.ok || !edgeStatus.kvEnabled || !base || conflict || locked || syncInFlight) return;
     clearTimeout(syncTimer);
     setSyncButtonStatus(L("Auto-saving…"));
     syncTimer = setTimeout(() => syncVaultToCloud(true), 2000);
   }
 
   function flushCloudSyncOnExit() {
-    if (syncDirty && base && !conflict && edgeStatus.kvEnabled && !syncInFlight) {
+    if (syncDirty && base && !conflict && !locked && edgeStatus.kvEnabled && !syncInFlight) {
       void syncVaultToCloud(true, true);
     }
   }
@@ -267,7 +450,24 @@
     if (!res.ok) throw new Error("Vault read failed");
     const { data, revision } = await res.json();
     if (!revision) throw new Error("Missing revision");
-    const remote = data?.state;
+    let remote = data?.state;
+    if (remote?.version === 3) {
+      const opened = await openWithSavedKey(remote);
+      if (!opened) {
+        lockVault(revision, remote);
+        return false;
+      }
+      remote = opened;
+      setVaultEncrypted(true);
+    } else if (remote && vaultEncrypted()) {
+      // Expected after a reset in a browser without the key. Otherwise the copy was swapped.
+      markConflict();
+      if (!interactive || !window.confirm(
+        L("The online vault is no longer encrypted. This is normal only if you reset it from another browser. Turn encryption off here and use that copy?")
+      )) return false;
+      setVaultEncrypted(false);
+    }
+    locked = null;
     if (remote && remote.version !== 2) throw new Error("Unsupported vault version");
     const identical = remote && JSON.stringify(migrateState(remote)) === JSON.stringify(state);
     const localOnly = !base && (state.updatedAt || hasMeaningfulState(state));
@@ -292,11 +492,13 @@
     return true;
   }
 
-  async function putVault(snapshot, { reset = false, keepalive = false } = {}) {
+  async function putVault(snapshot, { reset = false, keepalive = false, seal = vaultEncrypted() } = {}) {
+    if (seal && !vaultKey) throw new Error("Vault locked");
+    const body = JSON.stringify(seal ? await sealVault(snapshot, vaultKey) : snapshot);
     const headers = { "Content-Type": "application/json", "If-Match": '"' + base + '"' };
     if (reset) headers["X-Vault-Reset"] = "1";
     const res = await fetch("/api/vault", {
-      method: "PUT", headers, body: JSON.stringify(snapshot), keepalive
+      method: "PUT", headers, body, keepalive
     });
     if (res.status === 409) {
       markConflict();
@@ -317,10 +519,11 @@
       if (!silent) showToast(L("Saved locally. Cloud sync is disabled."));
       return;
     }
+    if (locked && silent) return;
     syncInFlight = true;
     let saved = false;
     try {
-      if (!base || conflict || (!silent && !syncDirty)) {
+      if (!base || conflict || locked || (vaultEncrypted() && !vaultKey) || (!silent && !syncDirty)) {
         if (!await reconcileVault(!silent)) return;
       }
       if (!syncDirty) return;
@@ -336,13 +539,14 @@
       if (!silent) showToast(L("Sync failed. Local edits retained. Click Retry Sync to retry."));
     } finally {
       syncInFlight = false;
+      if (locked && !silent && document.getElementById("vaultDialog")) openVaultDialog();
       // Only a new edit during a successful write warrants another upload.
       if (saved && syncDirty) scheduleCloudSync();
     }
   }
 
   async function resetVault() {
-    if (!edgeStatus.ok || syncInFlight || (edgeStatus.kvEnabled && (!base || conflict))) {
+    if (!edgeStatus.ok || syncInFlight || (edgeStatus.kvEnabled && !locked && (!base || conflict))) {
       showToast(L("Sync or resolve the vault conflict before resetting."));
       return;
     }
@@ -350,11 +554,20 @@
     if (!window.confirm(cloud ? L("Clear local and cloud financial data and stored bank connections?") : L("Clear local financial data only?"))) return;
     clearTimeout(syncTimer);
     syncInFlight = true;
-    const before = editNumber;
+    const before = editNumber, previous = base;
+    if (locked) base = locked.revision;
     const blank = createEmptyState();
     blank.updatedAt = Date.now();
     try {
-      if (cloud && !await putVault(blank, { reset: true })) return;
+      // Without the key, a reset is the only way to start over. It turns encryption off.
+      if (cloud && !await putVault(blank, { reset: true, seal: vaultEncrypted() && !locked })) {
+        base = previous;
+        return;
+      }
+      if (locked) {
+        locked = null;
+        setVaultEncrypted(false);
+      }
       if (before !== editNumber) {
         // Never overwrite edits made during the request or upload them over a reset.
         base = null;
@@ -370,6 +583,7 @@
       renderAll();
       showToast(cloud ? L("Local and cloud vault reset.") : L("Local vault reset."));
     } catch {
+      base = previous;
       setSyncButtonStatus(L("Retry Sync"));
       showToast(L("Reset could not be confirmed. Check the cloud copy before retrying."));
     } finally {
@@ -1766,6 +1980,7 @@
     const historyData = spendingHistory();
     renderOverview(historyData);
     renderBanks();
+    renderVaultStatus();
     renderBudget(historyData);
     renderPlans();
     renderInvestments();
@@ -2191,6 +2406,14 @@
   // ---------- AES-256-GCM BACKUP ----------
   const BACKUP_FORMAT = "koffers-aes256gcm-v3";
 
+  // Convert in chunks. Spreading a long history into one call overflows the stack.
+  function toBase64(bytes) {
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return btoa(text);
+  }
+  const fromBase64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+
   async function deriveAesKey(passphrase, salt, format) {
     // Files made before v3 used fewer iterations and must stay readable.
     const iterations = format === BACKUP_FORMAT ? 600000 : 210000;
@@ -2211,12 +2434,6 @@
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const key = await deriveAesKey(pass, salt, BACKUP_FORMAT);
     const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(state))));
-    // Convert in chunks. Spreading a long history into one call overflows the stack.
-    const toBase64 = bytes => {
-      let text = "";
-      for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      return btoa(text);
-    };
     const payload = { format: BACKUP_FORMAT, salt: toBase64(salt), iv: toBase64(iv), ciphertext: toBase64(cipher) };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
@@ -2231,9 +2448,8 @@
     if (!pass || pass.length < 8) { showToast(L("Enter your backup passphrase first.")); return; }
     try {
       const payload = JSON.parse(await file.text());
-      const toBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-      const key = await deriveAesKey(pass, toBytes(payload.salt), payload.format);
-      const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: toBytes(payload.iv) }, key, toBytes(payload.ciphertext));
+      const key = await deriveAesKey(pass, fromBase64(payload.salt), payload.format);
+      const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(payload.iv) }, key, fromBase64(payload.ciphertext));
       const restored = migrateState(JSON.parse(new TextDecoder().decode(plainBuf)));
       if (!window.confirm(L`Replace your current data with this backup (${restored.accounts.length} accounts, ${restored.transactions.length} transactions)? This replaces all local records and syncs to your vault when enabled.`)) return;
       state = restored;
@@ -2275,13 +2491,7 @@
         detail.textContent = L`CSP Active · Cloud: ${edgeStatus.kvEnabled ? L("On") : L("Local")}`;
       }
       if (edgeStatus.kvEnabled) {
-        syncInFlight = true;
-        try {
-          await reconcileVault();
-        } finally {
-          syncInFlight = false;
-        }
-        if (syncDirty) scheduleCloudSync();
+        await reconcileNow(false);
       }
       renderAll();
     } catch (_) {
@@ -2714,6 +2924,8 @@
     });
 
     document.getElementById("btnResetVault").addEventListener("click", resetVault);
+    document.getElementById("openVaultDialog").addEventListener("click", openVaultDialog);
+    document.getElementById("vaultForm").addEventListener("submit", submitVaultDialog);
 
     document.getElementById("editProfile").addEventListener("click", () => {
       document.getElementById("profileSettings").open = true;
@@ -3287,6 +3499,6 @@
     populateSelects();
     bindEvents();
     renderAll();
-    void checkEdgeStatus().then(() => { if (guideNeeded()) openGuide(); });
+    void checkEdgeStatus().then(() => { if (locked) openVaultDialog(); else if (guideNeeded()) openGuide(); });
   });
 })();
