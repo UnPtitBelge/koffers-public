@@ -6,6 +6,7 @@ import {
   verifyCloudflareAccess
 } from "./security.js";
 import {
+  closeBankSession,
   completeBankSession,
   fetchAccountSnapshot,
   isEnableBankingConfigured,
@@ -26,6 +27,36 @@ function vaultKeyForUser(email) {
 
 function sessionKeyForUser(email) {
   return `eb_sessions:${(email || "default").toLowerCase()}`;
+}
+
+// What the app needs to list a connection. IBANs and holder names stay on the server.
+const describeSession = s => ({
+  id: s.sessionId, bank: s.aspsp?.name || "Belgian Bank", connectedAt: s.connectedAt || "",
+  uids: (s.accounts || []).map(a => a.uid).filter(Boolean)
+});
+
+async function readSessions(env, email) {
+  return (await env.KOFFERS_VAULT?.get(sessionKeyForUser(email), { type: "json" })) || [];
+}
+
+// Forget only the sessions whose end is confirmed.
+async function closeSessions(env, email, sessions) {
+  const closed = new Set();
+  for (const { sessionId } of sessions) {
+    try {
+      if (!sessionId) continue;
+      await closeBankSession(env, sessionId);
+      closed.add(sessionId);
+    } catch { /* Still listed, so the user can retry. */ }
+  }
+  let left = await readSessions(env, email);
+  if (closed.size) {
+    left = left.filter(s => !closed.has(s.sessionId));
+    if (left.length) await env.KOFFERS_VAULT.put(sessionKeyForUser(email), JSON.stringify(left));
+    else await env.KOFFERS_VAULT.delete(sessionKeyForUser(email));
+  }
+  const failed = sessions.filter(s => !closed.has(s.sessionId)).length;
+  return jsonResponse({ ok: !failed, failed, sessions: left.map(describeSession) }, failed ? 502 : 200);
 }
 
 export default {
@@ -194,6 +225,19 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
       } catch {
         return Response.redirect(`${url.origin}/?bank_error=failed`, 302);
       }
+    }
+
+    if (url.pathname === "/api/banking/sessions" && request.method === "GET") {
+      return jsonResponse({ sessions: (await readSessions(env, auth.email)).map(describeSession) });
+    }
+
+    if (url.pathname === "/api/banking/disconnect" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      const sessions = await readSessions(env, auth.email);
+      if (body?.all === true) return closeSessions(env, auth.email, sessions);
+      const target = sessions.find(s => s.sessionId && s.sessionId === body?.id);
+      if (!target) return jsonResponse({ error: "Unknown bank connection" }, 404);
+      return closeSessions(env, auth.email, [target]);
     }
 
     if (url.pathname === "/api/banking/sync" && request.method === "POST") {
