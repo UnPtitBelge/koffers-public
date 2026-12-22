@@ -5,7 +5,7 @@
   <a href="docs/deployment.md">Self-hosting</a> ·
   <a href="SECURITY.md">Privacy</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="LICENSE">MIT license</a>
+  <a href="LICENSE">AGPL v3</a>
 </p>
 
 **How much can I spend this month if my shifts change every week?** Koffers turns hours worked, regular support and essential costs into a monthly spending plan in euros. Import a Belgian bank statement, check purchases against the plan and track your savings and investments.
@@ -31,6 +31,21 @@ After an €8.50 café visit, **€91.50** remains for flexible spending. The ov
   <img src="docs/images/activity.png" width="31%" alt="Reviewing purchases and their categories in Activity">
 </p>
 
+## Compare a plan before changing your budget
+
+**Plans** compares your current month with building a reserve, investing more, spending less, an exam month with fewer hours or a savings goal. It shows the effect over 3, 6 and 12 months with a low estimate for variable income. Nothing changes until you review and apply a plan.
+
+![Plans view comparing a fictional savings goal over 3, 6 and 12 months](docs/images/plans.png)
+
+- Combine a salary, hourly work, self-employment and support. Track Student@work hours if you need to.
+- Get spending limits suggested from past months, then decide whether to apply them.
+- See up to three priorities for the month. An optional Workers AI choice receives signal types only, without amounts or merchants.
+- Follow one savings goal with the amount already saved.
+
+A four-step guide opens on first launch to describe your month, add an account and import a statement. You can reopen it from **Banks**.
+
+<p align="center"><img src="docs/images/guide.png" width="70%" alt="Setup guide with fictional hourly income, support and essentials"></p>
+
 ## Try it locally
 
 Use Node.js 24, npm and a separate browser profile. The sample works without a bank connection.
@@ -54,3 +69,7 @@ Koffers runs in the browser with a Cloudflare Worker. Each installation is for *
 The browser keeps a readable local copy. The Worker can read synced records, and merchant categorization can send descriptions to external services. Encrypted backups protect the exported file only.
 
 Read the [security notes](SECURITY.md) and follow the [private deployment guide](docs/deployment.md) to configure Cloudflare Access, isolate previews and plan recovery. Keep production credentials and deployment automation out of this public repository.
+
+## License
+
+Koffers is licensed under the [GNU AGPL v3](LICENSE). If you offer a modified version over a network, you must give its users the corresponding source. Versions published before this change remain available under MIT. The bundled Chart.js file keeps its own MIT license.

@@ -16,7 +16,7 @@
  */
 
 export const VALID_CATEGORIES = [
-  "Student Paycheck",
+  "Income", "Salary", "Self-employment", "Student Paycheck",
   "Allowance / Support",
   "Kot / Housing",
   "Utilities & Telecom",
@@ -199,13 +199,16 @@ export const BELGIAN_BRAND_CATALOG = [
     ]
   },
 
-  // --- STUDENT PAYCHECK ---
+  // --- PAYROLL ---
   {
-    category: "Student Paycheck", keywords: [
+    category: "Student Paycheck", keywords: ["jobstudent", "student.be", "studentenjob", "job étudiant", "job etudiant"]
+  },
+  {
+    category: "Salary", keywords: [
       "interim", "randstad", "adecco", "manpower", "synergie", "accent jobs", "tempo-team",
-      "start people", "nowjobs", "student.be", "young talents", "konvert", "unique ", "asap ",
-      "salaire", "loon", "wedde", "bezoldiging", "remuneration", "rémunération", "payroll",
-      "sd worx", "securex", "partena", "liantis", "acerta", "group s", "attentia", "jobstudent"
+      "start people", "nowjobs", "young talents", "konvert", "unique ", "asap ",
+      "salary", "salaire", "salaris", "loon", "wedde", "bezoldiging", "remuneration", "rémunération", "payroll",
+      "sd worx", "securex", "partena", "liantis", "acerta", "group s", "attentia"
     ]
   },
 
@@ -324,7 +327,7 @@ export function classifyLocal({ merchant, amount = 0, mcc = "", userRules = [] }
     for (const kw of group.keywords) {
       if (rawLower.includes(kw) || cleanLower.includes(kw)) {
         // Avoid classifying positive salary transfers as shopping/etc. unless explicit
-        if (amount > 0 && !["Student Paycheck", "Allowance / Support", "Internal Transfer", "Savings & Investing"].includes(group.category)) {
+        if (amount > 0 && !["Salary", "Student Paycheck", "Allowance / Support", "Internal Transfer", "Savings & Investing"].includes(group.category)) {
           continue;
         }
         return {
@@ -458,6 +461,11 @@ export async function classifyMerchantIntelligent(item, env, userRules = [], { a
   // Tier 1 & Tier 2: Local rules + MCC + 200+ Belgian/EU brand dictionary
   const local = classifyLocal({ merchant, amount, mcc, userRules });
   if (local) return local;
+  // Do not infer a job or send unknown incoming payments to merchant lookup.
+  if (amount > 0) return {
+    category: "Income", confidence: 0.25, source: "fallback",
+    cleanName: merchant, matchedKeyword: null
+  };
 
   const cleanName = cleanBankDescriptor(merchant);
   const cacheKey = cleanName ? `brand_cache:${cleanName.toLowerCase()}` : null;
@@ -523,7 +531,7 @@ export async function classifyMerchantIntelligent(item, env, userRules = [], { a
 
   // Safe fallback
   return {
-    category: amount > 0 ? "Student Paycheck" : "Shopping",
+    category: "Shopping",
     confidence: 0.25,
     source: "fallback",
     cleanName: cleanName || merchant,

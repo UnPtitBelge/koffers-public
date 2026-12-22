@@ -4,10 +4,10 @@ Koffers is designed for a single person per deployment. Treat the browser profil
 
 ## Data handling
 
-- Browser local storage contains readable financial data. The privacy button only obscures parts of the display. Encrypted exports use browser-side PBKDF2 and AES-GCM. This encryption does not cover local storage or synchronized data.
-- The Worker can read vault records and banking sessions. Vault reset does not revoke authorization at a bank or erase copies on other devices. Revoke bank access separately.
-- Production merchant categorization may send cleaned merchant descriptions to OpenStreetMap Nominatim, Wikidata and, when configured, Workers AI. Descriptions can contain personal details. Previews disable external classification.
-- The interface loads Google Fonts and Chart.js from external providers. Review third-party script trust before processing real records.
+- Browser local storage contains readable financial data. The privacy button only obscures parts of the display. Encrypted exports use browser-side PBKDF2-HMAC-SHA256 (600,000 iterations for new exports; legacy 210,000-iteration backups remain readable) and AES-GCM. This encryption does not cover local storage or synchronized data.
+- The Worker can read vault records and banking sessions. Vault reset clears stored banking sessions in KV and attempts revocation on other devices are not automatic; use **Disconnect Banks** to request Enable Banking session revocation, and confirm bank-side consent removal separately if needed.
+- Production merchant categorization may send cleaned merchant descriptions to OpenStreetMap Nominatim, Wikidata and, when configured, Workers AI. Direct bank-to-bank transfers with a counterparty IBAN and no MCC are skipped for external lookups, though descriptions can still contain personal details. Previews disable external classification.
+- All scripts are served with the app, including Chart.js. Google Fonts is the only external resource loaded by the interface.
 
 ## Deployment checklist
 
