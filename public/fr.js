@@ -734,5 +734,19 @@ window.KOFFERS_FR = {
   "Everything is synced.": "Tout est synchronisé.",
   "Sign out? This browser keeps a readable copy of your data. On a shared computer, choose Erase this browser instead. You will also leave other apps protected by the same Cloudflare account.": "Se déconnecter ? Ce navigateur garde une copie lisible de tes données. Sur un ordinateur partagé, choisis plutôt Effacer ce navigateur. Tu quitteras aussi les autres apps protégées par le même compte Cloudflare.",
   "Nothing was erased. This browser may hold data that is not online. Sync first, or reset the vault.": "Rien n’a été effacé. Ce navigateur contient peut-être des données absentes du coffre en ligne. Synchronise d’abord, ou réinitialise le coffre.",
-  "Erase the copy and the encryption key kept in this browser, then sign out? Your online vault stays. If it is encrypted, you will need your passphrase to open it again.": "Effacer la copie et la clé de chiffrement gardées dans ce navigateur, puis te déconnecter ? Ton coffre en ligne reste intact. S’il est chiffré, il faudra ta phrase secrète pour le rouvrir."
+  "Erase the copy and the encryption key kept in this browser, then sign out? Your online vault stays. If it is encrypted, you will need your passphrase to open it again.": "Effacer la copie et la clé de chiffrement gardées dans ce navigateur, puis te déconnecter ? Ton coffre en ligne reste intact. S’il est chiffré, il faudra ta phrase secrète pour le rouvrir.",
+  "Change your vault passphrase": "Change la phrase secrète du coffre",
+  "Your online vault is encrypted again with the new passphrase. Your data does not change.": "Ton coffre en ligne est rechiffré avec la nouvelle phrase. Tes données ne changent pas.",
+  "Change": "Changer",
+  "Change passphrase": "Changer la phrase secrète",
+  "Current passphrase": "Phrase secrète actuelle",
+  "New passphrase": "Nouvelle phrase secrète",
+  "I stored the new passphrase safely.": "J’ai rangé la nouvelle phrase secrète en lieu sûr.",
+  "Your other browsers will ask for the new passphrase. Cloudflare may keep a copy that opens with the old one for up to 30 days. Backup files keep their own passphrase.": "Tes autres navigateurs demanderont la nouvelle phrase. Cloudflare peut garder jusqu’à 30 jours une copie lisible avec l’ancienne. Tes fichiers de sauvegarde gardent leur propre phrase.",
+  "Use at least 12 characters.": "Utilise au moins 12 caractères.",
+  "The new passphrase is the same as the current one.": "La nouvelle phrase secrète est identique à l’actuelle.",
+  "Nothing changed. Sync your vault, then try again.": "Rien n’a changé. Synchronise ton coffre, puis réessaie.",
+  "Nothing changed. Your current passphrase still works. Try again.": "Rien n’a changé. Ta phrase actuelle fonctionne toujours. Réessaie.",
+  "The change was not confirmed. Keep both passphrases. Once you are back online, Koffers asks for the new one only if the change went through.": "Le changement n’est pas confirmé. Garde les deux phrases. De retour en ligne, Koffers demandera la nouvelle seulement si le changement a abouti.",
+  "Passphrase changed. Your other browsers will ask for it.": "Phrase secrète changée. Tes autres navigateurs la demanderont."
 };

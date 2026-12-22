@@ -57,7 +57,7 @@ function browser(cloud, local = new Map(), answer = true) {
     globalThis.api = {
       get state() { return state; }, get locked() { return Boolean(locked); }, get dirty() { return syncDirty; },
       get conflict() { return conflict; },
-      saveState, reconcileVault, syncVaultToCloud, resetVault, enableVault, unlockVault
+      saveState, reconcileVault, syncVaultToCloud, resetVault, enableVault, unlockVault, changeVaultPassphrase
     };
   })();`), context);
   return Object.assign(context.api, { local, messages, questions,
@@ -221,4 +221,105 @@ test("short passphrases are refused and accents match however they were typed", 
   assert.equal(await a.enableVault("caf\u00e9 fictif du matin"), true);
   await b.reconcileVault();
   assert.equal(await b.unlockVault("cafe\u0301 fictif du matin"), true);
+});
+
+const NEXT = "another fictional phrase";
+const opens = async (cloud, passphrase) => {
+  const fresh = browser(cloud);
+  await fresh.reconcileVault();
+  return fresh.unlockVault(passphrase);
+};
+
+test("changing the passphrase re-encrypts the vault and retires the old one", async () => {
+  const { cloud, a } = await encryptedPair(), before = JSON.parse(cloud.stored()).state;
+  assert.equal(await a.changeVaultPassphrase(PASS, NEXT), "changed");
+  const after = JSON.parse(cloud.stored()).state;
+  assert.notEqual(after.salt, before.salt);
+  assert.notEqual(after.iv, before.iv);
+  assert.doesNotMatch(cloud.requests.at(-1), /Fictional|fictional phrase|transactions/);
+  assert.equal(await opens(cloud, PASS), false);
+  assert.equal(await opens(cloud, NEXT), true);
+  a.spend("Later");
+  await a.syncVaultToCloud(true);
+  assert.equal(a.dirty, false);
+  assert.equal(await opens(cloud, NEXT), true);
+});
+
+test("a wrong, short or identical passphrase changes nothing", async () => {
+  const { cloud, a } = await encryptedPair(), before = cloud.stored();
+  assert.equal(await a.changeVaultPassphrase("not the right phrase", NEXT), "wrong");
+  assert.equal(await a.changeVaultPassphrase(PASS, "too short"), "short");
+  assert.equal(await a.changeVaultPassphrase(PASS, PASS), "same");
+  assert.equal(cloud.stored(), before);
+});
+
+test("the passphrase cannot change over unsynced, locked, conflicting or unencrypted data", async () => {
+  const { cloud, a } = await encryptedPair(), b = browser(cloud), before = cloud.stored();
+  await b.reconcileVault();
+  assert.equal(await b.changeVaultPassphrase(PASS, NEXT), "unsynced");
+  assert.equal(cloud.stored(), before);
+
+  await b.unlockVault(PASS);
+  a.spend("A edit"); await a.syncVaultToCloud(true);
+  const newer = cloud.stored();
+  // b has not seen the edit from a.
+  assert.equal(await b.changeVaultPassphrase(PASS, NEXT), "unsynced");
+  assert.equal(cloud.stored(), newer);
+
+  const plain = server(), c = browser(plain);
+  await c.reconcileVault();
+  assert.equal(await c.changeVaultPassphrase(PASS, NEXT), "unsynced");
+});
+
+test("an interrupted change says which passphrase works", async () => {
+  for (const [fail, result, works, retired] of [["before", "unchanged", PASS, NEXT], ["after", "changed", NEXT, PASS]]) {
+    const { cloud, a } = await encryptedPair();
+    cloud.fail = fail;
+    assert.equal(await a.changeVaultPassphrase(PASS, NEXT), result);
+    cloud.fail = null;
+    a.spend("Later");
+    await a.syncVaultToCloud(true);
+    assert.equal(a.dirty, false, fail);
+    assert.equal(await opens(cloud, works), true, fail);
+    assert.equal(await opens(cloud, retired), false, fail);
+  }
+});
+
+test("a change with no answer at all is reported as unconfirmed and loses nothing", async () => {
+  const { cloud, a } = await encryptedPair(), honest = cloud.fetch;
+  let gone = false;
+  cloud.fetch = async (path, init = {}) => {
+    if (gone) throw new Error("offline");
+    const res = await honest(path, init);
+    if (init.method !== "PUT") return res;
+    gone = true;
+    throw new Error("lost answer");
+  };
+  assert.equal(await a.changeVaultPassphrase(PASS, NEXT), "unconfirmed");
+  a.spend("Offline edit");
+  cloud.fetch = honest;
+  await a.syncVaultToCloud(true);
+  await a.syncVaultToCloud(false);
+  assert.equal(a.locked, true);
+  assert.equal(await a.unlockVault(PASS), false);
+  assert.equal(a.state.transactions.at(-1).merchant, "Offline edit");
+  assert.equal(await a.unlockVault(NEXT), true);
+});
+
+test("another browser with pending edits locks, then decides after the new passphrase", async () => {
+  const { cloud, a } = await encryptedPair(), b = browser(cloud, new Map(), false);
+  await b.reconcileVault();
+  await b.unlockVault(PASS);
+  assert.equal(await a.changeVaultPassphrase(PASS, NEXT), "changed");
+  const stored = cloud.stored();
+  b.spend("B pending");
+  await b.syncVaultToCloud(true);
+  await b.syncVaultToCloud(false);
+  assert.equal(cloud.stored(), stored);
+  assert.equal(b.locked, true);
+  assert.equal(await b.unlockVault(PASS), false);
+  assert.equal(await b.unlockVault(NEXT), true);
+  assert.equal(b.state.transactions.at(-1).merchant, "B pending");
+  assert.equal(b.conflict, true);
+  assert.equal(cloud.stored(), stored);
 });
