@@ -697,3 +697,13 @@ test("An account added from the guide is personal and selected for import", () =
   assert.equal(account.sharePct, 100);
   assert.ok(account.id);
 });
+
+test("Online merchant lookup is off by default, including for existing vaults", async () => {
+  const bodies = [];
+  const a = app(async (_, init) => { bodies.push(JSON.parse(init.body)); return Response.json({ results: [] }); },
+    JSON.stringify({ version: 2, transactions: [{ id: "1", merchant: "Market", amount: -5 }] }));
+  await a.runSmartCategorizeBatch(a.state.transactions);
+  a.state.merchantLookup = true;
+  await a.runSmartCategorizeBatch(a.state.transactions);
+  assert.deepEqual(bodies.map(b => b.allowExternal), [false, true]);
+});

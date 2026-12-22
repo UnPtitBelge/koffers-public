@@ -13,7 +13,7 @@ const files = [
   "public/app.js", "public/favicon.svg", "public/index.html", "public/styles.css", "public/valley.svg",
   "public/vendor/chart.umd.min.js",
   "src/budgetFocus.js", "src/categorizer.js", "src/enableBanking.js", "src/index.js", "src/security.js", "src/vault.js",
-  "test/app.test.js", "test/vault.test.js", "test/config.test.js",
+  "test/app.test.js", "test/vault.test.js", "test/config.test.js", "test/privacy.test.js",
   "scripts/configure.mjs", "scripts/export-public.mjs"
 ];
 const destination = resolve(process.argv[2] || "../koffers-public");

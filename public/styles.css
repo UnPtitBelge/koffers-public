@@ -1036,6 +1036,7 @@ tbody tr:hover { background: #f4f6ef; }
 #guide input:not([type=checkbox]),#guide select { width: 100%; }
 #guide [type=checkbox] { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; accent-color: var(--primary); }
 .guide-check { display: flex; align-items: center; gap: 9px; min-height: 44px; font-size: 13px; cursor: pointer; }
+.guide-check [type=checkbox] { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; accent-color: var(--primary); }
 .guide-check[hidden],#guide .field[hidden],#guide .form-grid[hidden] { display: none; }
 .guide-list { list-style: none; padding: 0; display: grid; gap: 8px; font-size: 14px; line-height: 1.5; }
 .guide-list strong { color: var(--primary); margin-right: 4px; }
