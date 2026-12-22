@@ -64,7 +64,9 @@ For example, €1,155 retained income less €800 essentials, €300 reserved an
 ## Privacy
 
 - [x] Keep merchant names on the user's instance unless online lookup is turned on. Never send amounts.
-- [ ] Encrypt the synced vault in the browser before any hosted offer.
+- [x] Offer browser-side encryption of the synced vault.
+- [ ] Require it for any hosted offer.
+- [ ] Let users change the vault passphrase.
 - [x] Serve fonts with the app.
 
 No conversational assistant is planned.

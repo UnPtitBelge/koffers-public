@@ -66,7 +66,7 @@ npm run dev -- --ip 127.0.0.1
 
 Koffers runs in the browser with a Cloudflare Worker. Each installation is for **one person**. Shared views split expenses within that installation.
 
-The browser keeps a readable local copy. The Worker can read synced records, and merchant names stay on your instance unless you turn on online lookup. Encrypted backups protect the exported file only.
+The browser keeps a readable local copy. The Worker can read synced records unless you turn on online vault encryption, and merchant names stay on your instance unless you turn on online lookup. Encrypted backups use their own passphrase and protect the exported file only.
 
 Read the [security notes](SECURITY.md) and follow the [private deployment guide](docs/deployment.md) to configure Cloudflare Access, isolate previews and plan recovery. Keep credentials and personal settings in Cloudflare, never in Git.
 

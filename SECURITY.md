@@ -4,8 +4,10 @@ Koffers is designed for a single person per deployment. Treat the browser profil
 
 ## Data handling
 
-- Browser local storage contains readable financial data. The privacy button only obscures parts of the display. Encrypted exports use browser-side PBKDF2-HMAC-SHA256 (600,000 iterations, or 210,000 in backups made before format v3) and AES-GCM. This encryption does not cover local storage or synchronized data.
-- The Worker can read vault records and banking sessions. A cloud vault reset also deletes stored banking sessions. It does not revoke authorization at a bank or erase copies on other devices. Revoke bank access separately.
+- Browser local storage contains readable financial data. The privacy button only obscures parts of the display. Encrypted exports use browser-side PBKDF2-HMAC-SHA256 (600,000 iterations, or 210,000 in backups made before format v3) and AES-GCM. Backup encryption does not cover local storage or synchronized data.
+- Online vault encryption is optional and off by default. Turn it on in **Banks**. The browser then encrypts the vault with AES-GCM before each upload, using a key derived from your passphrase (PBKDF2-HMAC-SHA256, 600,000 iterations). The passphrase is never sent or stored. The browser keeps a non-exportable key in IndexedDB. The Worker refuses readable data over an encrypted vault, except for a reset. Nobody can recover a lost passphrase.
+- This encryption does not protect a compromised browser or account that serves a modified app. The Worker still sees your email, vault size and save times. It also handles bank data, and the merchant, amount and rules of transactions being sorted. Cloudflare's point-in-time recovery can restore an earlier readable copy for up to 30 days after you turn encryption on.
+- Without online vault encryption, the Worker can read vault records. It can always read banking sessions. A cloud vault reset also deletes stored banking sessions. It does not revoke authorization at a bank or erase copies on other devices. Revoke bank access separately.
 - Merchants are categorized with your rules and a bundled catalog. Looking up unknown merchants online is off by default. If you turn it on in **Budget → Merchant categories**, cleaned merchant descriptions go to OpenStreetMap Nominatim, Wikidata and, when configured, Workers AI. Amounts and dates are not included. Descriptions can still contain personal details, including names in transfers. Previews always disable it.
 - All scripts, styles and fonts are served with the app. The interface loads nothing from another site.
 

@@ -2,6 +2,17 @@ import { jsonResponse } from "./security.js";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
+function readableVault(state) {
+  return state?.version === 2 && Array.isArray(state.transactions) && Array.isArray(state.accounts);
+}
+
+// Accept exactly these fields, so nothing readable can travel next to the ciphertext.
+function sealedVault(state) {
+  return state?.version === 3 && state.format === "koffers-vault-v1" && Object.keys(state).length === 5 &&
+    /^[A-Za-z0-9+/]{22}==$/.test(state.salt) && /^[A-Za-z0-9+/]{16}$/.test(state.iv) &&
+    typeof state.ciphertext === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(state.ciphertext);
+}
+
 // One SQLite-backed Durable Object per authenticated user. All requests enter
 // through the Worker. Keep each row well below SQLite's per-row size limit.
 export class Vault {
@@ -46,7 +57,7 @@ export class Vault {
       } catch {
         return jsonResponse({ error: "Invalid JSON" }, 400);
       }
-      if (state?.version !== 2 || !Array.isArray(state.transactions) || !Array.isArray(state.accounts)) {
+      if (!readableVault(state) && !sealedVault(state)) {
         return jsonResponse({ error: "Invalid vault" }, 400);
       }
     } else if (request.method !== "GET") {
@@ -64,11 +75,13 @@ export class Vault {
       if (request.headers.get("If-Match") !== '"' + current.revision + '"') {
         return jsonResponse({ error: "Vault changed. Review the cloud copy before saving." }, 409);
       }
-      // The old KV snapshot and bank sessions must not survive an acknowledged reset.
-      if (reset && !preview) {
-        await this.env.KOFFERS_VAULT.delete(key);
-        await this.env.KOFFERS_VAULT.delete("eb_sessions:" + email);
+      const wasSealed = current.state?.version === 3;
+      if (wasSealed && state.version !== 3 && !reset) {
+        return jsonResponse({ error: "This vault is encrypted. Unlock it before saving." }, 409);
       }
+      // The old KV snapshot must not survive a reset or the switch to an encrypted vault.
+      if (!preview && (reset || (state.version === 3 && !wasSealed))) await this.env.KOFFERS_VAULT.delete(key);
+      if (!preview && reset) await this.env.KOFFERS_VAULT.delete("eb_sessions:" + email);
       const revision = crypto.randomUUID();
       const updatedAt = new Date().toISOString();
       this.write({ state, revision, updatedAt, updatedBy: email });

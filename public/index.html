@@ -6,10 +6,10 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>Koffers — Personal Finance &amp; Portfolio</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=lang-1" />
+  <link rel="stylesheet" href="/styles.css?v=vault-1" />
   <script src="/vendor/chart.umd.min.js" defer></script>
-  <script src="/fr.js?v=backup-3" defer></script>
-  <script src="/app.js?v=backup-3" defer></script>
+  <script src="/fr.js?v=vault-1" defer></script>
+  <script src="/app.js?v=vault-1" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -192,6 +192,11 @@
                 <summary>Supported formats</summary>
                 <p class="muted">Use a header row with date, merchant and amount. Separate fields with commas or semicolons. Belgian dates and decimal commas work, for example 01/06/2026 and -14,50.</p>
               </details>
+            </div>
+            <div class="card" id="vaultEncryption" hidden>
+              <h2 class="card-title">Online vault encryption</h2>
+              <p class="muted" id="vaultStatus" role="status"></p>
+              <button class="btn btn-sm" id="openVaultDialog" type="button"></button>
             </div>
             <div class="card vault-tools">
               <h2 class="card-title">Encrypted backup</h2>
@@ -731,6 +736,27 @@
       <button class="btn" data-close-modal="planReview">Keep current</button>
       <button class="btn btn-primary" id="applyPlan">Apply plan</button>
     </div>
+  </dialog>
+
+  <dialog class="modal" id="vaultDialog" aria-labelledby="vaultDialogTitle">
+    <form id="vaultForm">
+      <h2 class="card-title" id="vaultDialogTitle"></h2>
+      <p class="muted" id="vaultIntro"></p>
+      <label class="field">Vault passphrase
+        <input type="password" id="vaultPass" required />
+      </label>
+      <label class="field" data-vault-new>Repeat the passphrase
+        <input type="password" id="vaultRepeat" autocomplete="new-password" />
+      </label>
+      <p data-vault-new>Nobody can recover a lost passphrase. Your online copy would then be unreadable.</p>
+      <p class="muted" data-vault-new>This browser keeps a readable copy. Bank connections, and transactions while they are being sorted, still pass through your Worker unencrypted. Cloudflare may keep the earlier readable copy in its recovery history for up to 30 days.</p>
+      <label class="guide-check" data-vault-new><input type="checkbox" id="vaultSaved" /> I downloaded a backup and stored both passphrases safely.</label>
+      <p id="vaultError" role="alert"></p>
+      <div class="entry-actions">
+        <button class="btn" type="button" data-close-modal="vaultDialog">Not now</button>
+        <button class="btn btn-primary" type="submit" id="vaultSubmit"></button>
+      </div>
+    </form>
   </dialog>
 
   <dialog class="modal" id="csvReview" aria-labelledby="csvTitle">
