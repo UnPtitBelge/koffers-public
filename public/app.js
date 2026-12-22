@@ -205,6 +205,7 @@
   function setSyncButtonStatus(text) {
     const btn = document.getElementById("btnSyncCloud");
     if (btn) btn.textContent = text;
+    renderAccount();
   }
 
   function hasMeaningfulBudget(b) {
@@ -412,13 +413,17 @@
 
   // Persist the base revision with the edits, but never export it or send it
   // as part of the vault. A pending edit survives offline reloads.
+  let erased = false; // Set when this browser was erased. Nothing may be saved or uploaded after that.
+
   function persistLocal() {
+    if (erased) return;
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       ...state, _sync: { base, pending: syncDirty }
     }));
   }
 
   function saveState() {
+    if (erased) return;
     state.updatedAt = Date.now();
     editNumber++;
     syncDirty = true;
@@ -931,16 +936,17 @@
   // ---------- NAVIGATION ----------
   const VIEW_META = {
     overview: [L("Overview"), L("Your finances this month")],
-    banks: [L("Banks"), L("Connect an account, import a statement or manage backups.")],
+    banks: [L("Banks"), L("Connect an account or import a statement.")],
     budget: [L("Budget"), L("Plan your income, essentials and spending limits.")],
     plans: [L("Plans"), L("Compare your current plan with another strategy.")],
     investments: [L("Investments"), L("Track your holdings and explore future growth.")],
+    account: [L("My account"), L("Your session, security, backups and preferences.")],
     transactions: [L("Activity"), L("Find transactions and adjust what counts towards your budget.")]
   };
 
   function switchView(viewId) {
     document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
-    document.querySelectorAll(".nav-btn").forEach(b => {
+    document.querySelectorAll("button[data-view]").forEach(b => {
       const current = b.dataset.view === viewId;
       b.classList.toggle("active", current);
       if (current) b.setAttribute("aria-current", "page");
@@ -948,6 +954,7 @@
     });
     const target = document.getElementById(`view-${viewId}`);
     if (target) target.classList.add("active");
+    document.querySelector(".scope-bar").hidden = viewId === "account";
     const [t, s] = VIEW_META[viewId] || VIEW_META.overview;
     document.getElementById("pageTitle").textContent = t;
     document.getElementById("pageSubtitle").textContent = s;
@@ -1279,6 +1286,61 @@
     }
   }
 
+  // ---------- ACCOUNT ----------
+  const LOGOUT_URL = "/cdn-cgi/access/logout"; // Served by Cloudflare Access.
+
+  function renderAccount() {
+    const user = document.getElementById("accountUser");
+    if (!user) return;
+    const access = edgeStatus.ok && edgeStatus.authMode === "cf-access";
+    user.textContent = access ? edgeStatus.user : L("Local Dev Mode");
+    document.getElementById("btnSignOut").hidden = !access;
+    document.getElementById("accountSync").textContent =
+      !edgeStatus.ok ? L("The server cannot be reached. Your edits stay in this browser.")
+      : !edgeStatus.kvEnabled ? L("Your data is saved in this browser only.")
+      : locked ? L("Encrypted. This browser needs your passphrase before it can sync.")
+      : conflict ? L("Online and local edits differ. Choose Review conflict at the top.")
+      : syncDirty || !base ? L("Some edits are not online yet.")
+      : L("Everything is synced.");
+  }
+
+  function signOut() {
+    if (window.confirm(L("Sign out? This browser keeps a readable copy of your data. On a shared computer, choose Erase this browser instead. You will also leave other apps protected by the same Cloudflare account."))) {
+      location.assign(LOGOUT_URL);
+    }
+  }
+
+  // Staying signed in would download the vault again, so erasing always ends the session.
+  function leaveErased() {
+    erased = true;
+    state = createEmptyState();
+    syncDirty = false;
+    vaultKey = null;
+    renderAll();
+    if (edgeStatus.authMode === "cf-access") location.replace(LOGOUT_URL);
+    else location.reload();
+  }
+
+  async function eraseBrowser() {
+    // Another tab can have edits that this one does not know about.
+    const pending = () => syncDirty || conflict || syncInFlight || (!base && hasMeaningfulState(state)) ||
+      Boolean(JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}")._sync?.pending);
+    const refuse = () => showToast(L("Nothing was erased. This browser may hold data that is not online. Sync first, or reset the vault."));
+    if (!edgeStatus.ok || !edgeStatus.kvEnabled || pending()) return refuse();
+    try {
+      const res = await fetch("/api/vault", { cache: "no-store" });
+      const online = await res.json();
+      if (!res.ok || !online.data || online.revision !== (locked?.revision || base)) return refuse();
+    } catch {
+      return refuse();
+    }
+    if (!window.confirm(L("Erase the copy and the encryption key kept in this browser, then sign out? Your online vault stays. If it is encrypted, you will need your passphrase to open it again."))) return;
+    if (pending()) return refuse();
+    await keyStore("readwrite", store => store.delete("vault"));
+    for (const key of [STORAGE_KEY, "koffers_state_v1", "koffers_scope", VAULT_FLAG]) localStorage.removeItem(key);
+    leaveErased();
+  }
+
   // ---------- BANK CONNECTIONS ----------
   async function loadBankSessions() {
     if (!edgeStatus.kvEnabled || edgeStatus.preview) return;
@@ -1343,6 +1405,7 @@
       b.name.toLowerCase().includes(q) || b.type.toLowerCase().includes(q)
     );
     renderBankSessions();
+    renderAccount();
     const live = edgeStatus.enableBankingEnabled;
     document.getElementById("btnLiveSync").hidden = !live;
     document.getElementById("ebStatusText").textContent = live
@@ -2767,7 +2830,7 @@
       state.guide = "hidden";
       saveState();
       renderFirstSteps();
-      showToast(L("Hidden. Find the setup guide again in Banks."));
+      showToast(L("Hidden. Find the setup guide again in My account."));
     });
     el("firstStepsList").addEventListener("click", event => {
       const target = event.target.closest("[data-step-target]")?.dataset.stepTarget;
@@ -2780,7 +2843,7 @@
   let openGuide = () => {};
 
   function bindEvents() {
-    document.querySelectorAll(".nav-btn").forEach((btn) =>
+    document.querySelectorAll("button[data-view]").forEach((btn) =>
       btn.addEventListener("click", () => switchView(btn.dataset.view))
     );
     document.querySelectorAll("[data-goto]").forEach((btn) =>
@@ -3011,6 +3074,8 @@
     });
 
     document.getElementById("btnResetVault").addEventListener("click", resetVault);
+    document.getElementById("btnSignOut").addEventListener("click", signOut);
+    document.getElementById("btnErase").addEventListener("click", eraseBrowser);
     document.getElementById("openVaultDialog").addEventListener("click", openVaultDialog);
     document.getElementById("vaultForm").addEventListener("submit", submitVaultDialog);
 
@@ -3573,6 +3638,10 @@
     if (document.visibilityState === "hidden") flushCloudSyncOnExit();
   });
   window.addEventListener("pagehide", flushCloudSyncOnExit);
+  // Another tab erased this browser. Close this one too, unless it still has something to save.
+  window.addEventListener("storage", event => {
+    if (event.key === STORAGE_KEY && event.newValue === null && !syncDirty && !syncInFlight) leaveErased();
+  });
 
   document.addEventListener("DOMContentLoaded", () => {
     translatePage();

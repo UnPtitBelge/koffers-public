@@ -779,7 +779,7 @@ tbody tr:hover { background: #f4f6ef; }
 }
 
 /* Accounts and statement review */
-#view-banks .bento-grid { align-items: start; }
+#view-banks .bento-grid,#view-account .bento-grid { align-items: start; }
 .bank-row {
   display: grid; grid-template-columns: minmax(0,1fr) auto;
   align-items: center; gap: 12px; padding: 13px 0;
@@ -795,7 +795,8 @@ tbody tr:hover { background: #f4f6ef; }
 #chooseCsv { width: 100%; margin-top: 12px; }
 #csvStatus:not(:empty) { color: var(--primary); font-weight: 600; margin-top: 10px; }
 #view-banks summary { cursor: pointer; color: var(--primary); font-weight: 600; font-size: 13px; padding: 14px 0; }
-#view-banks .reset-tools summary { color: var(--accent); }
+.danger-card .card-label { margin: 14px 0 4px; }
+.nav-account.active { background: var(--primary-soft); color: var(--primary); }
 #csvDestination { overflow-wrap: anywhere; font-weight: 600; color: var(--primary); }
 #csvStats { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin: 16px 0; }
 #csvStats div { padding: 12px 4px; background: var(--surface-soft); border-radius: 12px; text-align: center; font-size: 12px; }
@@ -804,8 +805,8 @@ tbody tr:hover { background: #f4f6ef; }
 #csvSample .bank-row { grid-template-columns: minmax(0,1fr) minmax(0,auto); }
 #csvReview .entry-actions { flex-wrap: wrap; }
 @media (max-width:650px) {
-  #view-banks input,#view-banks select,#accountModal input,#accountModal select { min-height: 44px; font-size: 16px; }
-  #view-banks .btn { min-height: 44px; }
+  #view-banks input,#view-banks select,#view-account input,#view-account select,#accountModal input,#accountModal select { min-height: 44px; font-size: 16px; }
+  #view-banks .btn,#view-account .btn { min-height: 44px; }
   #accountModal,#csvReview { top: auto; bottom: 0; margin: auto auto 0; width: 100%; max-width: none; border-radius: 24px 24px 0 0; padding-bottom: max(18px,env(safe-area-inset-bottom)); }
   #bankAccounts .bank-row { grid-template-columns: minmax(0,1fr) auto; gap: 4px 10px; }
   #bankAccounts .bank-row button { grid-area: 1/2/3/3; }
@@ -839,7 +840,7 @@ tbody tr:hover { background: #f4f6ef; }
   .sidebar { padding-top: max(8px,env(safe-area-inset-top)); padding-bottom: 8px; }
   .nav { padding-inline: max(6px,env(safe-area-inset-left)) max(6px,env(safe-area-inset-right)); }
   .nav-btn { min-height: 48px; }
-  .btn-sm,#btnPrivacy { min-width: 44px; min-height: 44px; }
+  .btn-sm,#btnPrivacy,#btnAccount { min-width: 44px; min-height: 44px; }
   .main { padding-top: 12px; }
   .topbar { gap: 6px; margin-bottom: 10px; }
   .scope-bar { margin-bottom: 12px; }
@@ -922,11 +923,10 @@ tbody tr:hover { background: #f4f6ef; }
 .plot-key { color: var(--primary); font-weight: 600; margin-bottom: 6px; }
 .plot-key span { color: var(--accent); }
 @media (max-width:960px) {
-  #view-banks .dashboard-column { display: contents; }
-  #view-banks .dashboard-column > .card { grid-column: 1/-1; }
+  #view-banks .dashboard-column,#view-account .dashboard-column { display: contents; }
+  #view-banks .dashboard-column > .card,#view-account .dashboard-column > .card { grid-column: 1/-1; }
   #view-banks .directory-card { grid-row: 4; }
   #view-banks .csv-card { grid-row: 2; }
-  #view-banks .vault-tools { grid-row: 3; }
   .dashboard-column { gap: 10px; }
   .budget-settings summary,.merchant-settings summary { padding-block: 12px; }
 }
@@ -1069,3 +1069,14 @@ tbody tr:hover { background: #f4f6ef; }
 #gConnect { width: 100%; }
 .guide-footer #guideSkip { margin-right: auto; }
 @media (max-width:650px) { .guide-footer { flex-wrap: wrap; } }
+
+/* Keep the page title and its buttons on one line on phones. */
+@media (max-width:699px) {
+  .topbar-actions .nav-account.active + #quickTx { display: none; }
+}
+@media (max-width:380px) {
+  .topbar { gap: 4px; }
+  .topbar-actions { gap: 3px; }
+  .page-title { font-size: 20px; }
+  .topbar-actions #btnSyncCloud { padding-inline: 5px; font-size: 11px; }
+}

@@ -35,7 +35,7 @@ The deploy script validates the inputs, creates ignored `wrangler.deploy.jsonc` 
 
 You can deploy an existing Worker from another repository without moving its data.
 
-1. Download an encrypted backup from **Banks** and check that both repositories use the same Worker name, bindings and migrations in `wrangler.jsonc`.
+1. Download an encrypted backup from **My account** and check that both repositories use the same Worker name, bindings and migrations in `wrangler.jsonc`.
 2. Copy the build settings and variables. Secret build values cannot be read back, so find them at their source first.
 3. Under **Settings → Builds**, disconnect the old repository. The current deployment stays online. Connect the new one to the **same Worker**, with `main` as the production branch and the settings above. Leave preview builds off.
 4. Start a production build, then run the checks in section 4. Archive the old repository once they pass.
