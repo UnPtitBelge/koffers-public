@@ -95,3 +95,53 @@ test("Wrangler preview keeps Access and the isolated vault without production bi
   const res = await worker.fetch(new Request("https://localhost/api/status"), preview.vars);
   assert.equal(res.status, 503); // Missing preview AUD must fail closed.
 });
+
+test("dashboard HTML, scripts and styles must revalidate after deployment", async () => {
+  const { env } = fixture();
+  env.ASSETS = { fetch: () => new Response("asset", { headers: {
+    "Cache-Control": "public, max-age=86400", ETag: '"version"'
+  } }) };
+  for (const path of ["/", "/app.js?v=test", "/styles.css?v=test"]) {
+    const response = await worker.fetch(new Request("https://localhost" + path), env);
+    assert.equal(response.headers.get("Cache-Control"), "private, no-cache, must-revalidate");
+    assert.equal(response.headers.get("ETag"), '"version"');
+  }
+});
+
+test("AI focus requires production Access and does not run on previews or local bypass", async () => {
+  const { env } = fixture();
+  let calls = 0;
+  env.AI = { run() { calls++; } };
+  for (const preview of ["true", "false"]) {
+    const response = await worker.fetch(new Request("https://localhost/api/budget-focus", {
+      method: "POST", headers: { Origin: "https://localhost" }, body: "{}"
+    }), { ...env, KOFFERS_PREVIEW: preview });
+    assert.equal(response.status, 403);
+  }
+  assert.equal(calls, 0);
+});
+
+test("AI focus accepts only consented enum signals and discards invented model output", async () => {
+  const { prioritizeIdeas } = await import("../src/budgetFocus.js");
+  const valid = { consent: true, goal: "save", signals: [
+    { kind: "shortfall", priority: "high" }, { kind: "reserve", priority: "normal" }
+  ] };
+  let calls = 0, output = { kind: "shortfall", lens: "check" };
+  const run = body => prioritizeIdeas({ json: async () => body }, { run: async (_, input) => {
+    calls++;
+    assert.deepEqual(JSON.parse(input.messages[1].content), { goal: valid.goal, signals: valid.signals });
+    return { response: JSON.stringify(output) };
+  } });
+  for (const extra of [{ consent: false }, { merchant: "private" }, { goal: "free text" },
+    { signals: [{ ...valid.signals[0], amount: 125 }] }, { signals: [] }]) {
+    assert.equal((await run({ ...valid, ...extra })).status, 400);
+  }
+  assert.equal(calls, 0);
+  assert.deepEqual(await (await run(valid)).json(), output);
+  for (output of [{ kind: "reserve", lens: "next" }, { kind: "unknown", lens: "check" },
+    { kind: "shortfall", lens: "check", text: "untrusted" }]) {
+    assert.equal((await run(valid)).status, 503);
+  }
+  output = null;
+  assert.equal((await run(valid)).status, 503);
+});

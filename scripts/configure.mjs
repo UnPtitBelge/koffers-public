@@ -6,20 +6,28 @@ const target = new URL("../wrangler.deploy.jsonc", import.meta.url);
 rmSync(target, { force: true });
 const config = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
 const read = name => process.env[name]?.trim() || "";
-function required(name, pattern) {
+const errors = [];
+function required(name, pattern, hint) {
   const value = read(name);
-  if (!value || !pattern.test(value)) throw new Error("Missing or invalid " + name);
+  if (!value || !pattern.test(value)) errors.push((value ? "Invalid " : "Missing ") + name + " — " + hint);
   return value;
 }
 
-const kv = required("KOFFERS_KV_ID", /^[a-f0-9]{32}$/i);
-if (/^0+$/.test(kv)) throw new Error("Use an existing KOFFERS_KV_ID");
+const kv = required("KOFFERS_KV_ID", /^(?!0+$)[a-f0-9]{32}$/i,
+  "use the existing KOFFERS_VAULT namespace ID (32 hexadecimal characters, no quotes)");
 config.kv_namespaces[0].id = kv;
-config.vars.CF_ACCESS_TEAM_DOMAIN = required("CF_ACCESS_TEAM_DOMAIN", /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/i);
-config.vars.ALLOWED_EMAILS = required("ALLOWED_EMAILS", /^[^@,\s]+@[^@,\s]+(,\s*[^@,\s]+@[^@,\s]+)*$/);
+config.vars.CF_ACCESS_TEAM_DOMAIN = required("CF_ACCESS_TEAM_DOMAIN", /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/i, "use https://TEAM.cloudflareaccess.com without a trailing slash");
+config.vars.ALLOWED_EMAILS = required("ALLOWED_EMAILS", /^[^@,\s]+@[^@,\s]+(,\s*[^@,\s]+@[^@,\s]+)*$/, "use a comma-separated list of login emails");
 if (read("ENABLE_BANKING_APP_ID") || read("ENABLE_BANKING_REDIRECT_URI")) {
-  config.vars.ENABLE_BANKING_APP_ID = required("ENABLE_BANKING_APP_ID", /^[a-z0-9-]+$/i);
-  config.vars.ENABLE_BANKING_REDIRECT_URI = required("ENABLE_BANKING_REDIRECT_URI", /^https:\/\/[a-z0-9.-]+\/api\/banking\/callback$/i);
+  config.vars.ENABLE_BANKING_APP_ID = required("ENABLE_BANKING_APP_ID", /^[a-z0-9-]+$/i, "set both banking fields or omit both");
+  config.vars.ENABLE_BANKING_REDIRECT_URI = required("ENABLE_BANKING_REDIRECT_URI", /^https:\/\/[a-z0-9.-]+\/api\/banking\/callback$/i, "use the registered HTTPS URL ending in /api/banking/callback");
+}
+if (errors.length) {
+  throw new Error([
+    "Production configuration incomplete. No deployment file was written.",
+    "Workers Builds: Settings > Build > Build variables and secrets. Local deploy: set environment variables.",
+    ...errors
+  ].join("\n"));
 }
 if (read("KOFFERS_AI") === "true") config.ai = { binding: "AI" };
 writeFileSync(target, JSON.stringify(config, null, 2) + "\n", { mode: 0o600, flag: "wx" });

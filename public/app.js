@@ -3,7 +3,7 @@
 
   const STORAGE_KEY = "koffers_state_v2";
   const CATEGORIES = [
-    "Student Paycheck",
+    "Income", "Salary", "Self-employment", "Student Paycheck",
     "Allowance / Support",
     "Kot / Housing",
     "Utilities & Telecom",
@@ -50,6 +50,8 @@
     return {
       version: 2,
       updatedAt: 0,
+      // First-launch guide: "new", "started" or "hidden".
+      guide: "new",
       accounts: [],
       holdings: [],
       portfolioMeta: {
@@ -59,13 +61,20 @@
         targetAllocation: { Equities: 85, Bonds: 10, Cash: 5, Alternatives: 0 }
       },
       budget: {
+        studies: "unspecified",
+        tracking: "off",
+        studentHours: 0,
+        salary: 0,
+        independent: 0,
         hourlyRate: 0,
         hoursMonth: 0,
         fixedSupport: 0,
         survivalBaseline: 0,
         sweepBufferPct: 45,
         sweepInvestPct: 30,
+        sweepAsidePct: 0,
         bufferBalance: 0,
+        goal: { name: "", target: 0, saved: 0 },
         targetRunwayMonths: 3,
         hoursYtdPrior: 0,
         hoursQuota: 650,
@@ -107,7 +116,7 @@
 
   let state = loadState();
   let edgeStatus = { ok: false, authMode: "local", kvEnabled: false, enableBankingEnabled: false, user: "" };
-  let charts = { netWorth: null, alloc: null, proj: null };
+  let charts = { netWorth: null, proj: null };
   let selectedBank = null;
   let editingAccountId = null;
   let editingHoldingId = null;
@@ -128,10 +137,14 @@
       ...raw,
       version: 2,
       updatedAt: Number(raw.updatedAt) || 0,
+      guide: raw.guide || (hasMeaningfulState(raw) ? "hidden" : "new"),
       portfolioMeta: { ...base.portfolioMeta, ...(raw.portfolioMeta || {}) },
       budget: {
         ...base.budget,
+        // Keep the old hours tracker for existing hourly plans without inferring student status.
+        tracking: raw.budget?.hoursMonth || raw.budget?.hoursYtdPrior ? "hourly" : "off",
         ...(raw.budget || {}),
+        goal: { ...base.budget.goal, ...raw.budget?.goal },
         envelopes: { ...base.budget.envelopes, ...((raw.budget && raw.budget.envelopes) || {}) }
       },
       accounts: Array.isArray(raw.accounts) ? raw.accounts.map((a) => ({
@@ -164,9 +177,11 @@
 
   function hasMeaningfulBudget(b) {
     if (!b) return false;
-    const keys = ["hourlyRate", "hoursMonth", "fixedSupport", "survivalBaseline", "bufferBalance", "hoursYtdPrior"];
+    const keys = ["salary", "independent", "studentHours", "hourlyRate", "hoursMonth", "fixedSupport", "survivalBaseline", "bufferBalance", "hoursYtdPrior"];
     if (keys.some((k) => Number(b[k]) > 0)) return true;
-    return Object.values(b.envelopes || {}).some((v) => Number(v) > 0);
+    if (b.goal?.name || Number(b.goal?.target) > 0 || Number(b.goal?.saved) > 0) return true;
+    return Object.values(b.envelopes || {}).some(v => Number(v) > 0) ||
+      Object.values(b.limitsByScope || {}).some(limits => Object.values(limits).some(v => Number(v) > 0));
   }
 
   function hasMeaningfulState(s) {
@@ -557,7 +572,8 @@
       csvSel.innerHTML = acctOpts +
         `<option value="__personal__">Unlinked — Tag as Personal</option>` +
         `<option value="__shared__">Unlinked — Tag as Shared / Joint</option>`;
-      if (prev && [...csvSel.options].some((o) => o.value === prev)) csvSel.value = prev;
+      if (prev && [...csvSel.options].some(o => o.value === prev)) csvSel.value = prev;
+      else csvSel.value = getVisibleAccounts()[0]?.id || (activeScope === "shared" ? "__shared__" : "__personal__");
     }
 
     if (tAcct) {
@@ -579,22 +595,37 @@
     }
   }
 
-  function calcStudentWaterfall() {
-    const b = state.budget;
-    const hourlyEarnings = Math.round((Number(b.hourlyRate) || 0) * (Number(b.hoursMonth) || 0) * 100) / 100;
-    const support = Number(b.fixedSupport) || 0;
-    const totalIncome = Math.round((hourlyEarnings + support) * 100) / 100;
+  function studentHoursUsed(b) {
+    if (b.studies === "notStudying" || !["hourly", "separate"].includes(b.tracking)) return null;
+    const current = b.tracking === "hourly" ? b.hoursMonth : b.studentHours;
+    return (Number(b.hoursYtdPrior) || 0) + (Number(current) || 0);
+  }
+
+  function incomeSources(b) {
+    const cents = n => Math.round(Math.max(0, Number(n) || 0) * 100);
+    return [
+      ["Salary", cents(b.salary), "salary"],
+      ["Self-employment", cents(b.independent), "independent"],
+      ["Hourly work", Math.round(cents(b.hourlyRate) * Math.max(0, Number(b.hoursMonth) || 0)), "hourlyRate"],
+      ["Support or other", cents(b.fixedSupport), "fixedSupport"]
+    ].filter(([, amount]) => amount > 0);
+  }
+
+  function monthlyPlan(b = state.budget) {
+    const sources = incomeSources(b);
+    const totalIncome = sources.reduce((sum, [, amount]) => sum + amount, 0) / 100;
     const baseline = Number(b.survivalBaseline) || 0;
 
     const bufPct = Math.min(100, Math.max(0, Number(b.sweepBufferPct) || 0));
     const invPct = Math.min(100 - bufPct, Math.max(0, Number(b.sweepInvestPct) || 0));
-    const funPct = Math.max(0, 100 - bufPct - invPct);
+    const asidePct = Math.min(100 - bufPct - invPct, Math.max(0, Number(b.sweepAsidePct) || 0));
+    // Applied plans keep four decimals to stay exact in cents. Fields show two.
+    const funPct = Math.max(0, Math.round((100 - bufPct - invPct - asidePct) * 10000) / 10000);
 
     if (totalIncome <= baseline) {
       const shortfall = Math.round((baseline - totalIncome) * 100) / 100;
       return {
-        hourlyEarnings,
-        support,
+        sources,
         totalIncome,
         baseline,
         surplus: 0,
@@ -602,9 +633,11 @@
         toBaseline: totalIncome,
         toBuffer: 0,
         toInvest: 0,
+        toAside: 0,
         toFun: 0,
         bufPct,
         invPct,
+        asidePct,
         funPct
       };
     }
@@ -615,11 +648,12 @@
     const allocated = Math.round(cents * (bufPct + invPct) / 100);
     const toBuffer = bufferCents / 100;
     const toInvest = (allocated - bufferCents) / 100;
-    const toFun = (cents - allocated) / 100;
+    const committed = Math.round(cents * (bufPct + invPct + asidePct) / 100);
+    const toAside = (committed - allocated) / 100;
+    const toFun = (cents - committed) / 100;
 
     return {
-      hourlyEarnings,
-      support,
+      sources,
       totalIncome,
       baseline,
       surplus,
@@ -627,9 +661,11 @@
       toBaseline: baseline,
       toBuffer,
       toInvest,
+      toAside,
       toFun,
       bufPct,
       invPct,
+      asidePct,
       funPct
     };
   }
@@ -639,6 +675,7 @@
     overview: ["Overview", "Your finances this month"],
     banks: ["Banks", "Connect an account, import a statement or manage backups."],
     budget: ["Budget", "Plan your income, essentials and spending limits."],
+    plans: ["Plans", "Compare your current plan with another strategy."],
     investments: ["Investments", "Track your holdings and explore future growth."],
     transactions: ["Activity", "Find transactions and adjust what counts towards your budget."]
   };
@@ -661,11 +698,173 @@
     renderAll();
   }
 
+  // ---------- FIRST-LAUNCH GUIDE ----------
+  // A new browser looks empty until the cloud copy is read. Never open the guide before that.
+  function guideNeeded() {
+    return state.guide === "new" && edgeStatus.ok && !conflict &&
+      (!edgeStatus.kvEnabled || Boolean(base)) && !hasMeaningfulState(state);
+  }
+
+  function firstSteps() {
+    const b = state.budget;
+    const limits = [b.envelopes, ...Object.values(b.limitsByScope || {})].some(set => Object.values(set).some(v => Number(v) > 0));
+    return [
+      { title: "Describe your month", detail: "Income and essentials", target: "guide", done: b.survivalBaseline > 0 && incomeSources(b).length > 0 },
+      { title: "Add an account", detail: "Name and current balance", target: "account", done: state.accounts.length > 0 },
+      { title: "Add transactions", detail: "Statement or first expense", target: "banks", done: state.transactions.length > 0 },
+      { title: "Set a goal or a limit", detail: "Compare plans or cap a category", target: "plans", done: Number(b.goal?.target) > 0 || limits }
+    ];
+  }
+
+  function renderFirstSteps() {
+    const steps = firstSteps();
+    const left = steps.filter(s => !s.done).length;
+    const card = document.getElementById("firstSteps");
+    card.hidden = state.guide === "hidden" || !left;
+    if (card.hidden) return;
+    document.getElementById("firstStepsCount").textContent = `${steps.length - left} of ${steps.length}`;
+    document.getElementById("firstStepsList").innerHTML = steps.map(s => `<li class="${s.done ? "done" : ""}">
+      <button type="button" data-step-target="${s.target}"><strong>${s.title}</strong><small>${s.done ? "Done" : s.detail}</small></button></li>`).join("");
+  }
+
+  // Returns a new budget. Unticked sources are cleared so they never count twice.
+  function applyGuideBudget(budget, answers) {
+    const amount = n => Math.max(0, Number(n) || 0);
+    const on = answers.sources || {};
+    const tracked = answers.trackHours && on.hourlyRate && answers.studies !== "notStudying";
+    return {
+      ...budget,
+      studies: answers.studies,
+      salary: on.salary ? amount(answers.salary) : 0,
+      independent: on.independent ? amount(answers.independent) : 0,
+      hourlyRate: on.hourlyRate ? amount(answers.hourlyRate) : 0,
+      hoursMonth: on.hourlyRate ? amount(answers.hoursMonth) : 0,
+      fixedSupport: on.fixedSupport ? amount(answers.fixedSupport) : 0,
+      survivalBaseline: amount(answers.survivalBaseline),
+      tracking: tracked ? "hourly" : budget.tracking === "separate" && answers.studies !== "notStudying" ? "separate" : "off"
+    };
+  }
+
   // ---------- RENDER OVERVIEW ----------
-  function renderOverview() {
+  // Rank locally. Never give the model merchant labels, category names or amounts.
+  function budgetIdeas(plan, stats, history, scope = activeScope) {
+    const ideas = [];
+    const b = state.budget;
+    const add = (kind, priority, impact, title, detail, action, target, check, next, category) => {
+      ideas.push({ kind, priority, impact, title, detail, action, target, check, next, category });
+    };
+    if (scope === "personal") {
+      const essential = Math.max(plan.baseline, stats.spend - stats.discretionarySpend);
+      const gap = Math.round((essential - plan.totalIncome) * 100) / 100;
+      if (!plan.baseline) {
+        add("setup", 5, 0, "Complete your plan", "Add monthly essentials to estimate your flexible budget.",
+          "Set up budget", "profileSettings");
+      } else if (gap > 0) {
+        add("shortfall", 6, gap, "Essentials exceed planned income",
+          `${fmtEUR(gap)} gap using the higher of planned and recorded essentials.`,
+          "Review plan", "profileSettings",
+          "Check for missing income and one-off essential expenses before changing the plan.",
+          "Compare your next pay date with upcoming essential bills to identify a timing gap.");
+      } else if (stats.discretionarySpend - plan.toFun >= 0.005) {
+        const over = stats.discretionarySpend - plan.toFun;
+        add("flexible", 4, over, "Flexible budget exceeded",
+          `${fmtEUR(stats.discretionarySpend)} spent against ${fmtEUR(plan.toFun)} planned. The difference is ${fmtEUR(over)}.`,
+          "Check limits", "limitScenario",
+          "Check the biggest flexible purchases for transfers or incorrect categories.",
+          "Preview the remaining month with your current limits before making changes.");
+      }
+      const hours = studentHoursUsed(b);
+      if (hours !== null && b.hoursQuota > 0 && hours >= 0.8 * b.hoursQuota) {
+        add("hours", hours >= b.hoursQuota ? 5 : 3, 0, "Check your student hours",
+          `${hours} of ${Number(b.hoursQuota)} hours logged. Verify the balance with Student@work.`,
+          "View hours", "studentTracker",
+          "Confirm that only student hours are included in this tracker.",
+          "Check upcoming shifts against the official balance before updating your income plan.");
+      }
+      if (plan.baseline > 0 && gap <= 0) {
+        const scenario = flexibleScenario(plan, history, stats, limitsFor(scope), b.variableSources || {}, 50);
+        if (scenario.variableCents && scenario.balance < 0 && scenario.balance + Math.floor(scenario.variableCents / 2) >= 0) {
+          add("variable", 3, -scenario.balance / 100, "What if variable pay halves?",
+            `A ${fmtEUR(-scenario.balance / 100)} gap would remain with current savings commitments and spending so far.`,
+            "Test half the variable pay", "limitScenario",
+            "Check which income sources are marked variable. Only those amounts are halved.",
+            "Compare a smaller change in hours before choosing a monthly spending limit.");
+        }
+        const target = plan.baseline * Number(b.targetRunwayMonths);
+        const reserve = Number(b.bufferBalance) || 0;
+        if (target > reserve) {
+          const months = plan.toBuffer > 0 ? Math.ceil((target - reserve) / plan.toBuffer) : 0;
+          add("reserve", 2, Math.min(target - reserve, plan.baseline), "Reserve below your target",
+            `${fmtEUR(target - reserve)} left to reach ${fmtEUR(target)}.` +
+            (months ? ` About ${months} monthly deposits at ${fmtEUR(plan.toBuffer)}, assuming no withdrawals.` : " No monthly deposit planned."),
+            "Check reserve", "reserveCard",
+            "Check that the current reserve excludes money already needed for bills.",
+            "Compare the target with your essential expenses and the size of your planned deposits.");
+        }
+      }
+    }
+    const limits = limitsFor(scope);
+    for (const [category, cap] of Object.entries(limits)) {
+      if (!CATEGORIES.includes(category)) continue;
+      const spent = stats.byCat[category] || 0;
+      const typical = history.suggestions.get(category);
+      if (cap > 0 && spent - cap >= 0.005) {
+        add("limit", 4, spent - cap, category + " over limit",
+          `${fmtEUR(spent)} spent · ${fmtEUR(spent - cap)} above your monthly limit.`,
+          "View purchases", "activity",
+          "Check whether a single unusual purchase accounts for the excess.",
+          "Separate one-off purchases from repeat costs before revising this limit.", category);
+      } else if (typical && spent >= typical.limit * 1.2 && spent - typical.limit >= 5) {
+        add("trend", 2, spent - typical.limit, category + " above usual",
+          `${fmtEUR(spent)} already spent versus a ${fmtEUR(typical.limit)} monthly benchmark from ${typical.count} active months.`,
+          "View purchases", "activity",
+          "Check that the comparison months contain complete statements.",
+          "Compare repeat purchases with occasional ones before changing your budget.", category);
+      }
+    }
+    const pending = history.recurring.filter(r => !r.paid);
+    if (pending.length) {
+      const amount = pending.reduce((sum, r) => sum + r.cents, 0) / 100;
+      add("recurring", 2, amount, "Check recurring payments",
+        `${pending.length} recurring ${pending.length === 1 ? "payment" : "payments"} · ${fmtEUR(amount)} unmatched this month. Amounts or dates may have changed.`,
+        "View patterns", "historyDetails",
+        "Check for a different payment amount or a delayed statement before assuming a bill is due.",
+        "Review which recurring services you still use before the next renewal.");
+    }
+    if (!ideas.length) {
+      add("summary", 0, 0, "This month", `${fmtEUR(stats.income)} recorded income · ${fmtEUR(stats.spend)} spending in this view.`,
+        "Check activity", "activity");
+    }
+    // Keep distinct topics when several categories breach their limits.
+    const sorted = ideas.sort((a, b) => b.priority - a.priority || b.impact - a.impact);
+    return sorted.filter((idea, i) => sorted.findIndex(other => other.kind === idea.kind) === i).slice(0, 3);
+  }
+
+  let visibleIdeas = [];
+  function ideaSignals(ideas) {
+    return ideas.filter(i => i.check).map(i => ({
+      kind: i.kind, priority: i.priority >= 4 ? "high" : "normal"
+    }));
+  }
+
+  function renderIdeas(ideas) {
+    visibleIdeas = ideas;
+    document.getElementById("ovInsights").innerHTML = ideas.map((idea, index) =>
+      `<div class="insight-item sensitive ${idea.priority >= 4 ? "warn" : ""}">
+        <strong>${escapeHtml(idea.title)}</strong>
+        <div>${escapeHtml(idea.detail)}</div>
+        ${idea.check ? `<details><summary>What to check</summary>${escapeHtml(idea.check)}</details>` : ""}
+        <button class="idea-link" data-idea="${index}">${escapeHtml(idea.action)} ›</button>
+      </div>`).join("");
+    document.getElementById("askIdeas").hidden = !edgeStatus.workersAiEnabled || edgeStatus.preview ||
+      edgeStatus.authMode !== "cf-access" || !ideaSignals(ideas).length;
+  }
+
+  function renderOverview(historyData = spendingHistory()) {
+    renderFirstSteps();
     const nw = calcNetWorth();
     const cash = calcCashTotal();
-    const wf = calcStudentWaterfall();
+    const wf = monthlyPlan();
     const stats = getCurrentMonthStats();
 
     document.getElementById("ovNetWorth").textContent = fmtEUR(nw);
@@ -687,9 +886,18 @@
     const safeToSpend = Math.max(0, wf.toFun - stats.discretionarySpend);
 
     document.getElementById("ovSafeToSpend").textContent = fmtEUR(safeToSpend);
+    const progress = document.getElementById("flexProgress");
+    progress.hidden = wf.toFun <= 0;
+    progress.max = wf.toFun || 1;
+    progress.value = Math.min(stats.discretionarySpend, progress.max);
+    progress.classList.toggle("over", stats.discretionarySpend > wf.toFun);
     document.getElementById("ovSafeNote").textContent = wf.shortfall > 0
       ? `${fmtEUR(wf.shortfall)} below your monthly essentials.`
       : `${fmtEUR(wf.toFun)} planned · ${fmtEUR(stats.discretionarySpend)} spent`;
+    const planned = wf.totalIncome > stats.income;
+    document.getElementById("incomeLabel").textContent = planned ? "Planned income" : "Income";
+    document.getElementById("incomeLink").title = planned ? "View monthly plan" : "View this month’s income";
+    document.getElementById("excludedRow").hidden = !stats.excludedCount;
     document.getElementById("ovIncome").textContent = fmtEUR(effectiveMonthIncome);
     document.getElementById("ovSpend").textContent = fmtEUR(stats.spend);
     document.getElementById("ovExcluded").textContent = `${fmtEUR(stats.excluded)} (${stats.excludedCount} tx)`;
@@ -744,37 +952,7 @@
       acctEl.innerHTML = acctCards + portCard;
     }
 
-    // Student Cash-Flow Insights
-    const insights = [];
-    if (wf.baseline === 0) {
-      insights.push({
-        cls: "",
-        text: "Enter your hourly rate and monthly essentials to see how much you can spend."
-      });
-    } else if (wf.shortfall > 0) {
-      insights.push({
-        cls: "warn",
-        text: `Income is <strong>${fmtEUR(wf.shortfall)}</strong> below your monthly essentials.`
-      });
-    } else {
-      insights.push({
-        cls: "good",
-        text: `After essentials, <strong>${fmtEUR(wf.surplus)}</strong> remains. Your plan sets aside ${fmtEUR(wf.toBuffer)} for your reserve and ${fmtEUR(wf.toInvest)} for investing.`
-      });
-    }
-
-    const totalHoursYtd = (Number(state.budget.hoursYtdPrior) || 0) + (Number(state.budget.hoursMonth) || 0);
-    const quota = Number(state.budget.hoursQuota) || 0;
-    if (quota > 0 && totalHoursYtd / quota >= 0.8) {
-      insights.push({
-        cls: "warn",
-        text: `<strong>Student@work quota alert:</strong> You have logged ${totalHoursYtd} / ${quota} hours (${Math.round((totalHoursYtd / quota) * 100)}%). Double-check your remaining hours on studentatwork.be.`
-      });
-    }
-
-    document.getElementById("ovInsights").innerHTML = insights
-      .map((i) => `<div class="insight-item sensitive ${i.cls}">${i.text}</div>`)
-      .join("");
+    renderIdeas(budgetIdeas(wf, stats, historyData));
 
     // Recent transactions filtered by activeScope
     const recent = [...getVisibleTransactions(activeScope)].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
@@ -830,6 +1008,7 @@
           }]
         },
         options: {
+          animation: false,
           responsive: true,
           maintainAspectRatio: false,
           plugins: { legend: { display: false } },
@@ -848,70 +1027,395 @@
     const list = BELGIAN_BANKS.filter((b) =>
       b.name.toLowerCase().includes(q) || b.type.toLowerCase().includes(q)
     );
-    document.getElementById("ebStatusText").textContent = edgeStatus.enableBankingEnabled
-      ? "Enable Banking PSD2 live credentials detected — click Connect to authenticate via itsme® / bank app."
-      : "CSV Import active now. Add Enable Banking secrets on Cloudflare Workers whenever you want automatic PSD2 sync.";
-
-    document.getElementById("bankDirectory").innerHTML = list.map((b) => {
-      const isConnected = state.accounts.some((a) => a.bank.toLowerCase().includes(b.name.toLowerCase()));
-      return `
-        <div class="bank-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong>${escapeHtml(b.name)}</strong>
-            <span class="pill ${isConnected ? "pill-pos" : "pill-neutral"}">${isConnected ? "Added" : "Ready"}</span>
-          </div>
-          <div class="muted">${escapeHtml(b.type)}</div>
-          <div class="muted">SCA: ${escapeHtml(b.auth)}</div>
-          <button class="btn btn-sm ${isConnected ? "" : "btn-primary"}" data-connect-bank="${escapeHtml(b.aspsp)}" data-bank-label="${escapeHtml(b.name)}">
-            ${isConnected ? "Connect / Add Another" : "Connect"}
-          </button>
+    const live = edgeStatus.enableBankingEnabled;
+    document.getElementById("btnLiveSync").hidden = !live;
+    document.getElementById("ebStatusText").textContent = live
+      ? "Connect a supported bank through Enable Banking, or add an account manually."
+      : "Choose a bank to add an account manually. Live connections are off.";
+    document.getElementById("bankAccounts").innerHTML = getVisibleAccounts().map(a => `
+      <div class="bank-row">
+        <div><strong>${escapeHtml(a.name)}</strong>
+          <div class="muted">${escapeHtml(a.bank)} · ${a.ownership === "shared" ? "Shared" : "Personal"} · ${a.uid ? "Linked" : "Manual"}</div>
         </div>
-      `;
-    }).join("");
+        <strong class="sensitive">${a.balance == null ? "Unavailable" : fmtEUR(a.balance)}</strong>
+        <button class="btn btn-sm" data-edit-acct="${escapeHtml(a.id)}" aria-label="Edit ${escapeHtml(a.name)}">Edit</button>
+      </div>`).join("") || `<p class="muted">${state.accounts.length
+        ? "No accounts in this view. Try All to see your other accounts."
+        : "Add your first account to track its balance and link your statements."}</p>`;
+
+    document.getElementById("bankDirectory").innerHTML = list.map(b => {
+      const manual = !live || b.auth.includes("Manual");
+      return `<div class="bank-row">
+        <div><strong>${escapeHtml(b.name)}</strong><div class="muted">${escapeHtml(b.type)}</div></div>
+        <button class="btn btn-sm" data-connect-bank="${escapeHtml(b.aspsp)}" data-bank-label="${escapeHtml(b.name)}" data-manual="${manual}"
+          aria-label="${manual ? "Add" : "Connect"} ${escapeHtml(b.name)}">${manual ? "Add" : "Connect"}</button>
+      </div>`;
+    }).join("") || '<p class="muted">No matches. You can still add an account above.</p>';
   }
 
-  // ---------- RENDER STUDENT BUDGET & HOURS ----------
-  function renderBudget() {
+  // ---------- RENDER BUDGET & HOURS ----------
+  // The text list carries the same information as the decorative strip.
+  function allocationBreakdown(rows, total) {
+    const parts = rows.map(([label, amount]) => ({
+      label: escapeHtml(label), amount, share: total > 0 ? 100 * amount / total : 0
+    }));
+    return `<div class="mix-strip" aria-hidden="true">${parts.map(p =>
+      `<span style="width:${p.share}%"></span>`).join("")}</div>
+      <ul class="mix-list">${parts.map(p => `<li>
+        <span>${p.label}</span><small>${p.share.toFixed(1)}%</small>
+        <strong>${fmtEUR(p.amount)}</strong>
+      </li>`).join("")}</ul>`;
+  }
+
+  // Existing limits remain defaults. Overrides, including zero, belong to one view.
+  function limitsFor(scope = activeScope) {
+    return { ...state.budget.envelopes, ...state.budget.limitsByScope?.[scope] };
+  }
+
+  function setLimit(category, amount, scope = activeScope) {
+    if (!Object.hasOwn(state.budget.envelopes, category) ||
+        !Number.isFinite(amount) || amount < 0 ||
+        !["personal", "my_share", "shared", "all"].includes(scope)) return false;
+    const overrides = state.budget.limitsByScope || {};
+    state.budget.limitsByScope = {
+      ...overrides, [scope]: { ...overrides[scope], [category]: amount }
+    };
+    saveState();
+    return true;
+  }
+
+  function spendingHistory(today = belgianDate(), scope = activeScope) {
+    const end = Date.parse(today + "T00:00:00Z");
+    const [year, month] = today.split("-").map(Number);
+    const periods = Array.from({ length: 6 }, (_, index) =>
+      new Date(Date.UTC(year, month - 2 - index, 1)).toISOString().slice(0, 7));
+    const windows = [30, 90, 365].map(days => ({ days, income: 0, spent: 0, dates: new Set() }));
+    const categories = new Map(Object.keys(state.budget.envelopes).map(cat => [cat, Array(6).fill(0)]));
+    const repeats = new Map(), paid = new Set();
+    for (const tx of state.transactions) {
+      if (!tx.date || isExcluded(tx)) continue;
+      const age = (end - Date.parse(tx.date + "T00:00:00Z")) / 86400000;
+      if (!Number.isInteger(age) || age < 0 || age >= 365) continue;
+      const cents = Math.round(Math.abs(Number(tx.amount)) * getTxWeight(tx, scope) * 100);
+      if (!Number.isSafeInteger(cents) || !cents) continue;
+      for (const w of windows) {
+        if (age >= w.days) continue;
+        w.dates.add(tx.date);
+        if (tx.amount > 0) w.income += cents;
+        else w.spent += cents;
+      }
+      const index = periods.indexOf(tx.date.slice(0, 7));
+      if (tx.amount >= 0) continue;
+      const current = tx.date.slice(0, 7) === today.slice(0, 7);
+      if (index < 0 && !current) continue;
+      const totals = categories.get(tx.category);
+      if (totals && index >= 0) totals[index] += cents;
+      const merchant = String(tx.merchant || "").trim().replace(/\s+/g, " ");
+      const account = tx.accountId || tx.account;
+      if (index >= 3 || !account || !merchant || merchant === "Imported Transaction") continue;
+      const key = JSON.stringify([account, getTxOwnership(tx), merchant.toLowerCase(), cents]);
+      if (current) { paid.add(key); continue; }
+      if (!repeats.has(key)) repeats.set(key, { merchant, cents, counts: [0, 0, 0] });
+      repeats.get(key).counts[index]++;
+    }
+    const suggestions = new Map();
+    for (const [cat, totals] of categories) {
+      const values = totals.filter(n => n > 0).sort((a, b) => a - b);
+      if (values.length < 3 || !(totals[0] || totals[1])) continue;
+      const mid = Math.floor(values.length / 2);
+      const median = values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+      const observations = totals.flatMap((cents, i) => cents ? [{ month: periods[i], cents }] : []);
+      suggestions.set(cat, { limit: Math.ceil(median / 100), count: values.length, observations });
+    }
+    const recurring = [...repeats].filter(([, r]) => r.counts.every(n => n === 1))
+      .map(([key, r]) => ({ ...r, paid: paid.has(key) }))
+      .sort((a, b) => b.cents - a.cents);
+    return { windows, suggestions, recurring };
+  }
+
+  function renderHistorySummary(history) {
+    const { windows, suggestions, recurring } = history;
+    document.getElementById("limitGuide").textContent = suggestions.size
+      ? "Historical benchmarks reflect past purchases. Limits stay fixed until you change them."
+      : "Suggestions need spending in a category in 3 of the last 6 closed months, including 1 of the last 2.";
+    document.getElementById("spendingSummary").innerHTML = windows.map(w =>
+      `<div class="history-window"><strong>${w.days} days</strong>
+        <span>${w.dates.size ? fmtEUR(w.spent / 100) + " spent" : "No records"}</span>
+        ${w.dates.size ? `<small>${fmtEUR(w.income / 100)} income · ${fmtEUR((w.income - w.spent) / 100)} net · ${w.dates.size} active days</small>` : ""}
+      </div>`).join("") + (recurring.length ? `<h3 class="card-label">Possible monthly charges</h3>
+        <p class="muted">Same amount and merchant in each of the last three closed months.</p>
+        ${recurring.map(r => `<div class="history-window"><span>${escapeHtml(r.merchant)} · ${r.paid ? "Matched" : "Check this month"}</span>
+          <strong>${fmtEUR(r.cents / 100)}</strong></div>`).join("")}` : "");
+  }
+
+  // A what-if scenario never changes the income plan or the current tracker.
+  function flexibleScenario(plan, history, stats, caps, variable, percent) {
+    const cents = n => Math.round(Math.max(0, Number(n) || 0) * 100);
+    const variableCents = plan.sources.reduce((sum, [, amount, key]) =>
+      sum + (variable[key] === true ? amount : 0), 0);
+    const income = cents(plan.totalIncome) - variableCents + Math.round(variableCents * percent / 100);
+    const essential = Math.max(cents(plan.baseline), cents(stats.spend - stats.discretionarySpend));
+    const protectedCents = cents(plan.toBuffer) + cents(plan.toInvest) + cents(plan.toAside);
+    const spent = cents(stats.discretionarySpend);
+    const balance = income - essential - protectedCents - spent;
+    const rows = [];
+    for (const [category, cap] of Object.entries(caps)) {
+      if (ESSENTIAL_CATS.has(category)) continue;
+      const current = cents(cap);
+      const typical = cents(history.suggestions.get(category)?.limit);
+      const used = cents(stats.byCat[category]);
+      // An existing limit is an upper bound, even after an overspend.
+      const ceiling = current || typical;
+      if (!ceiling) continue;
+      rows.push({ category, current, used, ceiling, room: Math.max(0, ceiling - used) });
+    }
+    const requested = rows.reduce((sum, row) => sum + row.room, 0);
+    const available = Math.max(0, Math.min(requested, balance));
+    // Cumulative rounding preserves the sum, including indivisible cents.
+    let cumulative = 0, assigned = 0;
+    for (const row of rows) {
+      cumulative += row.room;
+      const next = requested ? Math.round(available * (cumulative / requested)) : 0;
+      row.proposed = Math.min(row.ceiling, row.used + next - assigned);
+      assigned = next;
+    }
+    // Zero disables a limit in Koffers. Never apply it as a spending restriction.
+    const changes = rows.filter(r => r.current !== r.proposed);
+    const applicable = balance > 0 && changes.length > 0 && rows.every(r => r.proposed > 0);
+    return { variableCents, income, essential, protectedCents, spent, balance, rows, changes, applicable };
+  }
+
+  function currentScenario(history = spendingHistory(), stats = getCurrentMonthStats()) {
+    const percent = Number(document.getElementById("variableShare").value);
+    return flexibleScenario(monthlyPlan(), history, stats, limitsFor(), state.budget.variableSources || {}, percent);
+  }
+
+  function renderScenario(history, stats) {
+    const box = document.getElementById("limitScenario");
+    box.hidden = activeScope !== "personal";
+    if (box.hidden) return;
+    const scenario = currentScenario(history, stats);
+    const { variableCents, income, essential, protectedCents, spent, balance, rows, applicable } = scenario;
+    const percent = Number(document.getElementById("variableShare").value);
+    document.getElementById("variableControls").hidden = !variableCents;
+    document.getElementById("variableOutput").textContent = percent + "%";
+    const hourly = state.budget.variableSources?.hourlyRate && state.budget.hourlyRate > 0 && state.budget.hoursMonth > 0;
+    document.getElementById("variableNote").textContent = variableCents
+      ? fmtEUR(variableCents / 100) + " variable" + (hourly ? " · " + Number((state.budget.hoursMonth * percent / 100).toFixed(2)) + " projected hours" : "")
+      : "All income is counted. Mark variable sources in Edit profile to test a lean month.";
+    const money = n => fmtEUR(n / 100);
+    document.getElementById("scenarioTotals").innerHTML = [
+      ["Income counted", income], ["Essentials", essential], ["Planned contributions", protectedCents],
+      ["Flexible spending so far", spent], [balance < 0 ? "Shortfall" : "Still available", Math.abs(balance)]
+    ].map(([label, amount]) => `<div><span>${label}</span><strong>${money(amount)}</strong></div>`).join("");
+    document.getElementById("scenarioTotals").classList.toggle("shortfall", balance < 0);
+    const message = !state.budget.survivalBaseline ? "Enter your monthly essentials first."
+      : balance < 0 ? "This scenario cannot cover your plan and recorded spending. No changes proposed."
+      : !balance ? "No flexible spending left in this scenario."
+      : !rows.length ? "Set a flexible limit or add more spending history to get a proposal."
+      : rows.some(r => !r.proposed) ? "Too little remains to set positive limits for all categories."
+      : !applicable ? "Current limits fit this scenario. No changes needed."
+      : "Monthly caps include spending so far. Existing caps never increase. Categories without a limit or history stay uncapped.";
+    const show = state.budget.survivalBaseline > 0 && applicable;
+    document.getElementById("scenarioNote").textContent = message;
+    document.getElementById("scenarioRows").innerHTML = show ? rows.map(r =>
+      `<div class="history-window"><span>${escapeHtml(r.category)}</span><strong>${r.current ? money(r.current) : "No limit"} → ${money(r.proposed)}</strong></div>`
+    ).join("") : "";
+    document.getElementById("reviewScenario").hidden = !show;
+  }
+
+  // ---------- PLANS ----------
+  // Simulate twelve months in cents from the monthly plan. Nothing here is saved.
+  // Lost pay draws on the reserve; planned contributions and flexible spending continue.
+  function planOutlook(plan, budget, { kind, monthly = 0, hours = 0, retained = 100 }) {
+    const cents = n => Math.round(Math.max(0, Number(n) || 0) * 100);
+    const moves = ["safety", "growth", "economy", "goal"].includes(kind);
+    const moved = moves ? Math.min(cents(monthly), cents(plan.toFun)) : 0;
+    const hourly = plan.sources.find(([, , key]) => key === "hourlyRate")?.[1] || 0;
+    const loss = kind === "exams" ? Math.min(hourly, Math.round(cents(budget.hourlyRate) * Math.max(0, Number(hours) || 0))) : 0;
+    const variable = budget.variableSources || {};
+    const variableCents = plan.sources.reduce((sum, [, amount, key]) => sum + (variable[key] === true ? amount : 0), 0);
+    const toReserve = cents(plan.toBuffer) + (kind === "safety" ? moved : 0) - cents(plan.shortfall);
+    const toInvest = cents(plan.toInvest) + (kind === "growth" ? moved : 0);
+    const toSaved = cents(plan.toAside) + (kind === "economy" || kind === "goal" ? moved : 0);
+    let reserve = cents(budget.bufferBalance), uncovered = 0;
+    const points = [];
+    for (let month = 1; month <= 12; month++) {
+      // Only the first simulated month is an exam month.
+      const lost = month === 1 ? loss : 0;
+      const exposed = variableCents - (variable.hourlyRate === true ? lost : 0);
+      reserve += toReserve - lost - Math.round(exposed * (100 - retained) / 100);
+      if (reserve < 0) { uncovered -= reserve; reserve = 0; }
+      if ([3, 6, 12].includes(month)) {
+        points.push({ month, reserve, invested: toInvest * month, saved: toSaved * month, uncovered });
+      }
+    }
+    return { moved, loss, variableCents, flexible: cents(plan.toFun) - moved, toReserve, toInvest, toSaved, points };
+  }
+
+  // Shares are stored as percentages, so the preview shows amounts from the resulting plan.
+  function planChange(kind, monthly) {
+    const key = { safety: "sweepBufferPct", growth: "sweepInvestPct", economy: "sweepAsidePct", goal: "sweepAsidePct" }[kind];
+    const before = monthlyPlan();
+    const { moved } = planOutlook(before, state.budget, { kind, monthly });
+    if (!key || !moved) return null;
+    const round = n => Math.round(n * 10000) / 10000;
+    const shares = { sweepBufferPct: before.bufPct, sweepInvestPct: before.invPct, sweepAsidePct: before.asidePct };
+    const all = moved === Math.round(before.toFun * 100);
+    shares[key] = round(shares[key] + (all ? before.funPct : Math.min(before.funPct, moved / before.surplus)));
+    const after = monthlyPlan({ ...state.budget, ...shares });
+    return after.toFun === before.toFun ? null : { shares, before, after };
+  }
+
+  // Saved so far is entered by the user. Null months means nothing is set aside yet.
+  function goalProgress(goal, monthlyCents) {
+    const cents = n => Math.round(Math.max(0, Number(n) || 0) * 100);
+    const target = cents(goal?.target), saved = cents(goal?.saved);
+    const left = Math.max(0, target - saved);
+    const percent = target ? Math.min(100, Math.round(saved / target * 1000) / 10) : 0;
+    return { target, saved, left, percent, months: !left ? 0 : monthlyCents > 0 ? Math.ceil(left / monthlyCents) : null };
+  }
+
+  function renderGoal(plan) {
+    const goal = state.budget.goal;
+    for (const [id, key] of [["goalName", "name"], ["goalTarget", "target"], ["goalSaved", "saved"]]) {
+      const field = document.getElementById(id);
+      if (document.activeElement !== field) field.value = goal[key];
+    }
+    const { target, saved, left, percent, months } = goalProgress(goal, Math.round(plan.toAside * 100));
+    document.getElementById("goalProgress").hidden = !target;
+    document.getElementById("goalAmounts").textContent = `${fmtEUR(saved / 100)} / ${fmtEUR(target / 100)}`;
+    document.getElementById("goalBar").style.width = `${percent}%`;
+    document.getElementById("goalNote").textContent = !target ? "Enter a goal amount to follow your progress."
+      : !left ? "Goal reached."
+      : months === null ? `${fmtEUR(left / 100)} left. Choose the Goal plan above to set money aside each month.`
+      : `${fmtEUR(left / 100)} left. About ${months} ${months === 1 ? "month" : "months"} with the ${fmtEUR(plan.toAside)} you set aside monthly.`;
+  }
+
+  let planKind = "safety";
+  const PLAN_NOTES = {
+    safety: "Moves part of your flexible budget to the emergency reserve.",
+    growth: "Moves part of your flexible budget to investing. Your reserve grows as planned today.",
+    economy: "Spends less each month and keeps the difference aside.",
+    exams: "Cuts paid hours next month only. Hours return to your plan the month after. This one-off test cannot be applied.",
+    goal: "Sets money aside each month for a trip, a purchase or a project."
+  };
+
+  function renderPlans() {
+    const shared = activeScope !== "personal";
+    document.getElementById("plansGrid").hidden = shared;
+    document.getElementById("sharedPlans").hidden = !shared;
+    if (shared) return;
     const b = state.budget;
-    const wf = calcStudentWaterfall();
+    const plan = monthlyPlan();
+    renderGoal(plan);
+    const money = n => fmtEUR(n / 100);
+    const kind = planKind;
+    const exams = kind === "exams";
+    const monthlyField = document.getElementById("planMonthly");
+    const hoursField = document.getElementById("planHours");
+    document.getElementById("planMonthlyField").hidden = exams;
+    document.getElementById("planHoursField").hidden = !exams;
+    document.getElementById("planNote").textContent = PLAN_NOTES[kind];
+
+    const fields = exams ? [hoursField] : [monthlyField];
+    const message = !(plan.baseline > 0) || !plan.sources.length ? "Add your income and monthly essentials in Budget to compare plans."
+      : fields.some(f => !f.validity.valid) ? "Enter amounts and hours of zero or more."
+      : exams && !(b.hourlyRate > 0 && b.hoursMonth > 0) ? "Add hourly pay and monthly hours in Budget to test an exam month."
+      : !exams && !(plan.toFun > 0) ? "Your plan has no flexible money to move. Review it in Budget first." : "";
+    const status = document.getElementById("planStatus");
+    document.getElementById("planComparison").hidden = Boolean(message);
+    document.getElementById("reviewPlan").hidden = Boolean(message) || !planChange(kind, Number(monthlyField.value));
+    status.classList.toggle("warn", false);
+    if (message) { status.textContent = message; return; }
+
+    const choice = { kind, monthly: Number(monthlyField.value), hours: Number(hoursField.value) };
+    const now = planOutlook(plan, b, { kind: "current" });
+    const next = planOutlook(plan, b, choice);
+    const low = next.variableCents ? planOutlook(plan, b, { ...choice, retained: 50 }) : null;
+
+    const progress = goalProgress(b.goal, next.toSaved);
+    const capped = !exams && next.moved < Math.round(choice.monthly * 100);
+    status.textContent = [
+      capped ? `Limited to ${money(next.moved)}, your whole flexible budget.` : "",
+      exams ? `${money(next.loss)} less pay next month, taken from your reserve after its planned deposit.`
+        : `${money(next.flexible)} left for flexible spending each month instead of ${money(now.flexible)}.`,
+      kind === "goal" && progress.months ? `${money(progress.left)} left to save, reached in ${progress.months} ${progress.months === 1 ? "month" : "months"}.` : "",
+      next.points.at(-1).uncovered ? "Your reserve runs out in this plan. The uncovered gap needs another source of money." : ""
+    ].filter(Boolean).join(" ");
+    status.classList.toggle("warn", next.points.at(-1).uncovered > 0);
+
+    const rows = [["Reserve", "reserve"], ["Invested from now", "invested"], ["Set aside", "saved"], ["Uncovered gap", "uncovered"]]
+      .filter(([, key]) => ["reserve", "invested"].includes(key) || [now, next, low].some(r => r?.points.some(p => p[key])));
+    document.getElementById("planRows").innerHTML = rows.map(([label, key]) => `<tr><th scope="row">${label}</th>${
+      next.points.map((point, i) => {
+        const current = now.points[i][key];
+        return `<td><strong>${money(point[key])}</strong><small>${
+          current === point[key] ? "Same as now" : `Now ${money(current)}`}</small>${
+          low && low.points[i][key] !== point[key] ? `<small>Low ${money(low.points[i][key])}</small>` : ""}</td>`;
+      }).join("")}</tr>`).join("");
+    document.getElementById("planAssumptions").innerHTML = [
+      "Month 1 is next month. Income, essentials and contributions then repeat your current plan.",
+      "Flexible spending is counted in full, even if you usually spend less.",
+      "No investment returns, interest, inflation or tax are included.",
+      low ? "“Low” halves the income sources you marked as variable, every month."
+        : "No income source is marked as variable, so there is no low estimate."
+    ].map(text => `<li>${text}</li>`).join("");
+  }
+
+  function renderBudget(history = spendingHistory()) {
+    const b = state.budget;
+    const wf = monthlyPlan();
 
     const setVal = (id, val) => {
       const el = document.getElementById(id);
       if (el && document.activeElement !== el) el.value = val;
     };
+    for (const key of ["salary", "independent", "hourlyRate", "fixedSupport"]) {
+      const field = document.getElementById("variable-" + key);
+      field.checked = b.variableSources?.[key] === true;
+      document.getElementById("source-" + key).hidden = !wf.sources.some(([, , id]) => id === key);
+    }
+    document.getElementById("incomeReliability").hidden = !wf.sources.length;
+    setVal("bStudies", b.studies);
+    setVal("bTrack", b.tracking);
+    setVal("bStudentHours", b.studentHours);
+    setVal("bSalary", b.salary);
+    setVal("bIndependent", b.independent);
+    const tracking = studentHoursUsed(b) !== null;
+    document.getElementById("trackField").hidden = b.studies === "notStudying";
+    document.getElementById("studentTracker").hidden = !tracking;
+    document.getElementById("separateField").hidden = b.tracking !== "separate";
+    document.getElementById("trackingHint").textContent = tracking
+      ? b.tracking === "hourly"
+        ? "All hourly work counts toward your tracker. For mixed work, enter student hours separately."
+        : "These student hours affect the tracker only. Enter the corresponding pay once below."
+      : "Your study status does not change your income.";
+    const profile = b.studies === "studying" ? "Student" : b.studies === "notStudying" ? "Not studying" : "";
+    document.getElementById("profileSummary").textContent =
+      [profile, ...wf.sources.map(([label]) => label)].filter(Boolean).join(" · ") || "Set up your income sources";
+    document.getElementById("incomeBreakdown").innerHTML = wf.sources.map(([label, amount]) =>
+      `<div><span>${label}</span><strong>${fmtEUR(amount / 100)}</strong></div>`
+    ).join("") + `<div><span>Planned income</span><strong>${fmtEUR(wf.totalIncome)}</strong></div>`;
     setVal("bHourlyRate", b.hourlyRate);
     setVal("bHoursMonth", b.hoursMonth);
     setVal("bFixedSupport", b.fixedSupport);
     setVal("bSurvivalBaseline", b.survivalBaseline);
-    setVal("bSweepBuffer", wf.bufPct);
-    setVal("bSweepInvest", wf.invPct);
-    setVal("bSweepFun", wf.funPct);
+    setVal("bSweepBuffer", Number(wf.bufPct.toFixed(2)));
+    setVal("bSweepInvest", Number(wf.invPct.toFixed(2)));
+    setVal("bSweepAside", Number(wf.asidePct.toFixed(2)));
+    setVal("bSweepFun", Number(wf.funPct.toFixed(2)));
     setVal("bBufferBalance", b.bufferBalance);
     setVal("bTargetRunwayMonths", b.targetRunwayMonths);
     setVal("bHoursYtdPrior", b.hoursYtdPrior);
     setVal("bHoursQuota", b.hoursQuota);
 
-    const shareOf = (amt) => (wf.totalIncome > 0 ? `${((amt / wf.totalIncome) * 100).toFixed(1)}%` : "0.0%");
-    const rows = [
-      ["Essentials", wf.toBaseline],
-      [`Reserve (${wf.bufPct}% of surplus)`, wf.toBuffer],
-      [`Investing (${wf.invPct}% of surplus)`, wf.toInvest],
-      [`Flexible spending (${wf.funPct}% remainder)`, wf.toFun]
-    ];
-
-    document.getElementById("allocatorBody").innerHTML = rows.map(([label, amt]) => `
-      <tr>
-        <td><strong>${escapeHtml(label)}</strong></td>
-        <td class="num mono">${shareOf(amt)}</td>
-        <td class="num mono sensitive">${fmtEUR(amt)}</td>
-      </tr>
-    `).join("") + `
-      <tr style="background:var(--surface-soft);font-weight:700;">
-        <td>Total income (${b.hoursMonth}h × ${fmtEUR(b.hourlyRate)} + ${fmtEUR(b.fixedSupport)} support)</td>
-        <td class="num mono">100.0%</td>
-        <td class="num mono sensitive">${fmtEUR(wf.totalIncome)}</td>
-      </tr>
-    `;
+    document.getElementById("planIncome").textContent = fmtEUR(wf.totalIncome);
+    document.getElementById("allocatorBody").innerHTML = allocationBreakdown([
+      ["Essentials", wf.toBaseline], ["Reserve", wf.toBuffer],
+      ["Investing", wf.toInvest], ["Flexible", wf.toFun],
+      ...(wf.toAside > 0 ? [["Set aside", wf.toAside]] : [])
+    ], wf.totalIncome);
 
     const bufBox = document.getElementById("bufferCheckBox");
     if (wf.baseline === 0) {
@@ -925,7 +1429,7 @@
         : `Your income falls short by <strong>${fmtEUR(wf.shortfall)}</strong>. Your reserve covers ${fmtEUR(b.bufferBalance)}.`;
     } else {
       bufBox.className = "insight-item good";
-      bufBox.innerHTML = `After essentials, saving and investing, your plan leaves <strong>${fmtEUR(wf.toFun)}</strong> for flexible spending.`;
+      bufBox.innerHTML = `<strong>${fmtEUR(wf.toFun)}</strong> for flexible spending this month.`;
     }
 
     // Smoothing Buffer Progress
@@ -936,7 +1440,7 @@
     document.getElementById("bufferProgressBar").style.width = `${bufPctDone.toFixed(1)}%`;
 
     // Student@work Hours Quota Progress
-    const usedHours = (Number(b.hoursYtdPrior) || 0) + (Number(b.hoursMonth) || 0);
+    const usedHours = studentHoursUsed(b) ?? 0;
     const quota = Number(b.hoursQuota) || 0;
     const hPct = quota > 0 ? Math.min(100, (usedHours / quota) * 100) : 0;
     const hRem = Math.max(0, quota - usedHours);
@@ -948,9 +1452,13 @@
     // Envelopes with inline editable cap
     const stats = getCurrentMonthStats();
     const { day, days, pacePct } = monthPace();
-    document.getElementById("paceLabel").textContent = `Day ${day}/${days} (${pacePct}% pace)`;
+    document.getElementById("paceLabel").textContent = `Day ${day} of ${days}`;
 
-    document.getElementById("envelopesContainer").innerHTML = Object.entries(b.envelopes).map(([cat, cap]) => {
+    renderHistorySummary(history);
+    renderScenario(history, stats);
+    document.getElementById("envelopesContainer").innerHTML = Object.entries(limitsFor()).map(([cat, value]) => {
+      const cap = Math.max(0, Number(value) || 0);
+      const proposal = history.suggestions.get(cat);
       const spent = stats.byCat[cat] || 0;
       const pct = cap > 0 ? Math.min(100, (spent / cap) * 100) : 0;
       const cls = cap > 0 && spent > cap ? "over" : cap > 0 && pct > pacePct + 12 ? "warn" : "";
@@ -959,14 +1467,19 @@
           <div class="envelope-head">
             <span><strong>${escapeHtml(cat)}</strong></span>
             <span class="mono" style="display:flex;align-items:center;gap:6px;">
-              <span class="sensitive">${fmtEUR(spent)}</span> / €
-              <input type="number" class="inline-cap mono" data-env-cap="${escapeHtml(cat)}" value="${cap}" step="10" min="0" />
+              <span class="sensitive">${fmtEUR(spent)} spent</span>
+              <input type="number" class="inline-cap mono sensitive" inputmode="decimal" aria-label="${escapeHtml(cat)} monthly limit in euros" data-env-cap="${escapeHtml(cat)}" value="${cap}" step="0.01" min="0" />
             </span>
           </div>
-          <div class="bar-track">
+          <div class="bar-track sensitive" ${cap > 0 ? "" : "hidden"}>
             <div class="bar-fill ${cls}" style="width:${pct.toFixed(1)}%"></div>
             <div class="pace-marker" style="left:${pacePct}%" title="Today's expected pace (${pacePct}%)"></div>
           </div>
+          ${proposal ? `<div class="limit-proposal">
+            <span class="sensitive">Suggested <strong>${fmtEUR(proposal.limit)}</strong> · ${proposal.count} months</span>
+            <button type="button" class="btn btn-sm" data-proposal="${escapeHtml(cat)}" data-amount="${proposal.limit}"
+              aria-label="Review suggested limit for ${escapeHtml(cat)}">Review</button>
+          </div>` : ""}
         </div>
       `;
     }).join("");
@@ -982,24 +1495,34 @@
   }
 
   // ---------- RENDER INVESTMENTS ----------
+  function portfolioReturn(total, cost, meta) {
+    const start = Number(meta.ytdStartValue) || 0;
+    const flows = Number(meta.ytdNetContributions) || 0;
+    const denominator = start + 0.5 * flows;
+    if (denominator > 0) {
+      return { label: "Estimated YTD return", percent: 100 * (total - start - flows) / denominator };
+    }
+    return { label: "Return on cost", percent: cost > 0 ? 100 * (total - cost) / cost : null };
+  }
+
   function renderInvestments() {
+    const shared = activeScope === "shared";
+    document.getElementById("portfolioGrid").hidden = shared;
+    document.getElementById("sharedPortfolio").hidden = !shared;
+    if (shared) return;
+
     const total = calcPortfolioTotal();
     const totalCost = state.holdings.reduce((s, h) => s + h.shares * h.cost, 0);
     const pnl = total - totalCost;
-    const pnlPct = totalCost > 0 ? (pnl / totalCost) * 100 : 0;
-
-    document.getElementById("invTotal").textContent = fmtEUR(total);
-    document.getElementById("invGainLabel").textContent = totalCost > 0
-      ? `Unrealized P&L: ${pnl >= 0 ? "+" : ""}${fmtEUR(pnl)} (${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(1)}%)`
-      : "Add your ETFs or stocks to track unrealized P&L";
-
     const meta = state.portfolioMeta;
-    const denom = meta.ytdStartValue + 0.5 * meta.ytdNetContributions;
-    const dietz = denom > 0 ? ((total - meta.ytdStartValue - meta.ytdNetContributions) / denom) * 100 : pnlPct;
-    document.getElementById("invDietz").textContent = `${dietz >= 0 ? "+" : ""}${dietz.toFixed(2)}%`;
-    document.getElementById("invDecompLabel").textContent = total > 0
-      ? `Cost basis: ${fmtEUR(totalCost)} · Market value: ${fmtEUR(total)}`
-      : "No holdings recorded yet";
+    const result = portfolioReturn(total, totalCost, meta);
+    document.getElementById("invTotal").textContent = fmtEUR(total);
+    document.getElementById("invGainLabel").textContent = state.holdings.length
+      ? `${pnl >= 0 ? "+" : ""}${fmtEUR(pnl)} unrealized` : "Add a holding to start tracking its value.";
+    document.getElementById("invReturnLabel").textContent = result.label;
+    document.getElementById("invDietz").textContent = result.percent == null
+      ? "—" : `${result.percent >= 0 ? "+" : ""}${result.percent.toFixed(2)}%`;
+    document.getElementById("invDecompLabel").textContent = `Cost basis ${fmtEUR(totalCost)}`;
 
     const classTotals = { Equities: 0, Bonds: 0, Cash: 0, Alternatives: 0 };
     document.getElementById("holdingsBody").innerHTML = state.holdings.length
@@ -1011,22 +1534,22 @@
             <tr>
               <td><strong>${escapeHtml(h.ticker)}</strong><div class="muted">${escapeHtml(h.broker || "")}</div></td>
               <td><span class="pill pill-neutral">${escapeHtml(h.assetClass)}</span></td>
-              <td class="num mono">${h.shares}</td>
-              <td class="num mono">${fmtEUR(h.price)}</td>
+              <td class="num mono sensitive" data-label="Shares">${escapeHtml(String(h.shares))}</td>
+              <td class="num mono sensitive" data-label="Price">${fmtEUR(h.price)}</td>
               <td class="num mono sensitive"><strong>${fmtEUR(val)}</strong></td>
-              <td class="num mono">${w.toFixed(1)}%</td>
+              <td class="num mono sensitive" data-label="Weight">${w.toFixed(1)}%</td>
               <td class="num" style="white-space:nowrap;">
                 <button class="btn btn-sm" data-edit-holding="${escapeHtml(h.id)}">Edit</button>
-                <button class="btn btn-sm btn-danger" aria-label="Remove holding" data-del-holding="${escapeHtml(h.id)}">×</button>
+                <button class="btn btn-sm btn-danger" aria-label="Remove ${escapeHtml(h.ticker)}" data-del-holding="${escapeHtml(h.id)}">×</button>
               </td>
             </tr>
           `;
         }).join("")
-      : `<tr><td colspan="7" class="muted">No holdings yet. Click <strong>+ Add Holding</strong> to add your Bolero, DEGIRO, or Curvo positions.</td></tr>`;
+      : `<tr><td colspan="7" class="muted">Use Add holding for individual assets or Curvo for a managed portfolio.</td></tr>`;
 
     const flags = [];
     if (total === 0) {
-      flags.push(`<span class="pill pill-neutral">Waiting for first holding</span>`);
+      flags.push("Your allocation will appear once your holdings have a positive value.");
     } else {
       for (const [cls, target] of Object.entries(meta.targetAllocation)) {
         const curr = ((classTotals[cls] || 0) / total) * 100;
@@ -1039,50 +1562,59 @@
     }
     document.getElementById("invFlags").innerHTML = flags.join(" ");
 
-    if (window.Chart) {
-      const ctx = document.getElementById("allocChart").getContext("2d");
-      if (charts.alloc) charts.alloc.destroy();
-      const vals = Object.values(classTotals);
-      charts.alloc = new Chart(ctx, {
-        type: "doughnut",
-        data: {
-          labels: Object.keys(classTotals),
-          datasets: [{
-            data: vals.some((v) => v > 0) ? vals : [1, 0, 0, 0],
-            backgroundColor: vals.some((v) => v > 0)
-              ? ["#175A63", "#B25841", "#2E7D5B", "#B8741E"]
-              : ["#E6E2D8", "#E6E2D8", "#E6E2D8", "#E6E2D8"],
-            borderWidth: 2,
-            borderColor: "#FFFFFF"
-          }]
-        },
-        options: { responsive: true, maintainAspectRatio: false, cutout: "65%", plugins: { legend: { position: "bottom" } } }
-      });
-    }
+    document.getElementById("assetMix").innerHTML = total > 0
+      ? allocationBreakdown(Object.entries(classTotals), total) : "";
 
     renderProjectionChart();
   }
 
   function renderProjectionChart() {
-    if (!window.Chart) return;
     const startVal = calcPortfolioTotal();
-    const monthly = Number(document.getElementById("simMonthly").value) || 0;
-    const rate = (Number(document.getElementById("simRate").value) || 0) / 100;
-    const years = Math.min(40, Math.max(1, Number(document.getElementById("simYears").value) || 15));
-
+    const monthly = Number(document.getElementById("simMonthly").value);
+    const rate = Number(document.getElementById("simRate").value) / 100;
+    const years = Number(document.getElementById("simYears").value);
+    const result = document.getElementById("projectionResult");
+    const plot = document.getElementById("projectionPlot");
+    const valid = Number.isInteger(years) && years >= 1 && years <= 40 &&
+      monthly >= 0 && rate >= 0 && rate <= 0.2;
+    plot.hidden = !valid;
+    if (!valid) {
+      result.textContent = "Use a non-negative contribution, a rate from 0 to 20% and 1–40 whole years.";
+      return;
+    }
     const labels = [], totalSeries = [], contribSeries = [];
     let bal = startVal, contributed = startVal;
     for (let y = 0; y <= years; y++) {
       labels.push(`Yr ${y}`);
       totalSeries.push(Math.round(bal));
       contribSeries.push(Math.round(contributed));
+      if (y === years) break;
       for (let m = 0; m < 12; m++) {
         bal = bal * (1 + rate / 12) + monthly;
         contributed += monthly;
       }
     }
 
-    const ctx = document.getElementById("projChart").getContext("2d");
+    result.innerHTML = `<span>After ${years} ${years === 1 ? "year" : "years"} <strong>${fmtEUR(bal)}</strong></span>
+      <span>Starting value + deposits <strong>${fmtEUR(contributed)}</strong></span>
+      <span>Estimated growth <strong>${fmtEUR(bal - contributed)}</strong></span>`;
+    const canvas = document.getElementById("projChart");
+    const fallback = document.getElementById("projectionFallback");
+    canvas.hidden = !window.Chart;
+    fallback.hidden = !!window.Chart;
+    if (!window.Chart) {
+      const high = Math.max(1, ...totalSeries, ...contribSeries);
+      const points = series => series.map((value, i) =>
+        `${i * 600 / years},${148 - 144 * value / high}`).join(" ");
+      fallback.innerHTML = `<div class="plot-key">Projected value <span>Starting value + deposits</span></div>
+        <svg viewBox="0 0 600 152" preserveAspectRatio="none" role="img" aria-label="Projected value over ${years} years">
+          <polygon fill="var(--primary-soft)" points="0,148 ${points(totalSeries)} 600,148"/>
+          <polyline fill="none" stroke="var(--primary)" stroke-width="3" vector-effect="non-scaling-stroke" points="${points(totalSeries)}"/>
+          <polyline fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke" points="${points(contribSeries)}"/>
+        </svg><div class="plot-axis"><span>Today</span><span>Year ${years}</span></div>`;
+      return;
+    }
+    const ctx = canvas.getContext("2d");
     if (charts.proj) charts.proj.destroy();
     charts.proj = new Chart(ctx, {
       type: "line",
@@ -1090,20 +1622,26 @@
         labels,
         datasets: [
           { label: "Projected Portfolio (€)", data: totalSeries, borderColor: "#175A63", backgroundColor: "rgba(23, 90, 99, 0.12)", fill: true, tension: 0.3 },
-          { label: "Total Contributed (€)", data: contribSeries, borderColor: "#B25841", borderDash: [5, 5], fill: false, tension: 0.1 }
+          { label: "Starting value + deposits (€)", data: contribSeries, borderColor: "#B25841", borderDash: [5, 5], fill: false, tension: 0.1 }
         ]
       },
-      options: { responsive: true, maintainAspectRatio: false, scales: { y: { ticks: { callback: (v) => `€${(v / 1000).toFixed(0)}k` } } } }
+      options: {
+        animation: false, responsive: true, maintainAspectRatio: false,
+        scales: {
+          x: { ticks: { maxTicksLimit: 6, maxRotation: 0 } },
+          y: { ticks: { maxTicksLimit: 6, callback: value => value.toLocaleString("en-GB", {
+            style: "currency", currency: "EUR", notation: "compact", maximumFractionDigits: 1
+          }) } }
+        }
+      }
     });
   }
 
   // ---------- RENDER TRANSACTIONS LEDGER ----------
-  function renderTransactions() {
-    const q = (document.getElementById("txSearch").value || "").toLowerCase();
-    const cat = document.getElementById("txCatFilter").value;
-    const acctF = document.getElementById("txAcctFilter")?.value || "ALL";
-
-    const rows = getVisibleTransactions(activeScope)
+  function ledgerRows(transactions, { q, month, cat, acctF, flow }) {
+    return transactions
+      .filter(t => !month || t.date.startsWith(month + "-"))
+      .filter(t => !flow || flow === (isExcluded(t) ? "excluded" : Number(t.amount) > 0 ? "income" : "spending"))
       .filter((t) => (!q || t.merchant.toLowerCase().includes(q) || (t.account || "").toLowerCase().includes(q)))
       .filter((t) => (!cat || cat === "ALL" || t.category === cat))
       .filter((t) => {
@@ -1117,6 +1655,42 @@
         return true;
       })
       .sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  function renderTransactions() {
+    const q = (document.getElementById("txSearch").value || "").trim().toLowerCase();
+    const cat = document.getElementById("txCatFilter").value;
+    const acctF = document.getElementById("txAcctFilter")?.value || "ALL";
+
+    const visible = getVisibleTransactions(activeScope);
+    const monthSelect = document.getElementById("txMonth");
+    const previous = monthSelect.value;
+    const periods = new Set(visible.map(t => t.date.slice(0, 7)));
+    periods.add(belgianDate().slice(0, 7));
+    if (previous) periods.add(previous);
+    const months = [...periods].sort().reverse();
+    const monthKey = months.join(",");
+    if (monthSelect.dataset.months !== monthKey) {
+      monthSelect.dataset.months = monthKey;
+      const formatter = new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
+      monthSelect.options.length = 1;
+      for (const key of months) {
+        const date = new Date(key + "-01T00:00:00Z");
+        monthSelect.add(new Option(isNaN(date.getTime()) ? key : formatter.format(date), key));
+      }
+      if (months.includes(previous)) monthSelect.value = previous;
+    }
+    const month = monthSelect.value;
+    const flow = document.getElementById("txFlow").value;
+    const rows = ledgerRows(visible, { q, month, cat, acctF, flow });
+    const filterCount = [month, flow, cat !== "ALL", acctF !== "ALL"].filter(Boolean).length;
+    document.getElementById("txToggle").textContent = filterCount ? `Filters (${filterCount})` : "Filters";
+    const filtered = !!(q || filterCount);
+    document.getElementById("txClear").hidden = !filtered;
+    document.getElementById("txCount").textContent =
+      (flow ? flow[0].toUpperCase() + flow.slice(1) + (month ? " · " + month : "") + " · " : "") +
+      (filtered ? rows.length + " of " : "") + visible.length +
+      (visible.length === 1 ? " transaction" : " transactions");
 
     const optionsHtml = (selected) =>
       CATEGORIES.map((c) => `<option value="${escapeHtml(c)}" ${c === selected ? "selected" : ""}>${escapeHtml(c)}</option>`).join("");
@@ -1150,20 +1724,28 @@
             </tr>
           `;
         }).join("")
-      : `<tr><td colspan="7" class="muted">No transactions match this filter.</td></tr>`;
+      : `<tr><td colspan="7" class="muted">${filtered ? "No matches. Try clearing the filters." : "No transactions in this view yet. Add one or import a CSV in Banks."}</td></tr>`;
   }
 
   function renderAll() {
     renderScopeBar();
     populateAccountSelects();
-    renderOverview();
+    const historyData = spendingHistory();
+    renderOverview(historyData);
     renderBanks();
-    renderBudget();
+    renderBudget(historyData);
+    renderPlans();
     renderInvestments();
     renderTransactions();
   }
 
   // ---------- BELGIAN CSV IMPORTER ----------
+  function importedRowId() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+
   function csvRows(text) {
     const header = text.split(/\r?\n/, 1)[0].replace(/"(?:[^"]|"")*"/g, "");
     const delimiter = header.split(";").length >= header.split(",").length ? ";" : ",";
@@ -1188,8 +1770,8 @@
 
   function parseEuropeanAmount(str) {
     const s = String(str ?? "").trim().replace(/[€\s]/g, "");
-    if (/^[+-]?\d{1,3}(\.\d{3})+,\d{1,2}$/.test(s)) return Number(s.replaceAll(".", "").replace(",", "."));
-    if (/^[+-]?\d{1,3}(,\d{3})+\.\d{1,2}$/.test(s)) return Number(s.replaceAll(",", ""));
+    if (/^[+-]?\d{1,3}(\.\d{3})+,\d{1,2}$/.test(s)) return Number(s.split(".").join("").replace(",", "."));
+    if (/^[+-]?\d{1,3}(,\d{3})+\.\d{1,2}$/.test(s)) return Number(s.split(",").join(""));
     return /^[+-]?\d+([.,]\d{1,2})?$/.test(s) ? Number(s.replace(",", ".")) : NaN;
   }
 
@@ -1209,12 +1791,12 @@
     for (const r of state.rules) {
       if (lower.includes(r.keyword.toLowerCase())) return r.category;
     }
-    return amount > 0 ? "Student Paycheck" : "Shopping";
+    return amount > 0 ? "Income" : "Shopping";
   }
 
   // Match each existing occurrence at most once per statement. Distinct bank
   // references take precedence over a coincident date, merchant and amount.
-  function importMatcher() {
+  function importMatcher(enrich = true) {
     const references = new Map(), buckets = new Map(), used = new Set();
     const account = t => t.accountId || [t.account, getTxOwnership(t)];
     const refKey = (t, ref) => JSON.stringify([account(t), String(ref)]);
@@ -1238,8 +1820,8 @@
         const old = key({ ...candidate, merchant: previousMerchant });
         match = buckets.get(old)?.find(t => !used.has(t) && /^ebtx-.*-\d+$/.test(t.id) && !t.bankRef);
       }
-      if (match) {
-        used.add(match);
+      if (match) used.add(match);
+      if (match && enrich) {
         if (ref) match.bankRef = candidate.bankRef;
         if (previousMerchant && match.merchant === previousMerchant && match.id?.startsWith("ebtx-")) {
           match.merchant = candidate.merchant;
@@ -1392,9 +1974,11 @@
     }
   }
 
-  function importCsvText(text, sourceLabel = "Belgian CSV") {
+  function prepareCsv(text, sourceLabel = "Belgian CSV", targetSel = "__personal__") {
+    const matchedAcct = state.accounts.find(a => a.id === targetSel);
+    if (!matchedAcct && !["__personal__", "__shared__"].includes(targetSel)) return null;
     const rows = csvRows(text);
-    if (!rows || rows.length < 2) { showToast("Empty or malformed CSV."); return; }
+    if (!rows || rows.length < 2) return null;
     const headers = rows[0].map(h => h.toLowerCase());
 
     const idxDate = headers.findIndex((h) => h.includes("date") || h.includes("datum"));
@@ -1407,21 +1991,20 @@
     const idxAcct = accountColumn >= 0 ? accountColumn : headers.indexOf("bank");
     const idxCpIban = headers.findIndex(h => /tegenrekening|contrepartie|counterparty (account|iban)|beneficiary iban/.test(h));
 
-    const duplicate = importMatcher();
-    let imported = 0, skipped = 0, invalid = 0;
+    const duplicate = importMatcher(false);
+    const pending = [];
+    let skipped = 0, invalid = 0;
     for (const cols of rows.slice(1)) {
       const amount = parseEuropeanAmount(cols[idxAmt >= 0 ? idxAmt : 2]);
       const date = normalizeDate(cols[idxDate >= 0 ? idxDate : 0]);
       if (cols.length !== headers.length || !Number.isFinite(amount) || !date) { invalid++; continue; }
       const merchant = cols[idxDesc >= 0 ? idxDesc : 1] || "Imported Transaction";
-      const targetSel = document.getElementById("csvTargetAccount")?.value || "__personal__";
-      const matchedAcct = state.accounts.find((a) => a.id === targetSel);
       const account = matchedAcct ? formatAccountLabel(matchedAcct, false) : ((idxAcct >= 0 && cols[idxAcct]) ? cols[idxAcct] : sourceLabel);
       const ownership = matchedAcct ? (matchedAcct.ownership || "personal") : (targetSel === "__shared__" ? "shared" : "personal");
       const counterpartyIban = idxCpIban >= 0 ? normalizeIban(cols[idxCpIban]) : "";
       const category = autoCategorize(merchant, amount);
       const candidate = {
-        id: "csv-" + crypto.randomUUID(),
+        id: "csv-" + importedRowId(),
         date,
         account,
         accountId: matchedAcct ? matchedAcct.id : null,
@@ -1433,15 +2016,40 @@
         isTransfer: category === "Internal Transfer" || category === "Savings & Investing"
       };
       if (duplicate(candidate)) { skipped++; continue; }
-      state.transactions.unshift(candidate);
-      imported++;
+      pending.push(candidate);
     }
+    return { pending, skipped, invalid, revision: editNumber, snapshot: state };
+  }
+
+  function commitCsv(review) {
+    if (!review?.pending.length || review.snapshot !== state || review.revision !== editNumber) return false;
+    const added = review.pending.slice().reverse();
+    state.transactions = added.concat(state.transactions);
     saveState();
     renderAll();
-    showToast(`Imported ${imported} transactions (${skipped} duplicates, ${invalid} invalid rows skipped).`);
-    if (imported > 0) {
-      runSmartCategorizeBatch(state.transactions.slice(0, imported), { showFeedback: false });
-    }
+    runSmartCategorizeBatch(added, { showFeedback: false });
+    return true;
+  }
+
+  function displayCsvPreview(review, destination) {
+    const { pending, skipped, invalid } = review;
+    document.getElementById("csvDestination").textContent = destination;
+    document.getElementById("csvStats").innerHTML = [
+      ["New", pending.length], ["Duplicates", skipped], ["Invalid", invalid]
+    ].map(([label, count]) => `<div><strong>${count}</strong>${label}</div>`).join("");
+    document.getElementById("csvSample").innerHTML = pending.slice(0, 4).map(t => `
+      <div class="bank-row">
+        <div><strong>${escapeHtml(t.merchant)}</strong><div class="muted">${escapeHtml(t.date)}</div></div>
+        <strong>${fmtEUR(t.amount)}</strong>
+      </div>`).join("");
+    const extra = pending.length > 4 ? `Showing 4 of ${pending.length} new transactions. ` : "";
+    document.getElementById("csvNote").textContent = pending.length
+      ? extra + "Only new transactions will be added. Your balance stays unchanged."
+      : invalid ? "No new transactions. Check your dates, amounts and column separators." : "All transactions are already recorded.";
+    const confirm = document.getElementById("confirmCsv");
+    confirm.hidden = !pending.length;
+    confirm.textContent = `Import ${pending.length} ${pending.length === 1 ? "transaction" : "transactions"}`;
+    document.getElementById("csvReview").showModal();
   }
 
   // ---------- LIVE ENABLE BANKING MERGE ----------
@@ -1518,7 +2126,7 @@
 
         const category = autoCategorize(merchant, amount);
         const candidate = {
-          id: "ebtx-" + crypto.randomUUID(),
+          id: "ebtx-" + importedRowId(),
           bankRef: t.entry_reference || t.transaction_id || null,
           date,
           account: acctLabel,
@@ -1588,7 +2196,9 @@
       const toBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
       const key = await deriveAesKey(pass, toBytes(payload.salt));
       const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: toBytes(payload.iv) }, key, toBytes(payload.ciphertext));
-      state = migrateState(JSON.parse(new TextDecoder().decode(plainBuf)));
+      const restored = migrateState(JSON.parse(new TextDecoder().decode(plainBuf)));
+      if (!window.confirm(`Replace your current data with this backup (${restored.accounts.length} accounts, ${restored.transactions.length} transactions)? This replaces all local records and syncs to your vault when enabled.`)) return;
+      state = restored;
       delete state._sync;
       saveState();
       renderAll();
@@ -1602,7 +2212,7 @@
   async function checkEdgeStatus() {
     const params = new URLSearchParams(window.location.search);
     if (params.get("bank_connected") === "1") {
-      showToast("Belgian bank authorized! Click Sync Live PSD2 Accounts.");
+      showToast("Belgian bank authorized! Open Banks and choose Sync linked accounts.");
       history.replaceState({}, "", "/");
     } else if (params.get("bank_error")) {
       showToast(`Bank auth error: ${params.get("bank_error")}`);
@@ -1635,12 +2245,6 @@
         }
         if (syncDirty) scheduleCloudSync();
       }
-      if (edgeStatus.brandCatalogCount) {
-        const sub = document.getElementById("catEngineSubtitle");
-        if (sub) {
-          sub.textContent = `${edgeStatus.brandCatalogCount} Belgian/EU brands + live OpenStreetMap BE & Wikidata${edgeStatus.workersAiEnabled ? " + Workers AI" : ""} + auto-learning`;
-        }
-      }
       renderAll();
     } catch (_) {
       edgeStatus.ok = false;
@@ -1652,42 +2256,53 @@
   }
 
   // ---------- ACCOUNT MODAL ----------
-  function syncOwnershipModalFields() {
+  function syncOwnershipModalFields(changed = false) {
     const isShared = document.getElementById("aOwnership").value === "shared";
     document.getElementById("aShareWrap").style.display = isShared ? "flex" : "none";
     document.getElementById("aSharedWithWrap").style.display = isShared ? "flex" : "none";
     if (!isShared) {
       document.getElementById("aSharePct").value = 100;
-    } else if (Number(document.getElementById("aSharePct").value) === 100) {
+    } else if (changed && Number(document.getElementById("aSharePct").value) === 100) {
       document.getElementById("aSharePct").value = 50;
     }
   }
 
+  function addAccount(fields) {
+    const account = {
+      id: `acc-${Date.now()}`, customName: true, ownership: "personal", sharePct: 100,
+      sharedWith: "", iban: "", rawIban: "", connected: true, ...fields
+    };
+    state.accounts.push(account);
+    return account;
+  }
+
   function openAccountModal(account = null) {
     editingAccountId = account ? account.id : null;
-    document.getElementById("accountModalTitle").textContent = account ? "Edit Belgian Account" : "Add Belgian Account";
+    document.getElementById("accountModalTitle").textContent = editingAccountId ? "Edit account" : "Add account";
     document.getElementById("aBank").value = account ? account.bank : "";
     document.getElementById("aName").value = account ? account.name : "";
     document.getElementById("aType").value = account ? account.type : "Checking";
     document.getElementById("aBalance").value = account ? account.balance : 0;
-    document.getElementById("aOwnership").value = account?.ownership === "shared" ? "shared" : "personal";
+    document.getElementById("aOwnership").value = account?.ownership || (activeScope === "shared" ? "shared" : "personal");
     document.getElementById("aSharePct").value = account?.ownership === "shared" ? (account.sharePct || 50) : 100;
     document.getElementById("aSharedWith").value = account?.sharedWith || "";
     document.getElementById("aIban").value = account ? (account.iban || "") : "";
-    syncOwnershipModalFields();
+    syncOwnershipModalFields(!editingAccountId);
     document.getElementById("accountModal").showModal();
+    document.getElementById(account?.bank ? "aName" : "aBank").focus();
   }
 
   function openHoldingModal(holding = null) {
     editingHoldingId = holding ? holding.id : null;
-    document.getElementById("holdingModalTitle").textContent = holding ? `Edit ${holding.ticker}` : "Add Investment Holding";
+    document.getElementById("holdingModalTitle").textContent = holding ? `Edit ${holding.ticker}` : "Add holding";
     document.getElementById("hTicker").value = holding ? holding.ticker : "";
     document.getElementById("hClass").value = holding ? holding.assetClass : "Equities";
     document.getElementById("hShares").value = holding ? holding.shares : 1;
-    document.getElementById("hPrice").value = holding ? holding.price : 100;
-    document.getElementById("hCost").value = holding ? holding.cost : 100;
+    document.getElementById("hPrice").value = holding ? holding.price : "";
+    document.getElementById("hCost").value = holding ? holding.cost : "";
     document.getElementById("hBroker").value = holding ? (holding.broker || "") : "";
     document.getElementById("holdingModal").showModal();
+    document.getElementById(holding ? "hPrice" : "hTicker").focus();
   }
 
   // ---------- EVENTS & BOOTSTRAP ----------
@@ -1701,12 +2316,152 @@
     document.getElementById("tDate").value = belgianDate();
   }
 
+  function bindGuide() {
+    const el = id => document.getElementById(id);
+    const dialog = el("guide");
+    const SOURCES = { salary: ["gSalary"], independent: ["gIndependent"], hourlyRate: ["gRate", "gHours"], fixedSupport: ["gSupport"] };
+    const LAST = 3;
+    let step = 0, accountId = "";
+
+    const answers = () => ({
+      studies: el("gStudies").value, trackHours: el("gTrack").checked,
+      sources: Object.fromEntries(Object.keys(SOURCES).map(key => [key, el("g-" + key).checked])),
+      salary: el("gSalary").value, independent: el("gIndependent").value, hourlyRate: el("gRate").value,
+      hoursMonth: el("gHours").value, fixedSupport: el("gSupport").value, survivalBaseline: el("gEssentials").value
+    });
+
+    function refresh() {
+      const { sources, studies } = answers();
+      for (const [key, ids] of Object.entries(SOURCES)) {
+        for (const id of ids) {
+          el(id).closest("label").hidden = !sources[key];
+          el(id).disabled = !sources[key];
+        }
+      }
+      el("gTrackField").hidden = studies === "notStudying" || !sources.hourlyRate;
+      const plan = monthlyPlan(applyGuideBudget(state.budget, answers()));
+      el("gResult").textContent = !plan.totalIncome || !plan.baseline ? "Add an income and your essentials to see what is left."
+        : plan.shortfall > 0 ? `Essentials exceed this income by ${fmtEUR(plan.shortfall)}. You can still continue.`
+        : `${fmtEUR(plan.totalIncome - plan.baseline)} left after essentials, including ${fmtEUR(plan.toFun)} to spend freely. You can change the split later in Budget.`;
+      const bank = BELGIAN_BANKS.find(b => b.name === el("gBank").value);
+      const live = edgeStatus.enableBankingEnabled && bank && !bank.auth.includes("Manual");
+      el("gAccountFields").hidden = !el("gBank").value;
+      for (const id of ["gAccount", "gBalance"]) el(id).disabled = !el("gBank").value;
+      el("gConnect").hidden = !live;
+      if (live) el("gConnect").textContent = `Connect ${bank.name} automatically`;
+    }
+
+    function show(next) {
+      step = next;
+      dialog.querySelectorAll("[data-guide-step]").forEach(s => { s.hidden = Number(s.dataset.guideStep) !== step; });
+      el("guideCount").textContent = `Step ${step + 1} of ${LAST + 1}`;
+      el("guideBack").hidden = !step;
+      el("guideNext").textContent = step === LAST ? "Go to my overview" : step ? "Continue" : "Set up my budget";
+      el("guideSkip").hidden = step === LAST;
+      refresh();
+      dialog.querySelector(`[data-guide-step="${step}"] h2`).focus();
+      dialog.scrollTop = 0;
+    }
+
+    function open(at = 0) {
+      const b = state.budget;
+      accountId = "";
+      el("gStudies").value = b.studies;
+      el("gTrack").checked = b.tracking === "hourly";
+      for (const [id, key] of [["gSalary", "salary"], ["gIndependent", "independent"], ["gRate", "hourlyRate"],
+        ["gHours", "hoursMonth"], ["gSupport", "fixedSupport"], ["gEssentials", "survivalBaseline"]]) el(id).value = b[key] || "";
+      for (const key of Object.keys(SOURCES)) el("g-" + key).checked = b[key] > 0;
+      el("gBank").innerHTML = `<option value="">Choose later</option>` + BELGIAN_BANKS.map(bank =>
+        `<option>${escapeHtml(bank.name)}</option>`).join("") + "<option>Other</option>";
+      el("gAccount").value = el("gBalance").value = "";
+      dialog.showModal();
+      show(at);
+    }
+
+    // Keep each confirmed step, even if the user closes the guide afterwards.
+    function saveStep() {
+      const section = dialog.querySelector(`[data-guide-step="${step}"]`);
+      if ([...section.querySelectorAll("input")].some(input => !input.disabled && !input.reportValidity())) return false;
+      if (step === 1) state.budget = applyGuideBudget(state.budget, answers());
+      if (step === 2 && el("gBank").value) {
+        const fields = { bank: el("gBank").value, name: el("gAccount").value.trim() || "Everyday", balance: el("gBalance").valueAsNumber };
+        const existing = state.accounts.find(a => a.id === accountId);
+        // Going back edits the same account instead of adding it twice.
+        if (existing) Object.assign(existing, fields);
+        else accountId = addAccount({ ...fields, type: "Checking" }).id;
+      }
+      state.guide = "started";
+      saveState();
+      renderAll();
+      return true;
+    }
+
+    function skip() {
+      if (state.guide === "new") {
+        state.guide = "started";
+        saveState();
+      }
+      dialog.close();
+    }
+
+    el("guideNext").addEventListener("click", () => {
+      if (step === LAST) { dialog.close(); switchView("overview"); return; }
+      if (step && !saveStep()) return;
+      show(step + 1);
+    });
+    el("guideBack").addEventListener("click", () => show(step - 1));
+    el("guideSkip").addEventListener("click", skip);
+    dialog.addEventListener("cancel", event => { event.preventDefault(); skip(); });
+    dialog.addEventListener("input", refresh);
+    el("gConnect").addEventListener("click", () => {
+      const label = el("gBank").value;
+      skip();
+      switchView("banks");
+      el("bankSearch").value = "";
+      renderBanks();
+      [...document.querySelectorAll("[data-connect-bank]")].find(b => b.dataset.bankLabel === label)?.click();
+    });
+    el("gImport").addEventListener("click", () => {
+      dialog.close();
+      switchView("banks");
+      if (accountId) el("csvTargetAccount").value = accountId;
+      el("csvCard").scrollIntoView({ block: "center" });
+      el("chooseCsv").focus();
+    });
+    el("gManual").addEventListener("click", () => {
+      dialog.close();
+      el("quickTx").click();
+    });
+    el("openGuide").addEventListener("click", () => {
+      state.guide = "started";
+      saveState();
+      open();
+    });
+    el("hideFirstSteps").addEventListener("click", () => {
+      state.guide = "hidden";
+      saveState();
+      renderFirstSteps();
+      showToast("Hidden. Find the setup guide again in Banks.");
+    });
+    el("firstStepsList").addEventListener("click", event => {
+      const target = event.target.closest("[data-step-target]")?.dataset.stepTarget;
+      if (target === "guide") open(1);
+      else if (target === "account") open(2);
+      else if (target) switchView(target);
+    });
+    openGuide = open;
+  }
+  let openGuide = () => {};
+
   function bindEvents() {
     document.querySelectorAll(".nav-btn").forEach((btn) =>
       btn.addEventListener("click", () => switchView(btn.dataset.view))
     );
     document.querySelectorAll("[data-goto]").forEach((btn) =>
-      btn.addEventListener("click", () => switchView(btn.dataset.goto))
+      btn.addEventListener("click", () => {
+        if (btn.dataset.goto === "transactions") resetLedgerFilters();
+        switchView(btn.dataset.goto);
+      })
     );
     document.querySelectorAll("[data-close-modal]").forEach((btn) =>
       btn.addEventListener("click", () => document.getElementById(btn.dataset.closeModal).close())
@@ -1720,7 +2475,8 @@
     document.getElementById("btnSyncCloud").addEventListener("click", () => syncVaultToCloud(false));
     document.getElementById("btnQuickCsv").addEventListener("click", () => {
       switchView("banks");
-      document.getElementById("csvFileInput").click();
+      document.getElementById("csvCard").scrollIntoView({ block: "center" });
+      document.getElementById("csvTargetAccount").focus();
     });
 
     document.getElementById("btnLogSnapshot").addEventListener("click", () => {
@@ -1733,16 +2489,24 @@
       renderOverview();
     });
 
+    bindGuide();
+
     // Accounts CRUD
     document.getElementById("btnOpenAddAccount").addEventListener("click", () => openAccountModal(null));
     document.getElementById("btnOpenAddAccountBanks").addEventListener("click", () => openAccountModal(null));
 
-    document.getElementById("aOwnership").addEventListener("change", syncOwnershipModalFields);
+    document.getElementById("aOwnership").addEventListener("change", () => syncOwnershipModalFields(true));
 
+    document.getElementById("showPersonal").addEventListener("click", () => {
+      const personal = document.querySelector('#scopeSwitcher [data-scope="personal"]');
+      personal.click();
+      personal.focus();
+    });
     document.getElementById("scopeSwitcher").addEventListener("click", (e) => {
       const btn = e.target.closest(".scope-btn");
       if (!btn) return;
       activeScope = btn.dataset.scope;
+      document.getElementById("csvTargetAccount").value = "";
       localStorage.setItem("koffers_scope", activeScope);
       renderAll();
     });
@@ -1751,14 +2515,17 @@
       const bank = document.getElementById("aBank").value.trim();
       const name = document.getElementById("aName").value.trim() || "Account";
       const type = document.getElementById("aType").value;
-      const balance = Number(document.getElementById("aBalance").value) || 0;
+      const balance = document.getElementById("aBalance").valueAsNumber;
       const ownership = document.getElementById("aOwnership").value === "shared" ? "shared" : "personal";
       const sharePct = ownership === "shared" ? Math.min(100, Math.max(1, Number(document.getElementById("aSharePct").value) || 50)) : 100;
       const sharedWith = ownership === "shared" ? document.getElementById("aSharedWith").value.trim() : "";
       const ibanInput = document.getElementById("aIban").value.trim();
       const parsedRawIban = normalizeIban(ibanInput);
       const maskedIban = parsedRawIban ? maskIbanDisplay(parsedRawIban) : ibanInput;
-      if (!bank) { showToast("Please enter a bank name."); return; }
+      document.getElementById("aBank").value = bank;
+      for (const id of ["aBank", "aBalance", "aSharePct"]) {
+        if (!document.getElementById(id).reportValidity()) return;
+      }
 
       if (editingAccountId) {
         const acct = state.accounts.find((a) => a.id === editingAccountId);
@@ -1775,25 +2542,13 @@
           }
         }
       } else {
-        state.accounts.push({
-          id: `acc-${Date.now()}`,
-          bank,
-          name,
-          customName: true,
-          type,
-          balance,
-          ownership,
-          sharePct,
-          sharedWith,
-          iban: maskedIban,
-          rawIban: parsedRawIban,
-          connected: true
-        });
+        addAccount({ bank, name, type, balance, ownership, sharePct, sharedWith, iban: maskedIban, rawIban: parsedRawIban });
       }
       detectOwnAccountTransfers();
       saveState();
       document.getElementById("accountModal").close();
       renderAll();
+      if (!editingAccountId) document.getElementById("csvTargetAccount").value = state.accounts[state.accounts.length - 1].id;
       showToast(editingAccountId ? "Account updated." : "Account added.");
     });
 
@@ -1815,11 +2570,54 @@
     });
 
     // CSV & Banks
-    document.getElementById("csvFileInput").addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
+    document.getElementById("bankAccounts").addEventListener("click", event => {
+      const button = event.target.closest("[data-edit-acct]");
+      if (!button) return;
+      const account = state.accounts.find(a => a.id === button.dataset.editAcct);
+      if (account) openAccountModal(account);
+    });
+    let review = null;
+    const fileInput = document.getElementById("csvFileInput");
+    const choose = document.getElementById("chooseCsv");
+    const status = document.getElementById("csvStatus");
+    const dialog = document.getElementById("csvReview");
+    const target = document.getElementById("csvTargetAccount");
+    choose.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files?.[0];
       if (!file) return;
-      importCsvText(await file.text(), file.name);
-      e.target.value = "";
+      fileInput.value = "";
+      const accountId = target.value;
+      choose.disabled = target.disabled = true;
+      status.textContent = "Reading statement…";
+      try {
+        const text = await file.text();
+        if (target.value !== accountId) {
+          status.textContent = "Destination changed. Choose the file again.";
+          return;
+        }
+        review = prepareCsv(text, file.name, accountId);
+        if (!review) {
+          status.textContent = "No readable rows. Check the header and CSV format.";
+          return;
+        }
+        status.textContent = "";
+        displayCsvPreview(review, target.options[target.selectedIndex].textContent);
+      } catch {
+        review = null;
+        status.textContent = "Could not read the file. Try a UTF-8 CSV export.";
+      } finally {
+        choose.disabled = target.disabled = false;
+      }
+    });
+    dialog.addEventListener("close", () => { review = null; choose.focus(); });
+    document.getElementById("confirmCsv").addEventListener("click", () => {
+      const count = review?.pending.length;
+      const imported = commitCsv(review);
+      dialog.close();
+      status.textContent = imported
+        ? `Added ${count} ${count === 1 ? "transaction" : "transactions"}. Review in Activity.`
+        : "Your data changed. Choose the file again to refresh the preview.";
     });
 
     document.getElementById("bankSearch").addEventListener("input", renderBanks);
@@ -1827,6 +2625,10 @@
     document.getElementById("bankDirectory").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-connect-bank]");
       if (!btn) return;
+      if (btn.dataset.manual === "true") {
+        openAccountModal({ id: null, bank: btn.dataset.bankLabel, name: "", type: "Checking", balance: 0 });
+        return;
+      }
       selectedBank = { aspsp: btn.dataset.connectBank, label: btn.dataset.bankLabel };
       document.getElementById("bankModalTitle").textContent = `Connect ${selectedBank.label}`;
       document.getElementById("bankModalDesc").textContent = edgeStatus.enableBankingEnabled
@@ -1848,7 +2650,7 @@
         if (data.url) { window.location.href = data.url; return; }
         showToast(data.error || "Could not start PSD2 auth.");
       } else {
-        openAccountModal({ id: null, bank: selectedBank.label, name: "Student Account", type: "Checking", balance: 0, iban: "" });
+        openAccountModal({ id: null, bank: selectedBank.label, name: "Everyday", type: "Checking", balance: 0, iban: "" });
         editingAccountId = null;
       }
     });
@@ -1875,26 +2677,172 @@
 
     document.getElementById("btnResetVault").addEventListener("click", resetVault);
 
-    // Student Budget & Hours inputs
+    document.getElementById("editProfile").addEventListener("click", () => {
+      document.getElementById("profileSettings").open = true;
+      document.getElementById("bStudies").focus();
+      document.getElementById("profileSettings").scrollIntoView({ block: "start" });
+    });
+    for (const [id, key] of [["bStudies", "studies"], ["bTrack", "tracking"]]) {
+      document.getElementById(id).addEventListener("change", event => {
+        state.budget[key] = event.target.value;
+        if (state.budget.studies === "notStudying") state.budget.tracking = "off";
+        saveState();
+        renderBudget();
+        renderOverview();
+      });
+    }
     const budgetFieldMap = {
+      bSalary: "salary",
+      bIndependent: "independent",
+      bStudentHours: "studentHours",
       bHourlyRate: "hourlyRate",
       bHoursMonth: "hoursMonth",
       bFixedSupport: "fixedSupport",
       bSurvivalBaseline: "survivalBaseline",
       bSweepBuffer: "sweepBufferPct",
       bSweepInvest: "sweepInvestPct",
+      bSweepAside: "sweepAsidePct",
       bBufferBalance: "bufferBalance",
       bTargetRunwayMonths: "targetRunwayMonths",
       bHoursYtdPrior: "hoursYtdPrior",
       bHoursQuota: "hoursQuota"
     };
     Object.entries(budgetFieldMap).forEach(([elId, key]) => {
-      document.getElementById(elId).addEventListener("input", () => {
-        state.budget[key] = Number(document.getElementById(elId).value) || 0;
+      const field = document.getElementById(elId);
+      field.addEventListener("blur", () => {
+        if (field.validity.badInput || field.validity.rangeUnderflow || field.validity.rangeOverflow) {
+          field.value = state.budget[key];
+          showToast("Outside the allowed range. Previous value restored.");
+        }
+      });
+      field.addEventListener("input", () => {
+        if (field.validity.badInput || field.validity.rangeUnderflow || field.validity.rangeOverflow) return;
+        state.budget[key] = Number(field.value) || 0;
         saveState();
         renderBudget();
         renderOverview();
       });
+    });
+
+    document.getElementById("incomeReliability").addEventListener("change", event => {
+      const key = event.target.dataset.variable;
+      if (!key) return;
+      state.budget.variableSources = { ...state.budget.variableSources, [key]: event.target.checked };
+      saveState();
+      renderScenario();
+    });
+    document.getElementById("variableShare").addEventListener("input", () => renderScenario());
+    document.getElementById("planForm").addEventListener("input", event => {
+      if (event.target.name === "planKind") planKind = event.target.value;
+      renderPlans();
+    });
+    for (const [id, key] of [["goalName", "name"], ["goalTarget", "target"], ["goalSaved", "saved"]]) {
+      const field = document.getElementById(id);
+      field.addEventListener("input", () => {
+        if (!field.validity.valid) return;
+        state.budget.goal[key] = key === "name" ? field.value : Number(field.value) || 0;
+        saveState();
+        renderPlans();
+      });
+      field.addEventListener("blur", () => {
+        if (!field.validity.valid) showToast("Outside the allowed range. Previous value restored.");
+        field.value = state.budget.goal[key];
+      });
+    }
+    document.getElementById("planForm").addEventListener("submit", event => event.preventDefault());
+    const planDialog = document.getElementById("planReview");
+    let pendingPlan = null;
+    document.getElementById("reviewPlan").addEventListener("click", () => {
+      const change = activeScope === "personal" && planChange(planKind, Number(document.getElementById("planMonthly").value));
+      if (!change) { renderPlans(); return; }
+      pendingPlan = { shares: change.shares, revision: editNumber, snapshot: state };
+      document.getElementById("planChanges").innerHTML = [["Reserve", "toBuffer"], ["Investing", "toInvest"],
+        ["Set aside", "toAside"], ["Flexible", "toFun"]].filter(([, key]) => change.before[key] || change.after[key])
+        .map(([label, key]) => `<div class="history-window"><span>${label}</span><strong>${
+          change.before[key] === change.after[key] ? `${fmtEUR(change.after[key])} · unchanged`
+            : `${fmtEUR(change.before[key])} → ${fmtEUR(change.after[key])}`}</strong></div>`).join("");
+      planDialog.showModal();
+    });
+    planDialog.addEventListener("close", () => { pendingPlan = null; });
+    document.getElementById("applyPlan").addEventListener("click", () => {
+      const item = pendingPlan;
+      planDialog.close();
+      if (!item || activeScope !== "personal" || item.snapshot !== state || item.revision !== editNumber) {
+        renderPlans();
+        showToast("Your data changed. Review the plan again.");
+        return;
+      }
+      Object.assign(state.budget, item.shares);
+      // Prevent the same amount from being moved twice by accident.
+      document.getElementById("planMonthly").value = "0";
+      saveState();
+      renderAll();
+      showToast("Monthly plan updated. Adjust it any time in Budget.");
+    });
+    document.getElementById("plansPersonal").addEventListener("click", () => {
+      document.getElementById("showPersonal").click();
+    });
+    document.getElementById("reviewScenario").addEventListener("click", () => {
+      if (activeScope !== "personal" || !(state.budget.survivalBaseline > 0)) return;
+      const scenario = currentScenario();
+      if (!scenario.applicable) { renderScenario(); return; }
+      const changes = scenario.changes.map(r =>
+        r.category + " • " + (r.current ? fmtEUR(r.current / 100) : "No limit") + " → " + fmtEUR(r.proposed / 100));
+      if (!window.confirm(["Apply these personal limits until you change them?", ...changes,
+        "Your planned income, hours and savings will stay unchanged."].join("\n"))) return;
+      const overrides = state.budget.limitsByScope || {};
+      const personal = { ...overrides.personal };
+      for (const row of scenario.changes) personal[row.category] = row.proposed / 100;
+      state.budget.limitsByScope = { ...overrides, personal };
+      saveState();
+      renderBudget();
+      showToast("Personal spending limits updated.");
+    });
+
+    const limitDialog = document.getElementById("limitReview");
+    let pendingLimit = null;
+    document.getElementById("envelopesContainer").addEventListener("click", event => {
+      const button = event.target.closest("[data-proposal]");
+      if (!button) return;
+      const category = button.dataset.proposal;
+      const proposal = spendingHistory().suggestions.get(category);
+      if (!proposal || proposal.limit !== Number(button.dataset.amount)) {
+        renderBudget();
+        showToast("Your history changed. Review the updated figures.");
+        return;
+      }
+      const current = Number(limitsFor()[category]) || 0;
+      const names = { personal: "Personal", shared: "Shared", my_share: "My share", all: "All" };
+      pendingLimit = { category, amount: proposal.limit, scope: activeScope, revision: editNumber, snapshot: state };
+      document.getElementById("limitTitle").textContent = category;
+      document.getElementById("limitScope").textContent = "Monthly limit · " + names[activeScope];
+      document.getElementById("limitCurrent").textContent = current > 0 ? fmtEUR(current) : "No limit";
+      document.getElementById("limitSuggested").textContent = fmtEUR(proposal.limit);
+      document.getElementById("limitReason").textContent =
+        `Median spending in ${proposal.count} of the last 6 closed months, rounded up to the next euro. Months without spending are omitted. Missing statements can affect this estimate.`;
+      const monthFormat = new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
+      document.getElementById("limitEvidence").innerHTML = proposal.observations.map(({ month, cents }) =>
+        `<div><span>${monthFormat.format(new Date(month + "-01T00:00:00Z"))}</span><strong>${fmtEUR(cents / 100)}</strong></div>`
+      ).join("");
+      document.getElementById("applyLimit").disabled = current === proposal.limit;
+      document.getElementById("applyLimit").textContent = current === proposal.limit ? "Already set" : "Apply limit";
+      limitDialog.showModal();
+    });
+    limitDialog.addEventListener("close", () => { pendingLimit = null; });
+    document.getElementById("applyLimit").addEventListener("click", () => {
+      const item = pendingLimit;
+      limitDialog.close();
+      if (!item || item.scope !== activeScope || item.snapshot !== state || item.revision !== editNumber ||
+          spendingHistory().suggestions.get(item.category)?.limit !== item.amount) {
+        renderBudget();
+        showToast("Your data changed. Review the limit again.");
+        return;
+      }
+      setLimit(item.category, item.amount);
+      renderBudget();
+      const input = [...document.querySelectorAll("[data-env-cap]")].find(el => el.dataset.envCap === item.category);
+      input?.focus({ preventScroll: true });
+      showToast("Monthly limit updated for this view.");
     });
 
     // Editable Envelope Caps (updates progress bar in-place so typing never loses focus)
@@ -1902,12 +2850,14 @@
       const inp = e.target.closest("[data-env-cap]");
       if (!inp) return;
       const cat = inp.dataset.envCap;
-      const cap = Math.max(0, Number(inp.value) || 0);
-      state.budget.envelopes[cat] = cap;
-      saveState();
+      if (!inp.validity.valid) return;
+      const cap = Number(inp.value);
+      if (!setLimit(cat, cap)) return;
       const envRow = inp.closest(".envelope");
       const bar = envRow?.querySelector(".bar-fill");
       if (bar) {
+        bar.parentElement.hidden = cap <= 0;
+        renderScenario();
         const stats = getCurrentMonthStats();
         const spent = stats.byCat[cat] || 0;
         const { pacePct } = monthPace();
@@ -2028,7 +2978,10 @@
 
     document.getElementById("btnSaveHolding").addEventListener("click", () => {
       const ticker = document.getElementById("hTicker").value.trim().toUpperCase();
-      if (!ticker) return;
+      document.getElementById("hTicker").value = ticker;
+      for (const id of ["hTicker", "hShares", "hPrice", "hCost"]) {
+        if (!document.getElementById(id).reportValidity()) return;
+      }
       const payload = {
         ticker,
         name: ticker,
@@ -2073,10 +3026,117 @@
     document.getElementById("txCatFilter").addEventListener("change", renderTransactions);
     document.getElementById("txAcctFilter").addEventListener("change", renderTransactions);
     const expense = document.getElementById("expense");
+    document.getElementById("ovInsights").addEventListener("click", event => {
+      const button = event.target.closest("[data-idea]");
+      if (!button) return;
+      const idea = visibleIdeas[Number(button.dataset.idea)];
+      if (idea.target === "activity") {
+        openMonthlyRows(idea.category ? "spending" : "");
+        if (idea.category) {
+          document.getElementById("txCatFilter").value = idea.category;
+          renderTransactions();
+        }
+        return;
+      }
+      if (idea.kind === "variable") document.getElementById("variableShare").value = "50";
+      switchView("budget");
+      const section = document.getElementById(idea.target);
+      if (section.tagName === "DETAILS") section.open = true;
+      section.querySelector("summary, input, button")?.focus({ preventScroll: true });
+      section.scrollIntoView({ block: "start" });
+    });
+
+    const dialogIdeas = document.getElementById("ideaReview");
+    const goal = document.getElementById("ideaGoal");
+    const consent = document.getElementById("sendIdeas");
+    const answer = document.getElementById("ideaAnswer");
+    let reviewed, activeRequest;
+    function previewIdeas() {
+      answer.textContent = "";
+      document.getElementById("ideaPayload").textContent = JSON.stringify({
+        goal: goal.value, signals: ideaSignals(reviewed), consent: true
+      }, null, 2);
+    }
+    document.getElementById("askIdeas").addEventListener("click", () => {
+      reviewed = visibleIdeas;
+      previewIdeas();
+      dialogIdeas.showModal();
+    });
+    goal.addEventListener("change", previewIdeas);
+    dialogIdeas.addEventListener("close", () => activeRequest?.abort());
+    consent.addEventListener("click", async () => {
+      if (reviewed !== visibleIdeas) {
+        answer.textContent = "Your budget changed. Reopen this panel to review the new signals.";
+        return;
+      }
+      const request = new AbortController();
+      activeRequest = request;
+      const timer = setTimeout(() => request.abort(), 8000);
+      consent.disabled = goal.disabled = true;
+      answer.textContent = "Choosing a focus…";
+      try {
+        const response = await fetch("/api/budget-focus", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: document.getElementById("ideaPayload").textContent, signal: request.signal
+        });
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        const idea = reviewed.find(i => i.kind === result.kind && i.check);
+        if (request.signal.aborted || !idea || reviewed !== visibleIdeas || !["check", "next"].includes(result.lens)) throw new Error();
+        answer.textContent = idea.title + " — " + idea[result.lens];
+      } catch {
+        if (dialogIdeas.open) {
+          const first = visibleIdeas.find(i => i.check);
+          answer.textContent = first ? "Local priority — " + first.title + ". " + first.check : "No AI selection available.";
+        }
+      } finally {
+        clearTimeout(timer);
+        consent.disabled = goal.disabled = false;
+      }
+    });
+
+    const filterToggle = document.getElementById("txToggle");
+    filterToggle.addEventListener("click", () => {
+      filterToggle.setAttribute("aria-expanded", String(filterToggle.getAttribute("aria-expanded") !== "true"));
+    });
+    document.getElementById("txMonth").addEventListener("change", renderTransactions);
+    document.getElementById("txFlow").addEventListener("change", renderTransactions);
+    function resetLedgerFilters() {
+      for (const id of ["txSearch", "txMonth", "txFlow"]) document.getElementById(id).value = "";
+      for (const id of ["txCatFilter", "txAcctFilter"]) document.getElementById(id).value = "ALL";
+      filterToggle.setAttribute("aria-expanded", "false");
+    }
+    function openMonthlyRows(flow) {
+      resetLedgerFilters();
+      document.getElementById("txFlow").value = flow;
+      const month = document.getElementById("txMonth");
+      const current = belgianDate().slice(0, 7);
+      // The dashboard can stay open across a month boundary.
+      if (![...month.options].some(option => option.value === current)) month.add(new Option(current, current));
+      month.value = current;
+      switchView("transactions");
+    }
+    document.getElementById("incomeLink").addEventListener("click", () => {
+      if (monthlyPlan().totalIncome > getCurrentMonthStats().income) {
+        document.querySelector(".budget-settings").open = true;
+        switchView("budget");
+      }
+      else openMonthlyRows("income");
+    });
+    document.getElementById("spendingLink").addEventListener("click", () => openMonthlyRows("spending"));
+    document.getElementById("excludedRow").addEventListener("click", () => openMonthlyRows("excluded"));
+    document.getElementById("txClear").addEventListener("click", () => {
+      resetLedgerFilters();
+      renderTransactions();
+      document.getElementById("txSearch").focus();
+    });
     const amountInput = document.getElementById("tAmount");
     const merchantInput = document.getElementById("tMerchant");
     function defaultCategory() {
-      document.getElementById("tCategory").value = expense.checked ? "Shopping" : "Student Paycheck";
+      document.getElementById("merchantLabel").textContent = expense.checked ? "Merchant" : "Received from";
+      merchantInput.placeholder = expense.checked ? "e.g. Colruyt" : "e.g. Employer";
+      document.getElementById("btnSaveTx").textContent = expense.checked ? "Add expense" : "Add income";
+      document.getElementById("tCategory").value = expense.checked ? "Shopping" : "Income";
     }
     function newTransaction() {
       populateAccountSelects();
@@ -2093,7 +3153,8 @@
     expense.addEventListener("change", defaultCategory);
     document.getElementById("income").addEventListener("change", defaultCategory);
     document.getElementById("quickTx").addEventListener("click", newTransaction);
-    document.getElementById("btnSaveTx").addEventListener("click", () => {
+    document.getElementById("txForm").addEventListener("submit", event => {
+      event.preventDefault();
       const merchant = merchantInput.value.trim();
       merchantInput.value = merchant;
       if (!amountInput.reportValidity() || !merchantInput.reportValidity() ||
@@ -2175,6 +3236,6 @@
     populateSelects();
     bindEvents();
     renderAll();
-    checkEdgeStatus();
+    void checkEdgeStatus().then(() => { if (guideNeeded()) openGuide(); });
   });
 })();

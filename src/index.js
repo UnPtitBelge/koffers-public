@@ -1,3 +1,4 @@
+import { prioritizeIdeas } from "./budgetFocus.js";
 import {
   applySecurityHeaders,
   checkSameOrigin,
@@ -77,6 +78,14 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
         region: request.cf?.country || "BE",
         timestamp: new Date().toISOString()
       });
+    }
+
+    if (url.pathname === "/api/budget-focus") {
+      if (request.method !== "POST") return jsonResponse({ error: "POST required" }, 405);
+      if (preview || !env.AI || auth.mode !== "cf-access") {
+        return jsonResponse({ error: "AI focus unavailable" }, 403);
+      }
+      return prioritizeIdeas(request, env.AI);
     }
 
     // Intelligent Merchant / Brand / Market Categorization API

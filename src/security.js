@@ -12,7 +12,7 @@ let jwksCache = { url: null, keys: null, fetchedAt: 0 };
 export const SECURITY_HEADERS = {
   "Content-Security-Policy": [
     "default-src 'self'",
-    "script-src 'self' https://cdn.jsdelivr.net",
+    "script-src 'self'",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' data:",
@@ -41,6 +41,9 @@ export function applySecurityHeaders(response, { isApi = false } = {}) {
   if (isApi) {
     headers.set("Cache-Control", "no-store, no-cache, must-revalidate, private");
     headers.set("Pragma", "no-cache");
+  } else {
+    // Revalidate the page and its assets together after a Worker deployment.
+    headers.set("Cache-Control", "private, no-cache, must-revalidate");
   }
   return new Response(response.body, {
     status: response.status,

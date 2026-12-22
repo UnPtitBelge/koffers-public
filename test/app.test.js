@@ -27,8 +27,8 @@ function app(fetch = async () => ({ ok: false }), saved = null) {
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
       get dirty() { return syncDirty; },
       get conflict() { return conflict; },
-      importCsvText, mergeEnableBankingPayload, getCurrentMonthStats, belgianDate,
-      detectOwnAccountTransfers, calcStudentWaterfall, runSmartCategorizeBatch,
+      budgetIdeas, ideaSignals, spendingHistory, limitsFor, setLimit, portfolioReturn, calcPortfolioTotal, ledgerRows, prepareCsv, commitCsv, mergeEnableBankingPayload, getCurrentMonthStats, belgianDate,
+      flexibleScenario, planOutlook, planChange, goalProgress, firstSteps, guideNeeded, applyGuideBudget, addAccount, studentHoursUsed, autoCategorize, detectOwnAccountTransfers, monthlyPlan, runSmartCategorizeBatch,
       logSnapshot, scopedHistory, saveState, reconcileVault, syncVaultToCloud, resetVault
     };
   })();`), context);
@@ -41,12 +41,12 @@ test("K02/K04/K05 quoted CSV, repeated purchases, account boundaries and invalid
     '29/02/2024,"Cafe, ""City""","-12,50",A\r\n'.repeat(2) +
     '29/02/2024,"Cafe, ""City""","-12,50",B\n' +
     '31/02/2024,Shop,-8,A\nbad,Shop,-4,B\n01/12/2026,Shop,9err,A';
-  a.importCsvText(csv);
-  a.importCsvText(csv);
+  a.commitCsv(a.prepareCsv(csv));
+  a.commitCsv(a.prepareCsv(csv));
   assert.equal(a.state.transactions.length, 3);
   assert.equal(a.state.transactions[0].account, "B");
   assert.ok(a.state.transactions.every(t => t.amount === -12.5 && t.merchant === 'Cafe, "City"' && t.date === "2024-02-29"));
-  a.importCsvText('Datum;Omschrijving;Bedrag\n22/12/2026;"Line 1;\nLine 2";-1.234,56');
+  a.commitCsv(a.prepareCsv('Datum;Omschrijving;Bedrag\n22/12/2026;"Line 1;\nLine 2";-1.234,56'));
   assert.equal(a.state.transactions[0].amount, -1234.56);
 });
 
@@ -86,7 +86,7 @@ test("K11 sweeps stay nonnegative and conserve cents", () => {
   for (const pct of [0, 25, 45, 50, 100]) {
     for (let cents = 1; cents <= 200; cents++) {
       Object.assign(a.state.budget, { fixedSupport: cents / 100, sweepBufferPct: pct, sweepInvestPct: 50 });
-      const { toBuffer, toInvest, toFun } = a.calcStudentWaterfall();
+      const { toBuffer, toInvest, toFun } = a.monthlyPlan();
       assert.ok(Math.min(toBuffer, toInvest, toFun) >= 0);
       assert.equal(Math.round((toBuffer + toInvest + toFun) * 100), cents);
     }
@@ -172,6 +172,7 @@ test("K06 real ledger click changes both the rendered row and the dashboard", ()
   for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) {
     elements[id] = {
       style: {}, value: "", options: [], handlers: {}, setAttribute() {},
+      dataset: {}, classList: { toggle() {} }, add(option) { this.options.push(option); },
       addEventListener(event, fn) { this.handlers[event] = fn; }
     };
   }
@@ -179,6 +180,7 @@ test("K06 real ledger click changes both the rendered row and the dashboard", ()
   const date = app().belgianDate();
   const tx = { id: "x", merchant: "Test", date, amount: -50, category: "Internal Transfer", isTransfer: true };
   vm.runInNewContext(source, {
+    Option: class { constructor(text, value) { Object.assign(this, { text, value }); } },
     document: {
       getElementById: id => elements[id], querySelectorAll: () => [],
       addEventListener(name, fn) { if (name === "DOMContentLoaded") start = fn; }
@@ -215,4 +217,483 @@ test("K07 correcting the payer on a legacy PSD2 row does not double income", () 
   assert.equal(a.state.transactions.length, 1);
   assert.equal(a.state.transactions[0].merchant, "Parent");
   assert.equal(a.state.transactions[0].category, "Allowance / Support");
+});
+
+test("Activity combines month, search, account and category without reordering saved data", () => {
+  const a = app();
+  const rows = [
+    { date: "2026-06-02", merchant: "Market", accountId: "a", category: "Groceries" },
+    { date: "2025-06-02", merchant: "Market", accountId: "a", category: "Groceries" },
+    { date: "2026-06-03", merchant: "Market", accountId: "b", category: "Groceries" },
+    { date: "2026-06-04", merchant: "Market", accountId: "a", category: "Shopping" },
+    { date: "2026-06-05", merchant: "Bakery", accountId: "a", category: "Groceries" }
+  ];
+  const filters = { month: "2026-06", q: "mark", cat: "Groceries", acctF: "ID:a" };
+  assert.deepEqual(a.ledgerRows(rows, filters), [rows[0]]);
+  assert.equal(a.ledgerRows(rows, { ...filters, month: "2026-07" }).length, 0);
+  assert.equal(a.ledgerRows(rows, { cat: "ALL", acctF: "ALL" })[0], rows[4]);
+  assert.equal(rows[0].date, "2026-06-02");
+});
+
+test("Portfolio distinguishes return on cost from an estimated calendar-year return", () => {
+  const { portfolioReturn } = app();
+  const fallback = portfolioReturn(120, 100, {});
+  assert.equal(fallback.label, "Return on cost");
+  assert.equal(fallback.percent, 20);
+  assert.equal(portfolioReturn(120, 0, {}).percent, null);
+  const ytd = portfolioReturn(151, 100, { ytdStartValue: 100, ytdNetContributions: 40 });
+  assert.equal(ytd.label, "Estimated YTD return");
+  assert.equal(ytd.percent, 100 * 11 / 120);
+});
+
+test("Shared accounts exclude personal positions without deleting holdings", () => {
+  const a = app();
+  a.state.holdings.push({ shares: 1.5, price: 20 });
+  a.setScope("shared");
+  assert.equal(a.calcPortfolioTotal(), 0);
+  a.setScope("personal");
+  assert.equal(a.calcPortfolioTotal(), 30);
+});
+
+test("CSV review never writes or categorizes remotely until confirmed and rejects stale previews", () => {
+  const a = app();
+  const csv = readFileSync(new URL("../samples/belgian-bank-sample.csv", import.meta.url), "utf8");
+  const review = a.prepareCsv(csv + "\nbad;Test;Demo;NaN");
+  assert.equal(review.pending.length, 3);
+  assert.equal(review.invalid, 1);
+  assert.equal(a.state.transactions.length, 0);
+  assert.equal(a.saved(), null);
+  assert.equal(a.dirty, false);
+  assert.equal(a.commitCsv(review), true);
+  assert.equal(a.commitCsv(review), false);
+  const duplicate = a.prepareCsv(csv);
+  assert.equal(duplicate.skipped, 3);
+  assert.equal(a.commitCsv(duplicate), false);
+  const more = a.prepareCsv(csv.replace("850,00", "860,00"));
+  a.saveState();
+  assert.equal(a.commitCsv(more), false);
+  assert.equal(a.state.transactions.length, 3);
+});
+
+test("CSV destination is explicit and preview cannot update existing counterparties", () => {
+  const a = app();
+  a.state.accounts.push({ id: "joint", bank: "Demo", name: "Home", ownership: "shared", balance: 100 });
+  const csv = "Date;Merchant;Amount;Counterparty IBAN\n01/06/2026;Cafe;-5;";
+  assert.equal(a.prepareCsv(csv, "sample", "missing"), null);
+  assert.ok(a.commitCsv(a.prepareCsv(csv, "sample", "joint")));
+  const tx = a.state.transactions[0];
+  assert.equal(tx.ownership, "shared");
+  assert.equal(tx.accountId, "joint");
+  assert.equal(a.prepareCsv(csv + "BE68539007547034", "sample", "joint").skipped, 1);
+  assert.equal(tx.counterpartyIban, "");
+  assert.equal(a.state.accounts[0].balance, 100);
+});
+
+test("Dashboard shortcuts match monthly income, spending and excluded rows", () => {
+  const a = app();
+  const date = a.belgianDate();
+  const rows = [
+    { date, amount: 900 },
+    { date, amount: -23 },
+    { date, amount: 10, isTransfer: true },
+    { date, amount: -12, category: "Internal Transfer" },
+    { date: "2001-01-01", amount: -18 }
+  ];
+  a.state.transactions.push(...rows);
+  const stats = a.getCurrentMonthStats();
+  const sum = flow => a.ledgerRows(rows, { month: date.slice(0, 7), flow })
+    .reduce((n, row) => n + Math.abs(row.amount), 0);
+  assert.equal(sum("income"), stats.income);
+  assert.equal(sum("spending"), stats.spend);
+  assert.equal(sum("excluded"), stats.excluded);
+});
+
+test("Adaptive limits ignore open months, outliers, excluded transfers and unrelated views", () => {
+  const a = app();
+  const add = (date, amount, extra = {}) => a.state.transactions.push({
+    date, amount, merchant: "Market", category: "Groceries", ownership: "personal", ...extra
+  });
+  const read = () => a.spendingHistory("2026-02-20").suggestions.get("Groceries");
+  add("2025-11-02", -39);
+  add("2025-12-01", -42.20);
+  add("2026-02-01", -900);
+  add("2026-01-03", -1200, { isTransfer: true });
+  add("2026-01-02", -300, { ownership: "shared" });
+  add("2025-07-12", -300);
+  assert.equal(read(), undefined);
+  add("2026-01-02", -310);
+  assert.equal(read().limit, 43);
+  add("2025-10-12", -40);
+  assert.equal(read().limit, 42);
+  assert.equal(read().count, 4);
+  assert.equal(a.spendingHistory("2026-05-15").suggestions.size, 0);
+  assert.equal(a.dirty, false);
+  assert.equal(a.saved(), null);
+});
+
+test("History uses inclusive day windows, excludes future entries and weights a shared charge", () => {
+  const a = app();
+  a.state.accounts.push({ id: "s", ownership: "shared", sharePct: 25 });
+  for (const date of ["2026-01-31", "2026-01-02", "2026-01-01", "2026-02-01", "2025-01-31"]) {
+    a.state.transactions.push({ date, merchant: "Store", amount: -12, accountId: "s" });
+  }
+  a.state.transactions.push({ date: "2026-01-31", amount: 10, accountId: "s" });
+  const history = scope => a.spendingHistory("2026-01-31", scope).windows;
+  assert.equal(history("personal")[0].spent, 0);
+  assert.equal(history("my_share")[0].spent, 600);
+  assert.equal(history("my_share")[0].income, 250);
+  assert.equal(history("shared")[0].spent, 2400);
+  assert.equal(history("all")[1].spent, 3600);
+  assert.equal(history("all")[2].spent, 3600);
+});
+
+test("Recurring hints require three consecutive months with one matching debit per account", () => {
+  const a = app();
+  const add = (month, accountId) => a.state.transactions.push({
+    date: "2026-" + month + "-08", merchant: "Example", amount: -12.50, accountId, category: "Subscriptions"
+  });
+  const read = () => a.spendingHistory("2026-05-01").recurring;
+  add("02", "a"); add("03", "a"); add("04", "b");
+  assert.equal(read().length, 0);
+  add("04", "a");
+  assert.equal(read()[0].cents, 1250);
+  add("04", "a");
+  assert.equal(read().length, 0);
+});
+
+test("Scoped limits persist over legacy defaults, including explicit zero", () => {
+  const a = app();
+  a.state.budget.envelopes.Groceries = 80;
+  assert.equal(a.setLimit("Groceries", -1), false);
+  assert.equal(a.setLimit("Groceries", 0, "shared"), true);
+  assert.equal(a.setLimit("Groceries", 95), true);
+  const reopened = app(undefined, a.saved());
+  assert.equal(reopened.limitsFor("shared").Groceries, 0);
+  assert.equal(reopened.limitsFor("personal").Groceries, 95);
+  assert.equal(reopened.limitsFor("my_share").Groceries, 80);
+  assert.equal(reopened.limitsFor("all").Groceries, 80);
+});
+
+test("Mixed employment uses independent income sources and only selected student hours", () => {
+  const a = app();
+  const b = a.state.budget;
+  assert.equal(a.studentHoursUsed(b), null);
+  Object.assign(b, { studies: "studying", tracking: "separate", studentHours: 9, hoursYtdPrior: 22,
+    hourlyRate: 15.23, hoursMonth: 14.75, salary: 1200, independent: 175.15, fixedSupport: 100 });
+  a.state.transactions.push({ date: a.belgianDate(), amount: 1200, category: "Salary" });
+  assert.equal(a.monthlyPlan().totalIncome, 1699.79);
+  assert.equal(a.studentHoursUsed(b), 31);
+  b.tracking = "hourly";
+  assert.equal(a.studentHoursUsed(b), 36.75);
+  b.studies = "notStudying";
+  assert.equal(a.studentHoursUsed(b), null);
+  assert.equal(a.monthlyPlan().totalIncome, 1699.79);
+  a.saveState();
+  const reopened = app(undefined, a.saved());
+  assert.equal(reopened.monthlyPlan().totalIncome, 1699.79);
+  assert.equal(reopened.studentHoursUsed(reopened.state.budget), null);
+});
+
+test("Existing hourly budgets retain their tracker and income without inferring studies", () => {
+  const a = app(undefined, JSON.stringify({ version: 2, budget: {
+    hourlyRate: 15, hoursMonth: 60, hoursYtdPrior: 100, fixedSupport: 300
+  } }));
+  assert.equal(a.state.budget.studies, "unspecified");
+  assert.equal(a.studentHoursUsed(a.state.budget), 160);
+  assert.equal(a.monthlyPlan().totalIncome, 1200);
+  assert.equal(a.autoCategorize("Unknown payment", 50), "Income");
+});
+
+test("Incoming payments distinguish salary, student pay, support and unknown income", async () => {
+  const { classifyMerchantIntelligent } = await import("../src/categorizer.js");
+  for (const [merchant, expected] of [["Payroll", "Salary"], ["Jobstudent salaris", "Student Paycheck"],
+    ["Famiris", "Allowance / Support"], ["Unknown payment", "Income"]]) {
+    const result = await classifyMerchantIntelligent({ merchant, amount: 50 }, {}, [], { allowExternal: false });
+    assert.equal(result.category, expected);
+  }
+});
+
+test("Lean month protects planned allocations and keeps the original profile untouched", () => {
+  const a = app();
+  Object.assign(a.state.budget, { salary: 800, hourlyRate: 10, hoursMonth: 40, survivalBaseline: 800 });
+  const plan = a.monthlyPlan();
+  const stats = { spend: 845, discretionarySpend: 25, byCat: { Shopping: 25 } };
+  const caps = { Shopping: 100, Groceries: 200 };
+  const run = percent => a.flexibleScenario(plan, { suggestions: new Map() }, stats, caps, { hourlyRate: true }, percent);
+  assert.equal(run(100).protectedCents, 30000);
+  assert.equal(run(100).essential, 82000);
+  assert.equal(run(100).balance, 5500);
+  assert.equal(run(100).rows.length, 1);
+  assert.equal(run(100).rows[0].proposed, 8000);
+  assert.equal(run(50).income, 100000);
+  assert.equal(run(50).balance, -14500);
+  assert.equal(run(50).applicable, false);
+  assert.equal(run(0).income, 80000);
+  assert.equal(a.monthlyPlan().totalIncome, 1200);
+  assert.equal(a.dirty, false);
+});
+
+test("Combined flexible room respects cent rounding, overspent caps and uncapped purchases", () => {
+  const a = app();
+  const history = { suggestions: new Map([["Subscriptions", { limit: 50 }]]) };
+  const stats = { spend: 50, discretionarySpend: 50, byCat: { Shopping: 20, Travel: 30 } };
+  const caps = { Shopping: 10, Subscriptions: 0, "Dining & Cafés": 50 };
+  for (let room = 0; room < 150; room++) {
+    const plan = { totalIncome: 50 + room / 100, baseline: 0, toBuffer: 0, toInvest: 0, sources: [] };
+    const result = a.flexibleScenario(plan, history, stats, caps, {}, 100);
+    assert.equal(result.rows[0].proposed, 1000);
+    assert.equal(result.rows.reduce((sum, r) => sum + Math.max(0, r.proposed - r.used), 0), room);
+    assert.equal(result.applicable, room >= 2);
+    assert.ok(result.rows.every(r => r.proposed <= r.ceiling));
+  }
+});
+
+test("A mixed profile scales only the sources explicitly marked as variable", () => {
+  const a = app();
+  Object.assign(a.state.budget, { salary: 1000, independent: 300, hourlyRate: 12, hoursMonth: 20,
+    fixedSupport: 50, variableSources: { independent: true, hourlyRate: true }, studies: "studying" });
+  a.saveState();
+  const b = app(undefined, a.saved());
+  const run = () => b.flexibleScenario(b.monthlyPlan(), b.spendingHistory(), b.getCurrentMonthStats(), b.limitsFor(),
+    b.state.budget.variableSources, 50);
+  assert.equal(run().income, 132000);
+  b.state.budget.studies = "notStudying";
+  assert.equal(run().income, 132000);
+  assert.equal(run().variableCents, 54000);
+});
+
+test("Priorities preserve essentials, deduplicate limit breaches and keep raw data local", () => {
+  const a = app();
+  Object.assign(a.state.budget, { salary: 600, survivalBaseline: 800, tracking: "hourly", hoursMonth: 600 });
+  const stats = { spend: 450, discretionarySpend: 450, byCat: { Shopping: 150, Subscriptions: 300 } };
+  const history = { recurring: [{ merchant: "Private shop", cents: 1100 }], suggestions: new Map() };
+  Object.assign(a.state.budget.envelopes, { Shopping: 100, Subscriptions: 200 });
+  const ideas = a.budgetIdeas(a.monthlyPlan(), stats, history);
+  assert.equal(ideas.length, 3);
+  assert.equal(ideas[0].kind, "shortfall");
+  assert.equal(ideas.filter(i => i.kind === "limit").length, 1);
+  assert.equal(ideas.find(i => i.kind === "limit").category, "Subscriptions");
+  assert.doesNotMatch(JSON.stringify(a.ideaSignals(ideas)), /[0-9]|Private|Subscriptions|Shopping/);
+  const shared = a.budgetIdeas(a.monthlyPlan(), stats, history, "shared");
+  assert.ok(shared.every(i => !["shortfall", "hours", "reserve"].includes(i.kind)));
+});
+
+test("Repeat payments stop triggering an unmatched reminder after a matching debit", () => {
+  const a = app();
+  const add = month => a.state.transactions.push({ date: "2026-" + month + "-04", amount: -12,
+    merchant: "Music", accountId: "a", category: "Subscriptions" });
+  ["01","02","03"].forEach(add);
+  const unmatched = () => a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(),
+    a.spendingHistory("2026-04-15")).some(i => i.kind === "recurring");
+  assert.equal(unmatched(), true);
+  add("04");
+  assert.equal(unmatched(), false);
+});
+
+test("A lower variable income is an explicit scenario, never an edit to the plan", () => {
+  const a = app();
+  Object.assign(a.state.budget, { salary: 800, hoursMonth: 40, hourlyRate: 10,
+    variableSources: { hourlyRate: true }, survivalBaseline: 800, bufferBalance: 2400 });
+  const ideas = a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(), a.spendingHistory());
+  assert.equal(ideas[0].kind, "variable");
+  assert.equal(ideas[0].impact, 100);
+  assert.equal(a.state.budget.hoursMonth, 40);
+  assert.equal(a.dirty, false);
+});
+
+function planningApp(extra) {
+  const a = app();
+  // €800 + 40 h at €10 less €800 essentials leaves €400: 180 reserve, 120 investing, 100 flexible.
+  Object.assign(a.state.budget, { salary: 800, hourlyRate: 10, hoursMonth: 40, survivalBaseline: 800,
+    bufferBalance: 500, ...extra });
+  a.look = choice => a.planOutlook(a.monthlyPlan(), a.state.budget, choice);
+  a.at = (choice, month) => ({ ...a.look(choice).points.find(p => p.month === month) });
+  return a;
+}
+
+test("Current plan accumulates planned contributions over 3, 6 and 12 months without returns", () => {
+  const a = planningApp();
+  assert.deepEqual(a.at({ kind: "current" }, 3), { month: 3, reserve: 104000, invested: 36000, saved: 0, uncovered: 0 });
+  assert.equal(a.at({ kind: "current" }, 6).reserve, 158000);
+  assert.deepEqual(a.at({ kind: "current" }, 12), { month: 12, reserve: 266000, invested: 144000, saved: 0, uncovered: 0 });
+});
+
+test("Each strategy moves flexible money to its own destination", () => {
+  const a = planningApp();
+  assert.equal(a.at({ kind: "safety", monthly: 25 }, 12).reserve, 266000 + 30000);
+  assert.equal(a.at({ kind: "growth", monthly: 25 }, 12).invested, 144000 + 30000);
+  assert.equal(a.at({ kind: "economy", monthly: 25 }, 12).saved, 30000);
+  assert.equal(a.at({ kind: "goal", monthly: 25 }, 12).saved, 30000);
+  assert.equal(a.look({ kind: "growth", monthly: 25 }).flexible, 7500);
+});
+
+test("A plan cannot move more than the flexible budget", () => {
+  const a = planningApp();
+  const result = a.look({ kind: "safety", monthly: 1000 });
+  assert.equal(result.moved, 10000);
+  assert.equal(result.flexible, 0);
+  assert.equal(a.look({ kind: "safety", monthly: -50 }).moved, 0);
+});
+
+test("Exam hours reduce only the first simulated month and never touch the tracker", () => {
+  const a = planningApp({ studies: "studying", tracking: "hourly", hoursYtdPrior: 100 });
+  const exams = { kind: "exams", hours: 20 };
+  assert.equal(a.look(exams).loss, 20000);
+  for (const month of [3, 6, 12]) {
+    assert.equal(a.at({ kind: "current" }, month).reserve - a.at(exams, month).reserve, 20000);
+  }
+  assert.equal(a.look({ kind: "exams", hours: 90 }).loss, 40000);
+  assert.equal(a.studentHoursUsed(a.state.budget), 140);
+  assert.equal(a.state.budget.hoursMonth, 40);
+  assert.equal(a.dirty, false);
+});
+
+test("An empty reserve reports the uncovered gap instead of going negative", () => {
+  const a = planningApp({ bufferBalance: 0 });
+  const point = a.at({ kind: "exams", hours: 40 }, 3);
+  // Month 1: 180 deposit less 400 lost pay leaves 220 uncovered.
+  assert.equal(point.uncovered, 22000);
+  assert.equal(point.reserve, 36000);
+  a.state.budget.survivalBaseline = 1300;
+  assert.deepEqual(a.at({ kind: "current" }, 3), { month: 3, reserve: 0, invested: 0, saved: 0, uncovered: 30000 });
+});
+
+test("The low estimate halves only sources marked variable and counts lost exam hours once", () => {
+  const a = planningApp({ variableSources: { hourlyRate: true }, bufferBalance: 5000 });
+  assert.equal(a.at({ kind: "current" }, 3).reserve - a.at({ kind: "current", retained: 50 }, 3).reserve, 60000);
+  const exams = { kind: "exams", hours: 20 };
+  // Month 1 keeps half of the remaining €200, months 2 and 3 half of €400.
+  assert.equal(a.at(exams, 3).reserve - a.at({ ...exams, retained: 50 }, 3).reserve, 50000);
+  a.state.budget.variableSources = {};
+  assert.equal(a.at({ kind: "current", retained: 50 }, 3).reserve, 554000);
+});
+
+test("Applying a plan moves only its own share and the budget then matches the simulation", () => {
+  for (const [kind, key] of [["safety", "toBuffer"], ["growth", "toInvest"], ["economy", "toAside"], ["goal", "toAside"]]) {
+    const a = planningApp();
+    const before = a.monthlyPlan(), simulated = a.look({ kind, monthly: 25 });
+    const change = a.planChange(kind, 25);
+    assert.equal(a.monthlyPlan().toFun, 100, "the preview changes nothing");
+    Object.assign(a.state.budget, change.shares);
+    const after = a.monthlyPlan();
+    assert.equal(Math.round((after[key] - before[key]) * 100), 2500);
+    assert.equal(after.toFun, 75);
+    assert.equal(after.toBuffer + after.toInvest + after.toAside + after.toFun, 400);
+    assert.deepEqual(a.at({ kind: "current" }, 12), { ...simulated.points[2] });
+  }
+});
+
+test("Plans without a monthly move cannot be applied", () => {
+  const a = planningApp();
+  assert.equal(a.planChange("exams", 25), null);
+  assert.equal(a.planChange("safety", 0), null);
+  a.state.budget.survivalBaseline = 1300;
+  assert.equal(a.planChange("safety", 25), null);
+});
+
+test("Applying more than the flexible budget stops at zero flexible money and keeps other shares", () => {
+  const a = planningApp({ sweepBufferPct: 80, sweepInvestPct: 15 });
+  Object.assign(a.state.budget, a.planChange("safety", 1000).shares);
+  assert.equal(a.monthlyPlan().toFun, 0);
+  assert.equal(a.monthlyPlan().toInvest, 60);
+  assert.equal(a.planChange("growth", 25), null);
+});
+
+test("Money set aside survives a reload and stays protected in a lean month", () => {
+  const a = planningApp({ sweepAsidePct: 10 });
+  a.saveState();
+  const b = app(undefined, a.saved());
+  assert.equal(b.monthlyPlan().toAside, 40);
+  assert.equal(b.monthlyPlan().toFun, 60);
+  const lean = b.flexibleScenario(b.monthlyPlan(), { suggestions: new Map() }, { spend: 0, discretionarySpend: 0, byCat: {} }, {}, {}, 100);
+  assert.equal(lean.protectedCents, 34000);
+});
+
+test("Applying a plan keeps the exact amount for uneven incomes", () => {
+  for (const salary of [829.2, 1234.56, 2999.99, 5417.33]) {
+    const a = planningApp({ salary, hourlyRate: 15.23 });
+    const before = a.monthlyPlan(), { after } = a.planChange("goal", 25);
+    assert.equal(after.toAside, 25);
+    assert.equal(after.toBuffer, before.toBuffer);
+    assert.equal(after.toInvest, before.toInvest);
+  }
+});
+
+test("Goal progress counts savings already made and the monthly amount set aside", () => {
+  const a = planningApp();
+  const progress = (goal, monthly) => ({ ...a.goalProgress(goal, monthly) });
+  assert.deepEqual(progress({ target: 500, saved: 120.5 }, 2500), { target: 50000, saved: 12050, left: 37950, percent: 24.1, months: 16 });
+  assert.equal(progress({ target: 500, saved: 0 }, 0).months, null);
+  assert.deepEqual(progress({ target: 500, saved: 600 }, 2500), { target: 50000, saved: 60000, left: 0, percent: 100, months: 0 });
+  assert.equal(progress({ target: 0, saved: 50 }, 2500).percent, 0);
+  assert.equal(progress(undefined, 2500).months, 0);
+});
+
+test("A saved goal survives a reload and older vaults get an empty goal", () => {
+  const a = planningApp();
+  Object.assign(a.state.budget.goal, { name: "Trip", target: 900, saved: 100 });
+  a.saveState();
+  assert.deepEqual({ ...app(undefined, a.saved()).state.budget.goal }, { name: "Trip", target: 900, saved: 100 });
+  const old = app(undefined, JSON.stringify({ version: 2, budget: { salary: 100, goal: { target: 50 } } }));
+  assert.deepEqual({ ...old.state.budget.goal }, { name: "", target: 50, saved: 0 });
+});
+
+test("The guide opens only for a confirmed empty vault", () => {
+  const a = app();
+  assert.equal(a.guideNeeded(), false, "cloud state is still unknown");
+  a.cloud(null);
+  assert.equal(a.guideNeeded(), false, "cloud vault not read yet");
+  a.cloud("r1");
+  assert.equal(a.guideNeeded(), true);
+  a.state.budget.salary = 100;
+  assert.equal(a.guideNeeded(), false);
+  a.state.budget.salary = 0;
+  a.state.guide = "hidden";
+  a.saveState();
+  const reopened = app(undefined, a.saved());
+  reopened.cloud("r1");
+  assert.equal(reopened.guideNeeded(), false, "skipping is remembered");
+});
+
+test("Existing vaults never see the first-launch guide", () => {
+  const used = app(undefined, JSON.stringify({ version: 2, transactions: [{ id: "x", date: "2026-01-01", amount: -5 }] }));
+  assert.equal(used.state.guide, "hidden");
+  const blank = app(undefined, JSON.stringify({ version: 2 }));
+  assert.equal(blank.state.guide, "new");
+});
+
+test("First steps follow what the user has actually set up", () => {
+  const a = app();
+  const done = () => a.firstSteps().map(s => s.done).join();
+  assert.equal(done(), "false,false,false,false");
+  Object.assign(a.state.budget, { salary: 1000, survivalBaseline: 800 });
+  assert.equal(done(), "true,false,false,false");
+  a.state.accounts.push({ id: "a" });
+  a.state.transactions.push({ id: "t" });
+  a.setLimit("Shopping", 50);
+  assert.equal(done(), "true,true,true,true");
+});
+
+test("Guide answers fill the budget, clear unticked income and keep other settings", () => {
+  const a = planningApp({ independent: 200 });
+  const b = a.applyGuideBudget(a.state.budget, { studies: "studying", trackHours: true, survivalBaseline: 700,
+    sources: { hourlyRate: true }, salary: 900, hourlyRate: 14, hoursMonth: 50, independent: 200, fixedSupport: 0 });
+  assert.equal(b.salary, 0);
+  assert.equal(b.independent, 0);
+  assert.equal(b.hourlyRate * b.hoursMonth, 700);
+  assert.equal(b.tracking, "hourly");
+  assert.equal(b.bufferBalance, 500);
+  assert.equal(a.state.budget.salary, 800, "nothing changes before saving");
+  const worker = a.applyGuideBudget(b, { studies: "notStudying", trackHours: true, sources: { salary: true }, salary: 2000, survivalBaseline: 700 });
+  assert.equal(worker.tracking, "off");
+  assert.equal(worker.hoursMonth, 0);
+});
+
+test("An account added from the guide is personal and selected for import", () => {
+  const a = app();
+  const account = a.addAccount({ bank: "KBC", name: "Everyday", type: "Checking", balance: 12.5 });
+  assert.equal(a.state.accounts.length, 1);
+  assert.equal(account.ownership, "personal");
+  assert.equal(account.sharePct, 100);
+  assert.ok(account.id);
 });
