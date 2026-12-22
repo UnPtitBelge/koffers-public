@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+const passphrase = "correct horse";
+
+function app() {
+  const messages = [];
+  let file = null;
+  const context = vm.createContext({
+    crypto, TextEncoder, TextDecoder, atob, btoa, Uint8Array,
+    Blob: class { constructor(parts) { file = parts.join(""); } },
+    URL: { createObjectURL: () => "blob:test" },
+    document: {
+      getElementById: id => id === "vaultPassphrase" ? { value: passphrase } : null,
+      createElement: () => ({ click() {} }), addEventListener() {}
+    },
+    window: { addEventListener() {}, confirm: () => true },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    setTimeout() {}, clearTimeout() {}
+  });
+  vm.runInContext(source.replace(/\}\)\(\);\s*$/, `
+    renderAll = () => {}; saveState = () => {};
+    showToast = msg => messages.push(msg);
+    globalThis.api = { get state() { return state; }, exportEncryptedBackup, importEncryptedBackup };
+    var messages = [];
+    globalThis.messages = messages;
+  })();`), context);
+  return {
+    get state() { return context.api.state; }, messages: context.messages,
+    save: async () => { await context.api.exportEncryptedBackup(); return file; },
+    restore: text => context.api.importEncryptedBackup({ text: async () => text })
+  };
+}
+
+const b64 = bytes => Buffer.from(bytes).toString("base64");
+async function derive(salt, iterations, usage) {
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations, hash: "SHA-256" },
+    material, { name: "AES-GCM", length: 256 }, false, [usage]);
+}
+
+test("new backups derive their key with 600,000 iterations", async () => {
+  const a = app();
+  a.state.budget.salary = 1234;
+  const saved = JSON.parse(await a.save());
+  assert.equal(saved.format, "koffers-aes256gcm-v3");
+  const bytes = text => Buffer.from(text, "base64");
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(saved.iv) },
+    await derive(bytes(saved.salt), 600000, "decrypt"), bytes(saved.ciphertext));
+  assert.equal(JSON.parse(new TextDecoder().decode(plain)).budget.salary, 1234);
+});
+
+test("backups made before the change can still be restored", async () => {
+  const a = app(), state = JSON.parse(JSON.stringify(a.state));
+  state.budget.salary = 987;
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv },
+    await derive(salt, 210000, "encrypt"), new TextEncoder().encode(JSON.stringify(state)));
+  await a.restore(JSON.stringify({ format: "koffers-aes256gcm-v2", salt: b64(salt), iv: b64(iv), ciphertext: b64(cipher) }));
+  assert.deepEqual([...a.messages], ["Encrypted backup restored."]);
+  assert.equal(a.state.budget.salary, 987);
+});
+
+test("a backup with years of transactions can be saved and restored", async () => {
+  const a = app();
+  for (let i = 0; i < 8000; i++) {
+    a.state.transactions.push({ id: "tx-" + i, date: "2026-12-01", merchant: "Café fictif " + i, amount: -4.5, category: "Dining & Cafés" });
+  }
+  const saved = await a.save(), b = app();
+  await b.restore(saved);
+  assert.equal(b.state.transactions.length, 8000);
+  assert.equal(b.state.transactions[7999].merchant, "Café fictif 7999");
+});
