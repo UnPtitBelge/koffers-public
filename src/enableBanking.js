@@ -121,6 +121,18 @@ export async function completeBankSession(env, code) {
   });
 }
 
+// Resolves only when Enable Banking confirms that the access is over, now or earlier.
+export async function closeBankSession(env, sessionId) {
+  try {
+    await ebFetch(env, `/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE", signal: AbortSignal.timeout(15000)
+    });
+  } catch (err) {
+    const over = ["CLOSED_SESSION", "EXPIRED_SESSION", "REVOKED_SESSION", "SESSION_DOES_NOT_EXIST"];
+    if (!over.includes(err.details?.error)) throw err;
+  }
+}
+
 export async function fetchAccountSnapshot(env, accountUid, dateFromIso) {
   const [balances, transactions] = await Promise.all([
     ebFetch(env, `/accounts/${encodeURIComponent(accountUid)}/balances`, { method: "GET" }),

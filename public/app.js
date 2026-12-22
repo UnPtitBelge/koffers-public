@@ -232,6 +232,7 @@
   const VAULT_FORMAT = "koffers-vault-v1";
   const VAULT_FLAG = "koffers_vault_encrypted";
   const MIN_VAULT_PASSPHRASE = 12;
+  let bankSessions = null; // null until the server has answered, false when it could not
   let vaultKey = null; // { key, salt }
   let locked = null; // { revision, envelope } while this browser cannot open the online vault
 
@@ -551,10 +552,20 @@
       return;
     }
     const cloud = edgeStatus.kvEnabled;
-    if (!window.confirm(cloud ? L("Clear local and cloud financial data and stored bank connections?") : L("Clear local financial data only?"))) return;
+    if (!window.confirm(cloud ? L("Clear local and cloud financial data and disconnect your banks?") : L("Clear local financial data only?"))) return;
     clearTimeout(syncTimer);
     syncInFlight = true;
     const before = editNumber, previous = base;
+    // Once Koffers forgets a connection, it can no longer close it.
+    const banks = cloud && !edgeStatus.preview ? await closeBanks({ all: true }) : null;
+    if (banks && !banks.done && !window.confirm(
+      L("Some bank connections could not be closed. If you continue, Koffers forgets them but access can stay valid for up to 90 days, unless you revoke it at your bank. Reset anyway?")
+    )) {
+      syncInFlight = false;
+      banks.unlink();
+      renderAll();
+      return;
+    }
     if (locked) base = locked.revision;
     const blank = createEmptyState();
     blank.updatedAt = Date.now();
@@ -576,6 +587,7 @@
         return;
       }
       state = blank;
+      bankSessions = [];
       if (!cloud) base = null;
       syncDirty = false;
       localStorage.removeItem("koffers_state_v1");
@@ -1267,12 +1279,70 @@
     }
   }
 
+  // ---------- BANK CONNECTIONS ----------
+  async function loadBankSessions() {
+    if (!edgeStatus.kvEnabled || edgeStatus.preview) return;
+    const res = await fetch("/api/banking/sessions", { cache: "no-store" }).catch(() => null);
+    bankSessions = res?.ok ? (await res.json()).sessions : false;
+    renderBankSessions();
+  }
+
+  function renderBankSessions() {
+    const unknown = bankSessions === false && edgeStatus.enableBankingEnabled;
+    document.getElementById("bankSessionsCard").hidden = edgeStatus.preview || !edgeStatus.ok || !(bankSessions?.length || unknown);
+    document.getElementById("bankSessions").innerHTML = unknown
+      ? `<p class="muted">${L("Your bank connections could not be loaded. Reload the page to try again.")}</p>`
+      : (bankSessions || []).map(s => {
+        const day = new Date(s.connectedAt), since = Number.isNaN(day.getTime()) ? "" :
+          L`Connected on ${new Intl.DateTimeFormat(LOCALE, { dateStyle: "long", timeZone: "Europe/Brussels" }).format(day)}`;
+        return `<div class="bank-row">
+          <div><strong>${escapeHtml(s.bank)}</strong><div class="muted">${escapeHtml(since)}</div></div>
+          <button class="btn btn-sm" data-disconnect-bank="${escapeHtml(s.id)}" aria-label="${L`Disconnect ${escapeHtml(s.bank)}`}">${L("Disconnect")}</button>
+        </div>`;
+      }).join("");
+  }
+
+  // done is true only when the server confirms that every requested connection is closed.
+  async function closeBanks(which) {
+    const before = bankSessions || [];
+    let done = false;
+    try {
+      const res = await fetch("/api/banking/disconnect", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(which)
+      });
+      const result = await res.json();
+      if (Array.isArray(result.sessions)) bankSessions = result.sessions;
+      done = res.ok && result.failed === 0;
+    } catch { /* Not confirmed. */ }
+    // An account with no connection left becomes a manual account.
+    const unlink = () => {
+      const open = new Set((bankSessions || []).flatMap(s => s.uids));
+      const ended = new Set(before.flatMap(s => s.uids).filter(uid => !open.has(uid)));
+      const unlinked = state.accounts.filter(a => a.uid && ended.has(a.uid));
+      unlinked.forEach(a => { delete a.uid; });
+      if (unlinked.length) saveState();
+    };
+    return { done, unlink };
+  }
+
+  async function disconnectBank(id) {
+    const target = bankSessions?.find(s => s.id === id);
+    if (!target || !window.confirm(
+      L`Disconnect ${target.bank}? Koffers will no longer be able to read it. Your accounts and transactions stay here.`)) return;
+    const { done, unlink } = await closeBanks({ id });
+    unlink();
+    renderAll();
+    showToast(done ? L`${target.bank} disconnected.`
+      : L`Disconnecting ${target.bank} was not confirmed. Try again, or revoke access at your bank.`);
+  }
+
   // ---------- RENDER BELGIAN BANKS ----------
   function renderBanks() {
     const q = (document.getElementById("bankSearch").value || "").toLowerCase();
     const list = BELGIAN_BANKS.filter((b) =>
       b.name.toLowerCase().includes(q) || b.type.toLowerCase().includes(q)
     );
+    renderBankSessions();
     const live = edgeStatus.enableBankingEnabled;
     document.getElementById("btnLiveSync").hidden = !live;
     document.getElementById("ebStatusText").textContent = live
@@ -2499,6 +2569,7 @@
       }
       if (edgeStatus.kvEnabled) {
         await reconcileNow(false);
+        await loadBankSessions();
       }
       renderAll();
     } catch (_) {
@@ -2908,6 +2979,15 @@
         openAccountModal({ id: null, bank: selectedBank.label, name: L("Everyday"), type: "Checking", balance: 0, iban: "" });
         editingAccountId = null;
       }
+    });
+
+    document.getElementById("bankSessions").addEventListener("click", async event => {
+      const button = event.target.closest("[data-disconnect-bank]");
+      if (!button || button.disabled) return;
+      const buttons = document.querySelectorAll("[data-disconnect-bank]");
+      buttons.forEach(b => { b.disabled = true; });
+      await disconnectBank(button.dataset.disconnectBank);
+      buttons.forEach(b => { b.disabled = false; });
     });
 
     document.getElementById("btnLiveSync").addEventListener("click", async () => {

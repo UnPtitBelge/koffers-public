@@ -6,10 +6,10 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>Koffers — Personal Finance &amp; Portfolio</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=vault-1" />
+  <link rel="stylesheet" href="/styles.css?v=banks-1" />
   <script src="/vendor/chart.umd.min.js" defer></script>
-  <script src="/fr.js?v=security-1" defer></script>
-  <script src="/app.js?v=security-1" defer></script>
+  <script src="/fr.js?v=banks-1" defer></script>
+  <script src="/app.js?v=banks-1" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -169,6 +169,11 @@
               <div id="bankAccounts"></div>
               <button class="btn btn-sm" id="btnLiveSync" hidden>Sync linked accounts</button>
             </div>
+            <div class="card" id="bankSessionsCard" hidden>
+              <h2 class="card-title">Bank connections</h2>
+              <p class="muted">Koffers can read these banks for up to 90 days after you connect them. Disconnecting keeps your accounts and transactions here.</p>
+              <div id="bankSessions"></div>
+            </div>
             <div class="card directory-card">
               <div class="card-header">
                 <h2 class="card-title">Banks and brokers</h2>
@@ -213,7 +218,7 @@
               <hr class="divider" />
 
               <details class="reset-tools"><summary>Reset vault</summary>
-              <p class="muted" style="margin-top:0;">Clears all accounts, shifts, holdings, and transactions locally. When the cloud vault is enabled, also clears it and forgets stored bank connections. Consent given at your bank stays valid until you revoke it there or it expires.</p>
+              <p class="muted" style="margin-top:0;">Clears all accounts, shifts, holdings, and transactions locally. When the cloud vault is enabled, also clears it and disconnects your banks.</p>
               <button class="btn btn-danger btn-sm" id="btnResetVault">Reset vault</button></details>
             </div>
             <div class="card">
