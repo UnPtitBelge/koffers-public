@@ -17,8 +17,16 @@ Keep real statements, screenshots of personal accounts, tokens and logs out of p
 
 ## License of contributions
 
-Contributions are accepted under the [GNU AGPL v3](LICENSE). Open an issue before a large change so its scope can be agreed first.
+Contributions are accepted under the [GNU AGPL v3](LICENSE). Read the [roadmap](docs/roadmap.md) and open an issue before a large change so its scope can be agreed first.
+
+## Deploying from this repository
+
+The maintainer's own instance is deployed from `main`, so every merge there reaches real data. Follow the [deployment guide](docs/deployment.md) to do the same with your copy.
+
+- Merge only reviewed changes. Read the whole diff of an outside contribution, including `package.json`, `package-lock.json` and `scripts/`, because build commands run with deployment settings.
+- Keep preview builds off unless you have confirmed that code from forks cannot start one.
+- Keep identifiers, email addresses, secrets and generated configuration in Cloudflare. Never commit them.
 
 ## Publishing a source snapshot
 
-Do **not** make an existing deployment repository public just because its latest files are clean. From a reviewed commit, `npm run export:public -- ../koffers-snapshot` creates a new sibling folder named `koffers-snapshot` with a single root commit and no remote. It copies only explicitly listed files from HEAD. It does not publish anything or copy old Git history, pull requests, local configuration or logs. Review the export, run `npm test` there and inspect the file list and commit author before publishing to a new empty repository. Never attach production credentials or deployment automation to this mirror.
+Do **not** make a private repository public just because its latest files are clean. Its history may still hold private data. From a reviewed commit, `npm run export:public -- ../koffers-snapshot` creates a new sibling folder with a single root commit and no remote. It copies only the files listed in the script and publishes nothing. Before publishing it, run `npm test` there and inspect the file list and commit author.

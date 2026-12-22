@@ -31,6 +31,17 @@ Banking requires both optional banking settings and the Worker runtime secret `E
 
 The deploy script validates the inputs, creates ignored `wrangler.deploy.jsonc` and deploys it. To validate the generated configuration without publishing, run `npm run configure` followed by `npx wrangler deploy --dry-run --config wrangler.deploy.jsonc`. Only run deployment builds from trusted code. No GitHub Actions deploy is required.
 
+### Change the connected repository
+
+You can deploy an existing Worker from another repository without moving its data.
+
+1. Download an encrypted backup from **Banks** and check that both repositories use the same Worker name, bindings and migrations in `wrangler.jsonc`.
+2. Copy the build settings and variables. Secret build values cannot be read back, so find them at their source first.
+3. Under **Settings → Builds**, disconnect the old repository. The current deployment stays online. Connect the new one to the **same Worker**, with `main` as the production branch and the settings above. Leave preview builds off.
+4. Start a production build, then run the checks in section 4. Archive the old repository once they pass.
+
+Never delete the Worker or its KV namespace during this change. The vault is stored with the Worker and could be lost for good.
+
 ## 3. Preview isolation
 
 Use a preview-only Access application or the account policy covering Worker previews. Under **Settings → Variables and Secrets → Previews Base**, set `CF_ACCESS_TEAM_DOMAIN`, `ALLOWED_EMAILS` and the preview application's `CF_ACCESS_AUD` as runtime secrets. Existing previews need their own updates. Repeat the following for each missing name, substituting the preview name shown by Cloudflare.

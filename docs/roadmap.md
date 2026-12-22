@@ -1,0 +1,81 @@
+# Koffers roadmap
+
+The dashboard should answer three questions. What can I spend, what changed, and what would happen if I changed my plan? Start with recorded behavior. Keep the user in control of every limit and allocation.
+
+## 1. Financial memory
+
+- [x] Reuse transactions in the existing SQLite Durable Object vault and browser copy. Derive summaries on demand so corrections, imports, scope changes and resets also update the analysis. No second transaction history.
+- [x] Compare spending over 30, 90 and 365 calendar days. Show the observed days, income and cash flow. Use Brussels dates, ownership weights and the ledger's transfer exclusions.
+- [ ] Track essential costs, income volatility, saving capacity and net worth by month. Distinguish missing coverage from zero activity and flag exceptional purchases. Show which months support each estimate.
+- [ ] Add optional compact snapshots if recomputation becomes too expensive. Include them in export, restore and erasure tests before release.
+
+## Profile and income sources
+
+- [x] Keep study status independent of paid work. A student can combine a salary, self-employment, hourly shifts and support. Sum monthly take-home estimates in cents. Received payments stay in the ledger and are never added to projected income.
+- [x] Make Student@work tracking optional. Count the hourly input only when selected, or track student hours separately without generating income. Stopping studies disables the tracker and keeps previous amounts. Older hourly plans retain their tracker with study status unspecified.
+- [x] Keep existing categories on historical records. Use neutral income for unknown new credits and distinguish salary from explicitly identified student work.
+- [x] Let users mark sources as variable and preview a lean month with fewer hours. Count unmarked sources in full. Never infer employment stability from study status.
+- [ ] Identify seasonal lean months from confirmed statements and let the user set separate assumptions per source.
+
+## 2. Adaptive limits
+
+- [x] Offer an understandable benchmark next to each category. Compare it with the current limit before applying. Keep manual and accepted limits fixed until the user changes them. Preserve existing limits as defaults and store edits by account view.
+- [x] Flag possible monthly charges using repeat observations. Never label a match as a confirmed subscription.
+- [ ] Add user-confirmed recurring bills, one-off exclusions, semester and exam calendars, seasonal adjustments, and optional goal constraints.
+- [x] Offer an income-aware alternative for personal flexible limits. Keep planned reserve and investing contributions fixed. Check the combined allocation in cents, explain shortfalls and never raise a positive cap.
+- [ ] Add independent household income plans before proposing income-aware limits for shared views.
+
+### First implementation
+
+The current month is excluded from benchmarks. Look at the last six completed calendar months. For each category, take the median of the monthly totals with positive spending. Require at least three observations, including one in the last two months. Round up to the nearest euro. For €39, €42.20 and €310 the proposal is €43. Missing months do not count as zero. A partial import can still bias the result. This is a historical reference, not a forecast of affordability.
+
+A possible monthly charge requires exactly one debit per month for the last three completed months, on the same account with the same normalized merchant and amount. Variable bills, payment date shifts and missing statements can cause missed matches. A regular purchase can be a false positive.
+
+### Lean-month scenario
+
+In **Budget → Edit profile**, tick each variable source. The checkboxes persist with the profile. **Personal → Budget → Spending limits → Test a lean month** uses a temporary slider from 0% to 100% in five-point increments. At 100% the full income plan is counted. Only marked sources scale down. Hourly projections assume an unchanged rate. No actual income transactions are added to the plan.
+
+Subtract the higher of planned and recorded essentials, planned reserve and investment contributions, then all recorded flexible spending. Existing positive caps set upper bounds. Uncapped categories use a historical benchmark when available. Divide remaining funds in proportion to unused room with cumulative cent rounding. Never allocate more than the remaining room. Existing overspent caps stay unchanged. Categories without a cap or benchmark remain open, so future spending there can still exceed the plan.
+
+For example, €1,155 retained income less €800 essentials, €300 reserved and invested, and €8.50 spent leaves €46.50 for future flexible purchases. Proposed monthly caps include amounts already spent. No changes apply in a shortfall or when a zero cap would disable a restriction. Confirm the whole list before saving. Only personal limits change and they persist across months until edited.
+
+## 3. Financial intelligence
+
+- [x] Show up to three distinct priorities on Overview. Sort by urgency and then impact, with essential shortfalls first. Check spending limits, higher spending against historical benchmarks, reserve gaps, student hours and a scenario with half the variable income. Each action opens a review without saving changes.
+- [x] Flag a possible recurring payment only after one matching debit in each of the last three closed months and no current match for the same account, ownership, merchant and weighted amount. This does not predict a due date.
+- [x] Let users preview a single request before sending. Workers AI selects a topic and an explanation angle using only a goal and up to three pairs of signal type and priority. The browser supplies all figures and wording. Reject unsupported selections, extra fields and priority violations. Keep local checks available on errors and timeouts.
+- [ ] Add dated bill forecasts and comparisons of actual working hours when reliable history is available.
+
+## 4. Plans
+
+- [x] Compare the current plan with reserve building, investing, expense reduction, an exam month or a custom goal over 3, 6 and 12 months. An exam month reduces hours in the first simulated month only and leaves the hours tracker unchanged. Lost pay draws on the reserve. Any remainder shows as an uncovered gap.
+- [x] Display the assumptions, a low estimate with half the variable income, and the flexible money each plan costs. Let users adjust hours, contributions and targets. Simulations are not saved.
+- [x] Show a change preview before applying a monthly plan. Economy and custom goals use a separate set-aside share. An exam month is a one-off simulation and cannot be applied. No automatic money movement.
+- [x] Save one goal with its name, target and the amount saved so far. Estimate the remaining months from the monthly set-aside share. The user updates the saved amount.
+- [ ] Update goal progress from recorded transfers and support several goals.
+- [ ] Use Budget for limits, Invest for projections and Plans for comparisons. Preserve the compact mobile dashboard.
+
+## First launch
+
+- [x] Open a four-step guide on a confirmed empty vault, covering income, essentials, a main account and first transactions. Wait for the cloud copy before opening it. Keep a list of first steps on Overview until everything is done or the user hides it.
+- [x] Offer the interface in English and French, with the browser language as the default.
+- [ ] Translate the interface into Dutch.
+
+## Privacy
+
+- [x] Keep merchant names on the user's instance unless online lookup is turned on. Never send amounts.
+- [ ] Encrypt the synced vault in the browser before any hosted offer.
+- [x] Serve fonts with the app.
+
+No conversational assistant is planned.
+
+## 5. Learning from outcomes
+
+- [ ] With permission, retain minimal recommendation history including version, scope, decision and outcome. Allow dismissal, reset and deletion. Never train on raw statements.
+- [ ] Compare predicted and actual spending over closed months, test against a simple baseline, and explain revisions. Avoid repeatedly suggesting rejected changes.
+
+## Release checks
+
+Use fictional accounts. Cover empty histories, sparse imports, outliers, year boundaries, shared accounts, excluded transfers, stale suggestions, re-imports, encrypted restore and cloud conflicts. Verify mobile layout, privacy mode and keyboard interaction. A model outage must leave the core budget usable.
+
+[Back to Koffers](../README.md) · [Contributing](../CONTRIBUTING.md)
