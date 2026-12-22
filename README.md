@@ -68,7 +68,7 @@ Koffers runs in the browser with a Cloudflare Worker. Each installation is for *
 
 The browser keeps a readable local copy. The Worker can read synced records, and merchant names stay on your instance unless you turn on online lookup. Encrypted backups protect the exported file only.
 
-Read the [security notes](SECURITY.md) and follow the [private deployment guide](docs/deployment.md) to configure Cloudflare Access, isolate previews and plan recovery. Keep production credentials and deployment automation out of this public repository.
+Read the [security notes](SECURITY.md) and follow the [private deployment guide](docs/deployment.md) to configure Cloudflare Access, isolate previews and plan recovery. Keep credentials and personal settings in Cloudflare, never in Git.
 
 ## License
 
