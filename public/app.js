@@ -52,6 +52,8 @@
       updatedAt: 0,
       // First-launch guide: "new", "started" or "hidden".
       guide: "new",
+      // Sending unknown merchant names to outside services is opt-in.
+      merchantLookup: false,
       accounts: [],
       holdings: [],
       portfolioMeta: {
@@ -1484,6 +1486,7 @@
       `;
     }).join("");
 
+    document.getElementById("merchantLookup").checked = state.merchantLookup === true;
     // Rules
     document.getElementById("rulesBody").innerHTML = state.rules.map((r, idx) => `
       <tr>
@@ -1918,7 +1921,7 @@
       return;
     }
 
-    if (showFeedback) showToast(`Smart-sorting ${targets.length} transaction(s) via BE brand & place lookup…`);
+    if (showFeedback) showToast(`Smart-sorting ${targets.length} transaction(s) ${state.merchantLookup ? "with online lookup" : "on your own instance"}…`);
     let updated = 0;
 
     // Process in chunks of 35 to stay inside Worker batch limits
@@ -1932,7 +1935,7 @@
           body: JSON.stringify({
             items: chunk.map((t) => ({ id: t.id, merchant: t.merchant, amount: t.amount, mcc: t.mcc || "" })),
             userRules: state.rules,
-            allowExternal: true
+            allowExternal: state.merchantLookup === true
           })
         });
         if (!res.ok) continue;
@@ -2868,6 +2871,11 @@
       }
     });
 
+    document.getElementById("merchantLookup").addEventListener("change", event => {
+      state.merchantLookup = event.target.checked;
+      saveState();
+      showToast(state.merchantLookup ? "Online lookup turned on." : "Online lookup turned off. Merchant names stay on your instance.");
+    });
     // Rules
     // Live Merchant Lookup Tester
     document.getElementById("btnTestMerchant").addEventListener("click", async () => {
@@ -2875,7 +2883,7 @@
       if (!raw) return;
       const box = document.getElementById("testMerchantResult");
       box.className = "tester-result show";
-      box.textContent = "Checking Belgian brand catalog, OpenStreetMap BE & Wikidata…";
+      box.textContent = state.merchantLookup ? "Checking your rules, the brand catalog and online sources…" : "Checking your rules and the brand catalog…";
       try {
         const res = await fetch("/api/categorize", {
           method: "POST",
@@ -2883,7 +2891,7 @@
           body: JSON.stringify({
             items: [{ id: "test", merchant: raw, amount: -10 }],
             userRules: state.rules,
-            allowExternal: true
+            allowExternal: state.merchantLookup === true
           })
         });
         const data = await res.json();
@@ -2893,7 +2901,7 @@
         box.innerHTML = `<strong>Cleaned:</strong> <span class="mono">${escapeHtml(r.cleanName)}</span> → <span class="pill pill-info">${escapeHtml(r.category)}</span> ${renderSourceBadge(r.source)}<div class="muted" style="margin-top:4px;">Confidence: ${Math.round((r.confidence || 0) * 100)}%${detail}</div>`;
       } catch (_) {
         const localCat = autoCategorize(raw, -10);
-        box.innerHTML = `Offline fallback: <strong>${escapeHtml(localCat)}</strong> (deploy Worker to use live OSM/Wikidata lookup).`;
+        box.innerHTML = `Offline fallback: <strong>${escapeHtml(localCat)}</strong> (server unavailable).`;
       }
     });
 

@@ -11,6 +11,7 @@
  *           (c) Optional Cloudflare Workers AI binding (if `env.AI` is configured)
  *
  * Privacy Guard:
+ *   Live lookup is off unless the user turns it on.
  *   Strips IBANs, card digits, dates, amounts, and payment codes before any
  *   external lookup, and never sends personal P2P transfer names externally.
  */
@@ -453,7 +454,7 @@ async function lookupWikidataBrand(cleanName) {
 /**
  * Full 4-tier classification for a single transaction or merchant test query.
  */
-export async function classifyMerchantIntelligent(item, env, userRules = [], { allowExternal = true } = {}) {
+export async function classifyMerchantIntelligent(item, env, userRules = [], { allowExternal = false, onLookup = () => {} } = {}) {
   const merchant = String(item.merchant || "").trim();
   const amount = Number(item.amount) || 0;
   const mcc = item.mcc || "";
@@ -482,6 +483,7 @@ export async function classifyMerchantIntelligent(item, env, userRules = [], { a
 
   // Tier 4: Live external lookup (OpenStreetMap Belgium -> Wikidata -> optional Workers AI)
   if (allowExternal && cleanName && !looksLikePrivateTransfer(merchant, cleanName)) {
+    onLookup();
     let found = null;
     try {
       found = await lookupOpenStreetMapBE(cleanName);
@@ -502,7 +504,7 @@ export async function classifyMerchantIntelligent(item, env, userRules = [], { a
               role: "system",
               content: `Classify a Belgian bank transaction merchant into exactly ONE of these categories: ${VALID_CATEGORIES.join(", ")}. Reply with ONLY the exact category name.`
             },
-            { role: "user", content: `Merchant: "${cleanName}", Amount: ${amount} EUR` }
+            { role: "user", content: `Merchant: "${cleanName}"` }
           ]
         });
         const guess = String(aiRes?.response || "").trim();

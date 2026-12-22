@@ -94,7 +94,7 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
         const body = await request.json();
         const items = Array.isArray(body.items) ? body.items.slice(0, MAX_CATEGORIZE_BATCH) : [];
         const userRules = Array.isArray(body.userRules) ? body.userRules : [];
-        const allowExternal = !preview && body.allowExternal !== false;
+        const allowExternal = !preview && body.allowExternal === true;
 
         // Deduplicate external lookups within the same batch
         const results = [];
@@ -103,10 +103,9 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
 
         for (const item of items) {
           const permitExt = allowExternal && externalCount < MAX_EXTERNAL_PER_BATCH;
-          const res = await classifyMerchantIntelligent(item, env, userRules, { allowExternal: permitExt });
-          if (res.source === "osm_belgium" || res.source === "wikidata" || res.source === "workers_ai") {
-            externalCount++;
-          }
+          const res = await classifyMerchantIntelligent(item, env, userRules, {
+            allowExternal: permitExt, onLookup: () => { externalCount++; }
+          });
           results.push({ id: item.id, merchant: item.merchant, ...res });
         }
         return jsonResponse({ ok: true, results });
