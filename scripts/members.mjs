@@ -29,7 +29,7 @@ function npx(args, failure) {
   return result.stdout;
 }
 export const wrangler = args => npx(["wrangler", ...args], "Wrangler did not finish. The list may be unchanged.");
-const access = args => JSON.parse(npx([...CF, "zero-trust", "access", ...args, "--profile", "koffers-beta"],
+const access = args => JSON.parse(npx([...CF, "zero-trust", "access", ...args, "--profile", "koffers-beta", "--quiet"],
   `Cloudflare Access did not answer. If you are not signed in, run this once:\n  ${SIGN_IN}\nThen run the same command again.`));
 
 // Returns the current list, and for an addition whether the invitation left.
