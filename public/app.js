@@ -221,7 +221,7 @@
     if (!b) return false;
     const keys = ["salary", "independent", "studentHours", "hourlyRate", "hoursMonth", "fixedSupport", "survivalBaseline", "bufferBalance", "hoursYtdPrior"];
     if (keys.some((k) => Number(b[k]) > 0)) return true;
-    if (b.shifts?.length || b.subscriptions?.length || b.officialHours || b.hoursOpening) return true;
+    if (b.shifts?.length || b.subscriptions?.length || b.officialHours || b.hoursOpening || b.selfEmployedCosts) return true;
     if (b.goal?.name || Number(b.goal?.target) > 0 || Number(b.goal?.saved) > 0) return true;
     return Object.values(b.envelopes || {}).some(v => Number(v) > 0) ||
       Object.values(b.limitsByScope || {}).some(limits => Object.values(limits).some(v => Number(v) > 0));
@@ -1011,6 +1011,33 @@
       </div>`).join("")}</details>`).join("");
   }
 
+  function selfEmployment() {
+    const today = belgianDate(), year = today.slice(0, 4);
+    const received = state.transactions.filter(tx => tx.date?.startsWith(year) && tx.date <= today && tx.amount > 0 &&
+      tx.category === "Self-employment" && !isExcluded(tx) && getTxWeight(tx, "personal") > 0)
+      .reduce((sum, tx) => sum + Math.round(Number(tx.amount) * 100), 0);
+    return Situation.selfEmployedSummary(state.budget, received, today);
+  }
+
+  const bandText = band => band === "none" ? L("Below the first threshold: no contributions would be due.")
+    : band === "reduced" ? L("Past the first threshold: reduced contributions would apply to the part above it.")
+      : L("Past the second threshold: contributions would be like those of a full-time self-employed person.");
+
+  function selfEmploymentHtml(s) {
+    const money = cents => fmtEUR(cents / 100);
+    const main = `<div class="kpi-value sensitive">${money(s.incomeCents)}</div>
+      <div class="muted">${L`Estimated income for ${s.year}`}</div>
+      <div class="muted sensitive">${L`${money(s.receivedCents)} received − ${money(s.costsCents)} professional costs`}</div>`;
+    if (!s.thresholds) return main + `<p>${L("Koffers does not have this year’s amounts yet.")}</p>`;
+    const next = s.thresholds.find(limit => s.incomeCents < limit);
+    const progress = next
+      ? `<div class="bar-track hours-bar" aria-hidden="true"><div class="bar-fill ${s.incomeCents >= 0.8 * next ? "warn" : ""}" style="width:${(s.incomeCents / next * 100).toFixed(1)}%"></div></div>
+        <div class="sensitive">${L`${money(next - s.incomeCents)} left before ${money(next)}`}</div>`
+      : `<p>${L`The second threshold of ${money(s.thresholds[1])} is passed.`}</p>`;
+    return `${main}${progress}<p class="sensitive">${bandText(s.band)}</p>
+      <p class="sensitive">${L`Projected to 31 December: ${money(s.projectedCents)}`}${s.projectedBand !== s.band ? `<br>${bandText(s.projectedBand)}` : ""}</p>`;
+  }
+
   // Only the user's own outgoing payments. Transfers between accounts are not subscriptions.
   function personalPayments() {
     return state.transactions.filter(tx => tx.date && tx.amount < 0 && !isExcluded(tx) && getTxWeight(tx, "personal") > 0)
@@ -1459,6 +1486,17 @@
           L("View hours"), "studentTracker",
           L("Confirm that only student hours are included in this tracker."),
           L("Check upcoming shifts against the official balance before updating your income plan."));
+      }
+      const own = selfEmployment();
+      if (own?.thresholds) {
+        const money = cents => fmtEUR(cents / 100);
+        const next = own.thresholds.find(limit => own.incomeCents < limit);
+        const [priority, detail] = own.band !== "none"
+          ? [4, L`${money(own.incomeCents)} estimated this year. ${bandText(own.band)}`]
+          : own.projectedBand !== own.band
+            ? [3, L`With planned income, this year could reach ${money(own.projectedCents)}, past the ${money(next)} threshold.`]
+            : own.incomeCents >= 0.8 * next ? [3, L`${money(next - own.incomeCents)} left before ${money(next)}`] : [];
+        if (priority) add("selfEmployed", priority, 0, L("Student self-employment"), detail, L("View estimate"), "selfEmployedCard");
       }
       if (plan.baseline > 0 && gap <= 0) {
         const scenario = flexibleScenario(plan, history, stats, limitsFor(scope), b.variableSources || {}, 50);
@@ -2287,6 +2325,12 @@
     setVal("bTargetRunwayMonths", b.targetRunwayMonths);
     setVal("bHoursYtdPrior", b.hoursYtdPrior);
     setVal("bHoursQuota", b.hoursQuota);
+    const own = activeScope === "personal" && selfEmployment();
+    document.getElementById("selfEmployedCard").hidden = !own;
+    if (own) {
+      document.getElementById("selfEmployedSummary").innerHTML = selfEmploymentHtml(own);
+      setVal("bSelfCosts", fmtHours(own.costsCents / 100));
+    }
     document.getElementById("subscriptionsCard").hidden = activeScope !== "personal";
     document.getElementById("subscriptionList").innerHTML = subscriptionListHtml(subscriptionState());
     const summary = b.tracking === "shifts" && Situation.hoursSummary(b, belgianDate());
@@ -3791,6 +3835,16 @@
       renderScenario();
     });
     document.getElementById("variableShare").addEventListener("input", () => renderScenario());
+    document.getElementById("bSelfCosts").addEventListener("change", event => {
+      const value = Situation.decimal(event.target.value.replace(/\s/g, "") || "0"), cents = Math.round(value * 100);
+      if (value === null || !Number.isSafeInteger(cents)) {
+        event.target.value = fmtHours((selfEmployment()?.costsCents || 0) / 100);
+        return showToast(L("Enter the professional costs as a number."));
+      }
+      state.budget.selfEmployedCosts = cents ? { year: belgianYear(), cents } : null;
+      saveState();
+      renderAll();
+    });
     document.getElementById("planForm").addEventListener("input", event => {
       if (event.target.name === "planKind") planKind = event.target.value;
       renderPlans();

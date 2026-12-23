@@ -10,7 +10,7 @@ const S = context.window.KoffersSituation;
 const plain = value => JSON.parse(JSON.stringify(value));
 
 // The real app closure, with browser storage stubbed.
-function app(saved = null, fetch = async () => ({ ok: false })) {
+function app(saved = null, fetch = async () => ({ ok: false }), now = null) {
   const context = vm.createContext({
     crypto, fetch,
     document: { getElementById: () => null, addEventListener() {} },
@@ -21,12 +21,13 @@ function app(saved = null, fetch = async () => ({ ok: false })) {
     },
     setTimeout: () => 1, clearTimeout() {}
   });
+  if (now) vm.runInContext(`Date = class extends Date { constructor(...a) { super(...(a.length ? a : ["${now}T12:00:00Z"])); } };`, context);
   vm.runInContext((read("situation.js") + read("app.js")).replace(/\}\)\(\);\s*$/, `
     renderAll = () => {}; showToast = () => {};
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
+      hasMeaningfulState, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
     };
   })();`), context);
   return Object.assign(context.api, { saved: () => saved });
@@ -402,4 +403,101 @@ test("the gap stays exact when the user's count passes the quota", () => {
 
 test("an absurd subscription amount is refused", () => {
   assert.equal(S.readSubscription({ name: "Music", amount: "999999999999999999", period: "month" }).error, "amount");
+});
+
+// ---------- Student self-employment ----------
+const own = (received, more = {}, today = "2026-06-15") =>
+  S.selfEmployedSummary({ studies: "studying", independent: 0, ...more }, received, today);
+
+test("self-employment thresholds concern only students with such an activity", () => {
+  assert.equal(own(500000, { studies: "notStudying", independent: 300 }), null);
+  assert.equal(own(500000, { studies: "unspecified" }), null);
+  assert.equal(own(0), null);
+  assert.equal(own(0, { independent: 300 }).incomeCents, 0);
+});
+
+test("an income equal to a threshold belongs to the higher band", () => {
+  assert.equal(own(868703).band, "none");
+  assert.equal(own(868704).band, "reduced");
+  assert.equal(own(1737407).band, "reduced");
+  assert.equal(own(1737408).band, "main");
+});
+
+test("only this year's costs count, and they never make income negative", () => {
+  const costs = (year, cents) => own(100000, { selfEmployedCosts: { year, cents } });
+  assert.equal(costs(2026, 150000).incomeCents, 0);
+  assert.deepEqual([costs(2025, 40000).costsCents, costs(2025, 40000).incomeCents], [0, 100000]);
+});
+
+test("the projection adds planned income for the full months left only", () => {
+  assert.equal(own(800000, { independent: 100.5 }).projectedCents, 800000 + 6 * 10050);
+  assert.equal(own(800000, { independent: 1000 }).projectedBand, "reduced");
+  assert.equal(own(800000, { independent: 1000 }, "2026-12-01").projectedCents, 800000);
+});
+
+test("a year without known amounts shows the income and no band or priority", () => {
+  const s = own(2000000, {}, "2027-02-01");
+  assert.deepEqual([s.incomeCents, s.thresholds, s.band, s.projectedBand], [2000000, null, null, null]);
+  const a = student({}, "2027-02-01");
+  a.state.transactions.push(income("2027-01-10", 20000));
+  assert.equal(a.selfEmployment().incomeCents, 2000000);
+  assert.equal(priority(a), undefined);
+});
+
+const income = (date, amount, more = {}) => ({ id: date + amount + JSON.stringify(more), date, amount, category: "Self-employment", merchant: "Client", ownership: "personal", ...more });
+const student = (budget = {}, today = "2026-06-15") => app(JSON.stringify({ version: 2, budget: { studies: "studying", survivalBaseline: 1, salary: 900, ...budget } }), undefined, today);
+const priority = (a, scope = "personal") => a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(), a.spendingHistory(), scope).find(i => i.kind === "selfEmployed");
+
+test("only this year's own self-employment receipts up to today are counted", () => {
+  const a = student();
+  a.state.transactions.push(income("2026-01-02", 100.1), income("2026-06-15", 200.2),
+    income("2026-03-01", 999, { ownership: "shared" }), income("2026-03-01", 999, { isTransfer: true }),
+    income("2025-12-31", 999), income("2026-06-16", 999), income("2026-03-01", -999), income("2026-03-01", 999, { category: "Salary" }));
+  assert.equal(a.selfEmployment().receivedCents, 30030);
+});
+
+test("a student without self-employment has no card and no priority", () => {
+  const a = student();
+  assert.equal(a.selfEmployment(), null);
+  assert.equal(priority(a), undefined);
+});
+
+test("the Overview priority follows the band reached, then how close the next one is", () => {
+  const level = (amount, independent = 0) => {
+    const a = student({ independent });
+    a.state.transactions.push(income("2026-02-01", amount));
+    return priority(a)?.priority;
+  };
+  assert.equal(level(6949.63), undefined);
+  assert.equal(level(6949.64), 3);
+  assert.equal(level(5000, 1000), 3);
+  assert.equal(level(8687.04), 4);
+  assert.equal(level(17374.08), 4);
+  const a = student({ independent: 2000 });
+  assert.equal(priority(a).check, undefined);
+  assert.equal(priority(a).target, "selfEmployedCard");
+  assert.equal(priority(a, "all"), undefined);
+});
+
+test("costs survive a reload, bad ones are dropped, and planned income stays", () => {
+  for (const bad of [{ year: "2026", cents: 100 }, { year: 2026, cents: 1.5 }, { year: 2026, cents: -1 }, 12]) {
+    assert.equal(student({ selfEmployedCosts: bad }).state.budget.selfEmployedCosts, null, JSON.stringify(bad));
+  }
+  const a = student({ independent: 300 });
+  const before = plain(a.monthlyPlan());
+  a.state.budget.selfEmployedCosts = { year: 2026, cents: 5000 };
+  assert.deepEqual(plain(a.monthlyPlan()), before);
+  a.saveState();
+  assert.deepEqual(plain(app(a.saved()).state.budget.selfEmployedCosts), { year: 2026, cents: 5000 });
+  const only = app(JSON.stringify({ version: 2, budget: { selfEmployedCosts: { year: 2026, cents: 5000 } } }));
+  assert.equal(only.hasMeaningfulState(only.state), true);
+});
+
+test("the card says what is left, when the second threshold is passed and when amounts are unknown", () => {
+  const a = student();
+  const html = (received, today) => a.selfEmploymentHtml(own(received, {}, today));
+  assert.match(html(100000), /left before 8/);
+  assert.match(html(900000), /left before 17/);
+  assert.match(html(1800000), /is passed/);
+  assert.doesNotMatch(html(1800000, "2027-01-05"), /bar-track|passed|threshold/);
 });

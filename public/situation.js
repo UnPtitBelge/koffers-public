@@ -34,7 +34,7 @@ window.KoffersSituation = (function () {
 
   // Fields added to an older budget, with anything unusable left out.
   function cleanSituation(budget) {
-    const b = budget || {}, official = b.officialHours, opening = b.hoursOpening;
+    const b = budget || {}, official = b.officialHours, opening = b.hoursOpening, costs = b.selfEmployedCosts;
     return {
       shifts: list(b.shifts).map(cleanShift).filter(Boolean),
       hoursOpening: opening && Number.isInteger(opening.year) && number(opening.hours)
@@ -42,7 +42,9 @@ window.KoffersSituation = (function () {
       officialHours: official && isDate(official.date) && number(official.remaining)
         ? { date: official.date, remaining: official.remaining } : null,
       subscriptions: list(b.subscriptions).map(cleanSubscription).filter(Boolean),
-      dismissedCharges: list(b.dismissedCharges).filter(key => typeof key === "string")
+      dismissedCharges: list(b.dismissedCharges).filter(key => typeof key === "string"),
+      selfEmployedCosts: costs && Number.isInteger(costs.year) && Number.isSafeInteger(costs.cents) && costs.cents >= 0
+        ? { year: costs.year, cents: costs.cents } : null
     };
   }
 
@@ -114,6 +116,22 @@ window.KoffersSituation = (function () {
 
   const sameShift = (shifts, shift) => shifts.some(s => s.id !== shift.id && s.date === shift.date &&
     s.minutes === shift.minutes && s.employer.toLowerCase() === shift.employer.toLowerCase());
+
+  // ---------- Student self-employment ----------
+  // Yearly professional income limits in cents. INASTI, read 2026-12-23: https://www.inasti.be/fr/cotisations-sociales-en-tant-quetudiant-independant
+  const SELF_EMPLOYED_THRESHOLDS = { 2026: [868704, 1737408] };
+
+  // receivedCents: self-employment payments of this calendar year up to today.
+  function selfEmployedSummary(budget, receivedCents, today) {
+    if (budget.studies !== "studying" || !(budget.independent > 0 || receivedCents > 0)) return null;
+    const year = Number(today.slice(0, 4));
+    const costsCents = budget.selfEmployedCosts?.year === year ? budget.selfEmployedCosts.cents : 0;
+    const incomeCents = Math.max(0, receivedCents - costsCents);
+    const projectedCents = incomeCents + Math.round((Number(budget.independent) || 0) * 100) * (12 - Number(today.slice(5, 7)));
+    const thresholds = SELF_EMPLOYED_THRESHOLDS[year] || null;
+    const band = cents => thresholds && ["none", "reduced", "main"][thresholds.filter(limit => cents >= limit).length];
+    return { year, receivedCents, costsCents, incomeCents, projectedCents, thresholds, band: band(incomeCents), projectedBand: band(projectedCents) };
+  }
 
   // ---------- Subscriptions ----------
   const PRICE_TOLERANCE = 0.2, CANCELLED_WATCH_DAYS = 60;
@@ -219,5 +237,5 @@ window.KoffersSituation = (function () {
   // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
   const asksOpening = budget => !list(budget.shifts).length;
 
-  return { asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  return { selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();
