@@ -31,7 +31,7 @@ function app(saved = null, fetch = async () => ({ ok: false }), now = null, elem
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, flexibleScenario, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
+      hasMeaningfulState, flexibleScenario, limitsFor, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
     };
   })();`), context);
   if (elements) start();
@@ -648,4 +648,101 @@ test("the half-pay priority sets the sliders to 50 without saving them", () => {
   a.renderBudget();
   assert.equal(a.elements["leanShare-hourlyRate"].value, 50);
   assert.deepEqual(plain(a.state.budget.leanShares), { hourlyRate: 80 });
+});
+
+const forecast = (subscriptions = [], payments = [], charges = [], today = TODAY) =>
+  plain(S.billForecast(S.subscriptionSummary({ subscriptions }, payments, [], today).active, charges, today));
+const listed = result => result.months.flatMap(m => m.items.map(i => `${i.date} ${i.name}${i.late ? " late" : ""}`));
+const charge = (dates, paid = false, name = "Gym", cents = 2500) => ({ name, cents, dates, paid });
+
+test("subscriptions are listed when due in the window, and cancelled ones never", () => {
+  const result = forecast([
+    sub({ id: "d", name: "Today", merchant: "", nextDate: TODAY }),
+    sub({ id: "e", name: "End", merchant: "", nextDate: "2026-10-31" }),
+    sub({ id: "y", name: "Yearly", merchant: "", period: "year", nextDate: "2027-01-15" }),
+    sub({ id: "c", name: "Gone", merchant: "", nextDate: "2026-11-20", cancelledOn: "2026-11-01" })
+  ]);
+  assert.deepEqual(listed(result), ["2026-11-15 Today", "2026-11-30 End", "2026-12-15 Today", "2026-12-31 End"]);
+});
+
+test("a charge is reliable when its days stay 5 apart, and takes the median day", () => {
+  const good = forecast([], [], [charge(["2026-10-08", "2026-09-05", "2026-08-03"], true)]);
+  assert.deepEqual(listed(good), ["2026-12-05 Gym"]);
+  const bad = forecast([], [], [charge(["2026-10-09", "2026-09-05", "2026-08-03"])]);
+  assert.deepEqual([listed(bad), bad.unreliable], [[], 1]);
+  const monthEnd = forecast([], [], [charge(["2026-08-31", "2026-09-30", "2026-10-31"])]);
+  assert.deepEqual(listed(monthEnd), ["2026-11-30 Gym", "2026-12-31 Gym"]);
+  assert.equal(forecast([], [], [charge(["2026-08-31", "2026-10-01", "2026-10-31"])]).unreliable, 1);
+});
+
+test("a passed date without payment is shown once and counted this month", () => {
+  const result = forecast([sub()], [paid("2026-10-05")], [charge(["2026-08-10", "2026-09-10", "2026-10-10"])]);
+  assert.deepEqual(listed(result), ["2026-11-05 Music late", "2026-11-10 Gym late", "2026-12-05 Music", "2026-12-10 Gym"]);
+  assert.deepEqual(result.months.map(m => m.cents), [3599, 3599]);
+  for (const m of result.months) assert.equal(m.cents, m.items.reduce((sum, i) => sum + i.cents, 0));
+  // Without an earlier payment, a past date only rolls forward.
+  assert.deepEqual(listed(forecast([sub({ nextDate: "2026-11-05" })])), ["2026-12-05 Music"]);
+});
+
+test("a bill paid this month is only expected next month", () => {
+  const result = forecast([sub({ nextDate: "2026-11-20" })], [paid("2026-10-20"), paid("2026-11-12")]);
+  assert.deepEqual(listed(result), ["2026-12-12 Music"]);
+  const yearly = forecast([sub({ period: "year" })], [paid("2025-11-05"), paid("2026-11-05")]);
+  assert.deepEqual(listed(yearly), []);
+});
+
+test("the forecast crosses from December into January", () => {
+  const result = forecast([sub({ nextDate: "2026-12-28" })], [], [charge(["2026-09-02", "2026-10-02", "2026-11-02"], true)], "2026-12-15");
+  assert.deepEqual(result.months.map(m => [m.month, m.cents]), [["2026-12", 1099], ["2027-01", 3599]]);
+  assert.deepEqual(listed(result), ["2026-12-28 Music", "2027-01-02 Gym", "2027-01-28 Music"]);
+});
+
+test("the card lists a subscribed charge once, hides dismissed ones and leaves the plan alone", () => {
+  const monthly = (merchant, amount, day) => ["08", "09", "10"].map(m => ({
+    id: merchant + m, date: `2026-${m}-${day}`, amount: -amount, merchant, accountId: "acc", category: "Other", ownership: "personal" }));
+  const state = {
+    transactions: [...monthly("Music BV", 10.99, "20"), ...monthly("<Gym>", 25, "22"), ...monthly("Hidden", 8, "23")],
+    budget: { salary: 1000, survivalBaseline: 500, dismissedCharges: ["hidden|800"],
+      subscriptions: [sub()] }
+  };
+  const a = page(state);
+  const before = plain([a.monthlyPlan(), a.limitsFor("personal"), a.getCurrentMonthStats(), a.state.budget, a.state.transactions]);
+  a.renderBudget();
+  const html = a.elements.billList.innerHTML;
+  assert.equal(html.match(/>Music</g).length, 2); // once a month, never again as a detected charge
+  assert.doesNotMatch(html, /Music BV|Hidden|<Gym>/);
+  assert.match(html, /Rest of this month[^\n]*35,99[\s\S]*&lt;Gym&gt;[\s\S]*Next month[^\n]*35,99/);
+  assert.deepEqual(plain([a.monthlyPlan(), a.limitsFor("personal"), a.getCurrentMonthStats(), a.state.budget, a.state.transactions]), before);
+  a.setScope("shared");
+  a.renderBudget();
+  assert.equal(a.elements.billsCard.hidden, true);
+  const empty = page({ budget: { salary: 1 } });
+  empty.renderBudget();
+  assert.match(empty.elements.billList.innerHTML, /Bills appear here once/);
+});
+
+const months = (hoursEach, which = ["2026-08", "2026-09", "2026-10"]) => which.map(m => worked(m + "-10", hoursEach));
+
+test("worked hours need a shift in each of the last three closed months", () => {
+  assert.equal(S.workedHours(months(30, ["2026-09", "2026-10", "2026-11"]), 40, TODAY), null);
+  assert.equal(S.workedHours(months(30), 0, TODAY), null);
+  assert.deepEqual(plain(S.workedHours([...months(30), worked("2026-10-11", 6, { student: false }), worked("2026-11-02", 90)], 40, TODAY)),
+    { plannedMinutes: 2400, averageMinutes: 1920, months: ["2026-08", "2026-09", "2026-10"] });
+});
+
+test("reviewing planned hours is offered from a 10% difference and changes nothing", () => {
+  const card = (hoursEach, more = {}) => {
+    const a = page({ budget: { studies: "studying", tracking: "shifts", hoursMonth: 20, hourlyRate: 10, shifts: months(hoursEach), ...more } });
+    a.renderBudget();
+    return a;
+  };
+  const a = card(18);
+  assert.match(a.elements.workedHours.innerHTML, /Planned: 20 h a month\. Worked: 18 h on average from August to October\.[\s\S]*20,00[\s\S]*less a month[\s\S]*data-review-hours/);
+  const before = a.saved();
+  a.fire("workedHours", "click", {});
+  assert.equal(a.elements.profileSettings.open, true);
+  assert.equal(a.saved(), before);
+  assert.doesNotMatch(card(18.2).elements.workedHours.innerHTML, /data-review-hours/);
+  assert.match(card(22).elements.workedHours.innerHTML, /more a month[\s\S]*data-review-hours/);
+  assert.doesNotMatch(card(18, { hourlyRate: 0 }).elements.workedHours.innerHTML, /a month\.<\/p>\s*<p/);
 });

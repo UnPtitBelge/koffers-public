@@ -976,6 +976,21 @@
   const fmtDay = date => new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(date + "T00:00:00Z"));
   const fmtMonth = month => new Intl.DateTimeFormat(LOCALE, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(month + "-01T00:00:00Z"));
 
+  const fmtMonthName = month => new Intl.DateTimeFormat(LOCALE, { month: "long", timeZone: "UTC" }).format(new Date(month + "-01T00:00:00Z"));
+
+  function workedHoursHtml(b) {
+    const h = Situation.workedHours(b.shifts, Number(b.hoursMonth), belgianDate());
+    if (!h) return "";
+    const difference = h.averageMinutes - h.plannedMinutes;
+    const payCents = Math.round(Math.round((Number(b.hourlyRate) || 0) * 100) * difference / 60);
+    const pay = !payCents ? "" : payCents < 0
+      ? L`At your planned hourly rate, that is ${fmtEUR(-payCents / 100)} less a month.`
+      : L`At your planned hourly rate, that is ${fmtEUR(payCents / 100)} more a month.`;
+    return `<p>${L`Planned: ${fmtHours(h.plannedMinutes / 60)} h a month. Worked: ${fmtHours(h.averageMinutes / 60)} h on average from ${fmtMonthName(h.months[0])} to ${fmtMonthName(h.months[2])}.`}</p>
+      ${pay ? `<p class="sensitive">${pay}</p>` : ""}
+      ${Math.abs(difference) * 10 >= h.plannedMinutes ? `<button class="btn btn-sm" type="button" data-review-hours>${L("Review planned hours")}</button>` : ""}`;
+  }
+
   // Shared by Overview and Budget, so both always show the same balance.
   function hoursHtml(h) {
     const share = h.quota > 0 ? Math.min(100, h.used / h.quota * 100) : 0;
@@ -1050,6 +1065,19 @@
   }
 
   const perPeriod = (cents, period) => period === "year" ? L`${fmtEUR(cents / 100)} a year` : L`${fmtEUR(cents / 100)} a month`;
+
+  function billListHtml({ months, unreliable }) {
+    const row = ({ name, cents, date, late }) => `<div class="sub-row">
+        <span class="sensitive"><strong>${escapeHtml(name)}</strong>
+          <small>${late ? L`expected around ${fmtDay(date)}, not seen yet` : L`around ${fmtDay(date)}`}</small></span>
+        <strong class="sensitive">${fmtEUR(cents / 100)}</strong>
+      </div>`;
+    const list = months.some(m => m.items.length)
+      ? months.map((m, index) => `<h3 class="card-label">${index ? L("Next month") : L("Rest of this month")}${m.items.length ? ` · <span class="sensitive">${fmtEUR(m.cents / 100)}</span>` : ""}</h3>
+        ${m.items.map(row).join("") || `<p class="muted">${L("Nothing expected")}</p>`}`).join("")
+      : `<p class="muted">${L("Bills appear here once a subscription has a date or a charge repeats for three months.")}</p>`;
+    return list + (unreliable ? `<p class="muted">${L`Regular charges without a reliable date, not listed: ${unreliable}.`}</p>` : "");
+  }
 
   // Shared by Overview and Budget.
   function subscriptionTotalsHtml(s) {
@@ -1246,6 +1274,13 @@
       state.budget.shifts = [...state.budget.shifts.filter(s => s.id !== candidate.id), candidate];
       el("shiftModal").close();
       changed(L("Shift saved."));
+    });
+
+    el("workedHours").addEventListener("click", event => {
+      if (!event.target.closest("[data-review-hours]")) return;
+      el("profileSettings").open = true;
+      el("bHoursMonth").focus();
+      el("bHoursMonth").scrollIntoView({ block: "center" });
     });
 
     el("balanceForm").addEventListener("submit", event => {
@@ -2031,8 +2066,9 @@
       if (index >= 3 || !account || !merchant || merchant === "Imported Transaction") continue;
       const key = JSON.stringify([account, getTxOwnership(tx), merchant.toLowerCase(), cents]);
       if (current) { paid.add(key); continue; }
-      if (!repeats.has(key)) repeats.set(key, { merchant, cents, counts: [0, 0, 0] });
+      if (!repeats.has(key)) repeats.set(key, { merchant, cents, counts: [0, 0, 0], dates: [] });
       repeats.get(key).counts[index]++;
+      repeats.get(key).dates.push(tx.date);
     }
     const suggestions = new Map();
     for (const [cat, totals] of categories) {
@@ -2389,13 +2425,18 @@
       document.getElementById("selfEmployedSummary").innerHTML = selfEmploymentHtml(own);
       setVal("bSelfCosts", fmtHours(own.costsCents / 100));
     }
+    const subscriptions = subscriptionState();
+    document.getElementById("billsCard").hidden = activeScope !== "personal";
+    document.getElementById("billList").innerHTML = billListHtml(Situation.billForecast(subscriptions.active,
+      subscriptions.toConfirm.map(c => ({ ...c, name: c.merchant })), belgianDate()));
     document.getElementById("subscriptionsCard").hidden = activeScope !== "personal";
-    document.getElementById("subscriptionList").innerHTML = subscriptionListHtml(subscriptionState());
+    document.getElementById("subscriptionList").innerHTML = subscriptionListHtml(subscriptions);
     const summary = b.tracking === "shifts" && Situation.hoursSummary(b, belgianDate());
     for (const id of ["shiftTracker", "openingField", "shiftList"]) document.getElementById(id).hidden = !summary;
     for (const id of ["priorField", "oldHoursBar", "hoursQuotaNote"]) document.getElementById(id).hidden = Boolean(summary);
     if (summary) {
       document.getElementById("budgetHours").innerHTML = hoursHtml(summary);
+      document.getElementById("workedHours").innerHTML = workedHoursHtml(b);
       document.getElementById("shiftList").innerHTML = shiftListHtml(b.shifts);
       setVal("bHoursOpening", fmtHours(currentOpening(b)));
     }

@@ -458,6 +458,7 @@
               <div class="card-header"><h2 class="card-title">Student@work hours</h2></div>
               <div id="shiftTracker" hidden>
                 <div id="budgetHours"></div>
+                <div id="workedHours"></div>
                 <div class="hours-actions">
                   <button class="btn btn-primary btn-sm" type="button" data-shift="new">+ Add shift</button>
                   <button class="btn btn-sm" type="button" data-balance>Update official balance</button>
@@ -499,6 +500,12 @@
               <p class="muted">This applies only if your social insurance fund granted you the student self-employed status.</p>
               <p class="muted">Amounts received may include VAT, which is not income. Your planned self-employment income counts for the coming months.</p>
               <p class="muted"><a href="https://www.inasti.be/fr/cotisations-sociales-en-tant-quetudiant-independant" target="_blank" rel="noopener">Read the INASTI page</a></p>
+            </div>
+
+            <div class="card" id="billsCard">
+              <div class="card-header"><h2 class="card-title">Upcoming bills</h2></div>
+              <div id="billList"></div>
+              <p class="muted">Dates are estimates from past payments. Real payments already count in your spending.</p>
             </div>
 
             <div class="card" id="subscriptionsCard">
