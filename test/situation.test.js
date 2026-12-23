@@ -26,7 +26,7 @@ function app(saved = null, fetch = async () => ({ ok: false })) {
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, shiftListHtml, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
+      hasMeaningfulState, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, shiftListHtml, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
     };
   })();`), context);
   return Object.assign(context.api, { saved: () => saved });
@@ -316,4 +316,26 @@ test("invested this month and top categories use personal payments of this month
   pay(-30, "Groceries"); pay(-80, "Shopping"); pay(-10, "Travel"); pay(-5, "Healthcare");
   assert.equal(a.investedThisMonth(), 50);
   assert.deepEqual(plain(a.topCategories(a.getCurrentMonthStats())), [["Shopping", 80], ["Groceries", 30], ["Travel", 10]]);
+});
+
+test("the guide offers hours tracking to a student without any income source", () => {
+  const a = app(), answers = { studies: "studying", trackHours: true, sources: {}, officialRemaining: "420.5" };
+  const b = a.applyGuideBudget(a.state.budget, answers);
+  assert.equal(b.tracking, "shifts");
+  assert.equal(b.officialHours.remaining, 420.5);
+  assert.ok(a.guideSteps(answers, b).includes("amounts"));
+  assert.equal(a.applyGuideBudget(b, { ...answers, officialRemaining: "" }).officialHours.remaining, 420.5, "a blank answer keeps the balance");
+  assert.equal(a.applyGuideBudget(b, { ...answers, trackHours: false }).tracking, "off");
+});
+
+test("the guide leaves non-students, older trackers and later answers alone", () => {
+  const a = app();
+  const worker = a.applyGuideBudget(a.state.budget, { studies: "notStudying", trackHours: true, sources: { salary: true }, salary: 2000, officialRemaining: "10" });
+  assert.deepEqual([worker.tracking, worker.officialHours], ["off", null]);
+  assert.equal(a.guideSteps({ studies: "notStudying", sources: {} }, worker).includes("amounts"), false);
+  const old = { ...a.state.budget, studies: "studying", tracking: "hourly", hoursMonth: 20, hoursYtdPrior: 100, hourlyRate: 10 };
+  const kept = a.applyGuideBudget(old, { studies: "studying", trackHours: true, sources: { hourlyRate: true }, hourlyRate: 10, hoursMonth: 20 });
+  assert.deepEqual([kept.tracking, kept.hoursYtdPrior], ["hourly", 100]);
+  const student = a.applyGuideBudget(a.state.budget, { studies: "studying", trackHours: true, sources: {} });
+  assert.equal(a.applyGuideBudget(student, { essentials: ["300"] }).tracking, "shifts");
 });

@@ -682,7 +682,7 @@ test("Guide answers fill the budget, clear unticked income and keep other settin
   assert.equal(b.salary, 0);
   assert.equal(b.independent, 0);
   assert.equal(b.hourlyRate * b.hoursMonth, 700);
-  assert.equal(b.tracking, "hourly");
+  assert.equal(b.tracking, "shifts");
   assert.equal(b.bufferBalance, 500);
   assert.equal(a.state.budget.salary, 800, "nothing changes before saving");
   const worker = a.applyGuideBudget(b, { studies: "notStudying", trackHours: true, sources: { salary: true }, salary: 2000, survivalBaseline: 700 });

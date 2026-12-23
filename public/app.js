@@ -1380,7 +1380,7 @@
   // Skip the questions that do not apply.
   function guideSteps(answers, budget) {
     const plan = monthlyPlan(budget), sources = Object.values(answers.sources || {});
-    return GUIDE_STEPS.filter(name => name === "amounts" ? sources.some(Boolean) : name === "split" ? plan.surplus > 0 : true);
+    return GUIDE_STEPS.filter(name => name === "amounts" ? answers.studies === "studying" || sources.some(Boolean) : name === "split" ? plan.surplus > 0 : true);
   }
 
   // Returns a new budget and only changes what was answered. Unticked sources are cleared so they never count twice.
@@ -1389,7 +1389,8 @@
     const next = { ...budget };
     if (answers.sources) {
       const on = answers.sources;
-      const tracked = answers.trackHours && on.hourlyRate && answers.studies !== "notStudying";
+      const tracked = answers.trackHours && (answers.studies === "studying" || (on.hourlyRate && answers.studies !== "notStudying"));
+      const official = tracked && Situation.decimal(answers.officialRemaining);
       Object.assign(next, {
         studies: answers.studies,
         salary: on.salary ? amount(answers.salary) : 0,
@@ -1397,8 +1398,14 @@
         hourlyRate: on.hourlyRate ? amount(answers.hourlyRate) : 0,
         hoursMonth: on.hourlyRate ? amount(answers.hoursMonth) : 0,
         fixedSupport: on.fixedSupport ? amount(answers.fixedSupport) : 0,
-        tracking: tracked ? "hourly" : budget.tracking === "separate" && answers.studies !== "notStudying" ? "separate" : "off"
+        // A tracker already in use keeps working as it is.
+        tracking: tracked ? (budget.tracking === "off" ? "shifts" : budget.tracking)
+          : budget.tracking === "separate" && answers.studies !== "notStudying" ? "separate" : "off"
       });
+      if (Number.isFinite(official)) {
+        if (next.tracking !== "shifts") Object.assign(next, Situation.startShifts(next, studentHoursUsed(next) || 0, belgianYear()));
+        next.officialHours = { date: belgianDate(), remaining: official };
+      }
     }
     if (answers.survivalBaseline !== undefined) next.survivalBaseline = amount(answers.survivalBaseline);
     if (answers.essentials) next.survivalBaseline = answers.essentials.reduce((sum, n) => sum + Math.round(amount(n) * 100), 0) / 100;
@@ -3215,7 +3222,7 @@
     let step = "welcome", added = [], resumable = false;
 
     const income = () => ({
-      studies: el("gStudies").value, trackHours: el("gTrack").checked,
+      studies: el("gStudies").value, trackHours: el("gTrack").checked, officialRemaining: el("gOfficial").value,
       sources: Object.fromEntries(Object.keys(SOURCES).map(key => [key, el("g-" + key).checked])),
       salary: el("gSalary").value, independent: el("gIndependent").value, hourlyRate: el("gRate").value,
       hoursMonth: el("gHours").value, fixedSupport: el("gSupport").value
@@ -3245,7 +3252,9 @@
           el(id).disabled = !sources[key];
         }
       }
-      el("gTrackField").hidden = studies === "notStudying" || !sources.hourlyRate;
+      el("gTrackField").hidden = studies === "notStudying" || (studies !== "studying" && !sources.hourlyRate);
+      el("gOfficialField").hidden = el("gOfficial").disabled = el("gTrackField").hidden || !el("gTrack").checked;
+      el("gIncomeResult").hidden = !Object.values(sources).some(Boolean);
       const budget = draft(), plan = monthlyPlan(budget);
       el("gIncomeResult").textContent = plan.totalIncome ? L`${fmtEUR(plan.totalIncome)} of income in a normal month.` : L("Enter at least one amount to see your total.");
       el("gResult").textContent = !plan.totalIncome || !plan.baseline ? L("Add an income and your essentials to see what is left.")
@@ -3329,7 +3338,8 @@
       // Reopening a finished setup to change one answer must not mark it as unfinished.
       resumable = state.guide !== "hidden" && setupUnfinished();
       el("gStudies").value = b.studies;
-      el("gTrack").checked = b.tracking === "hourly";
+      el("gTrack").checked = ["hourly", "shifts"].includes(b.tracking);
+      el("gOfficial").value = "";
       for (const [id, key] of [["gSalary", "salary"], ["gIndependent", "independent"], ["gRate", "hourlyRate"],
         ["gHours", "hoursMonth"], ["gSupport", "fixedSupport"], ["gOther", "survivalBaseline"]]) el(id).value = b[key] || "";
       for (const id of ESSENTIALS.slice(0, -1)) el(id).value = "";
@@ -3377,6 +3387,7 @@
         for (const f of limitFields) if ((Number(f.value) || 0) !== (Number(before[f.dataset.limit]) || 0)) setLimit(f.dataset.limit, Number(f.value) || 0, "personal");
       }
       if (state.guide === "new") state.guide = "started";
+      if (step === "income") state.studiesAsked = true;
       saveState();
       renderAll();
       return true;
