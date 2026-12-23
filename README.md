@@ -35,7 +35,7 @@ After an €8.50 café visit, **€91.50** remains for flexible spending. The ov
 
 **Plans** compares your current month with building a reserve, investing more, spending less, an exam month with fewer hours or a savings goal. It shows the effect over 3, 6 and 12 months with a low estimate for variable income. It also tests a lean month and proposes spending limits for it. Nothing changes until you review and apply a plan or limits. **Budget** holds the plan and limits themselves, and **Invest** projects how investments could grow, starting from the planned monthly amount.
 
-![Plans view comparing a fictional savings goal over 3, 6 and 12 months](docs/images/plans.png)
+![Plans view comparing a fictional savings goal over 3, 6 and 12 months, with a lean-month test below](docs/images/plans.png)
 
 - Combine a salary, hourly work, self-employment and support. Log shifts and compare them with your Student@work balance.
 - Get spending limits suggested from past months, then decide whether to apply them.
