@@ -990,6 +990,17 @@ tbody tr:hover { background: #f4f6ef; }
 .ideas-card details { margin-top: 6px; color: var(--text-muted); overflow-wrap: anywhere; }
 .ideas-card summary { font-weight: 600; cursor: pointer; }
 .idea-link { border: 0; background: transparent; padding: 6px 0; color: var(--primary); cursor: pointer; font: inherit; font-weight: 700; }
+.hours-bar { margin: 10px 0; }
+.hours-note { margin: 8px 0 0; }
+.hours-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.hours-actions .btn { min-height: 44px; }
+.shift-month { border-top: 1px solid var(--border); }
+.shift-month summary { padding: 12px 0; cursor: pointer; font-weight: 600; }
+.shift-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
+.shift-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.shift-row small { display: block; color: var(--text-muted); }
+.shift-row .btn { min-width: 44px; min-height: 44px; }
+#shiftForm .entry-half { grid-column: auto; }
 .idea-link:hover { text-decoration: underline; }
 #askIdeas { margin-top: 12px; width: 100%; }
 #ideaPayload { font-size: 12px; line-height: 1.4; max-height: 25vh; overflow: auto; padding: 12px; background: var(--surface-soft); border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

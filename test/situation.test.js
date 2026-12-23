@@ -26,7 +26,7 @@ function app(saved = null, fetch = async () => ({ ok: false })) {
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
+      hasMeaningfulState, shiftListHtml, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
     };
   })();`), context);
   return Object.assign(context.api, { saved: () => saved });
@@ -153,4 +153,42 @@ test("the quota warning follows the official balance", () => {
   assert.ok(!kinds().includes("hours"));
   a.state.budget.officialHours = { date: new Date().toISOString().slice(0, 4) + "-01-01", remaining: 100 };
   assert.ok(kinds().includes("hours"));
+});
+
+const entry = (more = {}) => S.readShift({ date: "2026-06-03", hours: "5", minutes: "30", employer: " Café  Test ", rate: "12,50", student: true, ...more }, "2026-06-15");
+
+test("a shift accepts hours, minutes and a pay written with a comma", () => {
+  assert.deepEqual(plain(entry()), { shift: { date: "2026-06-03", minutes: 330, employer: "Café Test", rate: 12.5, student: true } });
+  assert.equal(entry({ hours: "7,5", minutes: "" }).shift.minutes, 450);
+  assert.equal(entry({ rate: "" }).shift.rate, null);
+  assert.equal(entry({ hours: "24", minutes: "0" }).shift.minutes, 1440);
+});
+
+test("impossible shifts are refused with the field to correct", () => {
+  for (const [change, error] of [[{ hours: "0", minutes: "0" }, "duration"], [{ hours: "-2" }, "duration"], [{ hours: "24", minutes: "1" }, "duration"],
+    [{ hours: "abc" }, "duration"], [{ date: "2026-06-16" }, "date"], [{ date: "" }, "date"], [{ rate: "ten" }, "rate"], [{ rate: "-3" }, "rate"]]) {
+    assert.deepEqual(plain(entry(change)), { error }, JSON.stringify(change));
+  }
+});
+
+test("an identical shift is noticed, except when editing that same shift", () => {
+  const one = { ...worked("2026-06-03", 5), id: "a" };
+  assert.equal(S.sameShift([one], { ...one, id: "", employer: "café test" }), true);
+  assert.equal(S.sameShift([one], one), false);
+  assert.equal(S.sameShift([one], { ...one, id: "", minutes: 200 }), false);
+});
+
+test("a balance is read with a comma, and refuses text or a future date", () => {
+  assert.deepEqual(plain(S.readBalance({ remaining: "238,5", date: "2026-06-12" }, "2026-06-15")), { balance: { date: "2026-06-12", remaining: 238.5 } });
+  assert.deepEqual(plain(S.readBalance({ remaining: "", date: "2026-06-12" }, "2026-06-15")), { error: "remaining" });
+  assert.deepEqual(plain(S.readBalance({ remaining: "5", date: "2026-07-01" }, "2026-06-15")), { error: "date" });
+});
+
+test("the shift list shows an employer's name as text and survives being emptied", () => {
+  const a = app();
+  const html = a.shiftListHtml([worked("2026-06-03", 5, { employer: "<img src=x onerror=1>" })]);
+  assert.ok(!html.includes("<img"));
+  assert.ok(html.includes("&lt;img"));
+  assert.ok(a.shiftListHtml([]).length > 0);
+  assert.equal(hours({ shifts: [] }).left, 650);
 });

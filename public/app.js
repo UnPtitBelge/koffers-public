@@ -971,6 +971,46 @@
     return (Number(b.hoursYtdPrior) || 0) + (Number(current) || 0);
   }
 
+  const fmtHours = hours => new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 2, useGrouping: false }).format(hours);
+  const fmtDay = date => new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(date + "T00:00:00Z"));
+  const fmtMonth = month => new Intl.DateTimeFormat(LOCALE, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(month + "-01T00:00:00Z"));
+
+  // Shared by Overview and Budget, so both always show the same balance.
+  function hoursHtml(h) {
+    const share = h.quota > 0 ? Math.min(100, h.used / h.quota * 100) : 0;
+    const month = h.monthMinutes
+      ? h.payCents ? L`This month: ${fmtHours(h.monthMinutes / 60)} h, about ${fmtEUR(h.payCents / 100)}` : L`This month: ${fmtHours(h.monthMinutes / 60)} h`
+      : L("No shift this month");
+    const notes = [];
+    if (h.unpaid && h.payCents) notes.push(L("Shifts without a pay rate are left out of the estimate."));
+    if (h.gap) notes.push(L`${fmtHours(Math.abs(h.gap))} h apart from your own count. Employers may have reserved hours, a shift may be missing, or the balance may be older.`);
+    if (h.stale) notes.push(L("This balance is over 30 days old. Check Student@work again."));
+    return `<div class="kpi-value">${L`${fmtHours(h.left)} h left`}</div>
+      <div class="muted">${h.source === "official" ? L`Student@work, ${fmtDay(h.date)}` : L("By your count")}</div>
+      <div class="bar-track hours-bar"><div class="bar-fill ${share >= 95 ? "over" : share >= 80 ? "warn" : ""}" style="width:${share.toFixed(1)}%"></div></div>
+      <div>${L`Your entries: ${fmtHours(h.loggedMinutes / 60)} of ${fmtHours(h.quota)} h`}</div>
+      <div class="sensitive">${month}</div>
+      ${notes.map(note => `<p class="muted hours-note">${note}</p>`).join("")}`;
+  }
+
+  function shiftListHtml(shifts) {
+    if (!shifts.length) return `<p class="muted">${L("Your shifts will appear here.")}</p>`;
+    const months = new Map();
+    for (const s of [...shifts].sort((a, b) => b.date.localeCompare(a.date))) {
+      const month = s.date.slice(0, 7);
+      if (!months.has(month)) months.set(month, []);
+      months.get(month).push(s);
+    }
+    return [...months].map(([month, items], index) => `<details class="shift-month" ${index ? "" : "open"}>
+      <summary>${escapeHtml(fmtMonth(month))} · ${L`${fmtHours(items.reduce((sum, s) => sum + s.minutes, 0) / 60)} h`}</summary>
+      ${items.map(s => `<div class="shift-row">
+        <span><strong>${fmtDay(s.date)} · ${L`${fmtHours(s.minutes / 60)} h`}</strong>
+          <small class="sensitive">${[s.employer, s.rate ? fmtEUR(s.rate * s.minutes / 60) : "", s.student ? "" : L("Not student work")].filter(Boolean).map(escapeHtml).join(" · ")}</small></span>
+        <button class="btn btn-sm" type="button" data-shift="${escapeHtml(s.id)}">${L("Edit")}</button>
+        <button class="btn btn-sm btn-danger" type="button" data-del-shift="${escapeHtml(s.id)}" aria-label="${L("Remove shift")}">×</button>
+      </div>`).join("")}</details>`).join("");
+  }
+
   function incomeSources(b) {
     const cents = n => Math.round(Math.max(0, Number(n) || 0) * 100);
     return [
@@ -1068,6 +1108,117 @@
     window.scrollTo(0, 0);
     document.getElementById("pageTitle").focus({ preventScroll: true });
     renderAll();
+  }
+
+  // ---------- STUDENT SHIFTS ----------
+  const belgianYear = () => Number(belgianDate().slice(0, 4));
+  const currentOpening = b => b.hoursOpening?.year === belgianYear() ? b.hoursOpening.hours : 0;
+
+  // Keep the hours of an older tracker. Shifts already entered come with their own starting point.
+  function beginShifts() {
+    const b = state.budget;
+    if (b.tracking === "shifts") return;
+    state.budget = b.shifts.length || b.hoursOpening ? { ...b, tracking: "shifts" } : Situation.startShifts(b, studentHoursUsed(b) || 0, belgianYear());
+  }
+
+  function bindShifts() {
+    const el = id => document.getElementById(id);
+    let editing = null, confirmed = "";
+    const notice = (id, message) => { el(id).textContent = message; el(id).hidden = !message; };
+    const changed = message => { saveState(); renderAll(); showToast(message); };
+
+    function openShift(id) {
+      const b = state.budget, shift = b.shifts.find(s => s.id === id);
+      const last = [...b.shifts].sort((x, y) => x.date.localeCompare(y.date)).at(-1);
+      editing = shift?.id || null;
+      confirmed = "";
+      el("shiftModalTitle").textContent = shift ? L("Edit shift") : L("Add shift");
+      el("sDate").value = shift?.date || belgianDate();
+      el("sDate").max = belgianDate();
+      el("sHours").value = shift ? Math.floor(shift.minutes / 60) : "";
+      el("sMinutes").value = shift ? shift.minutes % 60 : "";
+      el("sEmployer").value = (shift || last)?.employer || "";
+      const rate = shift ? shift.rate : last ? last.rate : b.hourlyRate;
+      el("sRate").value = rate ? String(rate).replace(".", LANG === "fr" ? "," : ".") : "";
+      el("sStudent").checked = shift ? shift.student : true;
+      el("employers").innerHTML = [...new Set(b.shifts.map(s => s.employer).filter(Boolean))].map(name => `<option value="${escapeHtml(name)}"></option>`).join("");
+      // Asked once, so hours worked before Koffers are neither lost nor counted twice.
+      el("sOpeningField").hidden = Boolean(shift || b.shifts.length || (b.tracking === "shifts" && currentOpening(b)));
+      el("sOpening").value = fmtHours(b.tracking === "shifts" ? currentOpening(b) : studentHoursUsed(b) || 0).replace(/\s/g, "");
+      notice("shiftNotice", "");
+      el("shiftModal").showModal();
+      el("sHours").focus();
+    }
+
+    el("shiftForm").addEventListener("submit", event => {
+      event.preventDefault();
+      const { shift, error } = Situation.readShift({
+        date: el("sDate").value, hours: el("sHours").value, minutes: el("sMinutes").value,
+        employer: el("sEmployer").value, rate: el("sRate").value, student: el("sStudent").checked
+      }, belgianDate());
+      const opening = el("sOpeningField").hidden ? null : Situation.decimal(el("sOpening").value || "0");
+      if (error || (opening === null && !el("sOpeningField").hidden)) {
+        notice("shiftNotice", error === "date" ? L("Choose a date up to today.")
+          : error === "duration" ? L("Enter a duration of up to 24 hours.")
+            : error === "rate" ? L("Enter the hourly pay as a number, or leave it empty.") : L("Enter the hours already worked as a number."));
+        return el({ date: "sDate", duration: "sHours", rate: "sRate" }[error] || "sOpening").focus();
+      }
+      const candidate = { id: editing || crypto.randomUUID(), ...shift }, key = JSON.stringify(shift);
+      if (confirmed !== key && Situation.sameShift(state.budget.shifts, candidate)) {
+        confirmed = key;
+        return notice("shiftNotice", L("You already entered this shift. Save again to keep both."));
+      }
+      if (opening !== null) state.budget = Situation.startShifts(state.budget, opening, belgianYear());
+      else beginShifts();
+      state.budget.shifts = [...state.budget.shifts.filter(s => s.id !== candidate.id), candidate];
+      el("shiftModal").close();
+      changed(L("Shift saved."));
+    });
+
+    el("balanceForm").addEventListener("submit", event => {
+      event.preventDefault();
+      const { balance, error } = Situation.readBalance({ remaining: el("oRemaining").value, date: el("oDate").value }, belgianDate());
+      if (error) {
+        notice("balanceNotice", error === "date" ? L("Choose a date up to today.") : L("Enter the hours left as a number."));
+        return el(error === "date" ? "oDate" : "oRemaining").focus();
+      }
+      beginShifts();
+      state.budget.officialHours = balance;
+      el("balanceModal").close();
+      changed(L("Balance saved."));
+    });
+    el("btnClearBalance").addEventListener("click", () => {
+      state.budget.officialHours = null;
+      el("balanceModal").close();
+      changed(L("Balance removed. Koffers uses your own count."));
+    });
+    el("bHoursOpening").addEventListener("change", event => {
+      const hours = Situation.decimal(event.target.value.replace(/\s/g, "") || "0");
+      if (hours === null) {
+        event.target.value = fmtHours(currentOpening(state.budget));
+        return showToast(L("Enter the hours already worked as a number."));
+      }
+      state.budget.hoursOpening = hours ? { year: belgianYear(), hours } : null;
+      saveState();
+      renderAll();
+    });
+    document.addEventListener("click", event => {
+      const open = event.target.closest?.("[data-shift]"), remove = event.target.closest?.("[data-del-shift]");
+      if (open) return openShift(open.dataset.shift);
+      if (event.target.closest?.("[data-balance]")) {
+        const saved = state.budget.officialHours;
+        el("oRemaining").value = "";
+        el("oDate").value = el("oDate").max = belgianDate();
+        el("btnClearBalance").hidden = !saved;
+        notice("balanceNotice", "");
+        el("balanceModal").showModal();
+        return el("oRemaining").focus();
+      }
+      if (remove && window.confirm(L("Remove this shift?"))) {
+        state.budget.shifts = state.budget.shifts.filter(s => s.id !== remove.dataset.delShift);
+        changed(L("Shift removed."));
+      }
+    });
   }
 
   // ---------- FIRST-LAUNCH GUIDE ----------
@@ -1923,7 +2074,8 @@
     document.getElementById("trackingHint").textContent = tracking
       ? b.tracking === "hourly"
         ? L("All hourly work counts toward your tracker. For mixed work, enter student hours separately.")
-        : L("These student hours affect the tracker only. Enter the corresponding pay once below.")
+        : b.tracking === "shifts" ? L("Shifts update your hours only. Your planned income stays what you enter below.")
+          : L("These student hours affect the tracker only. Enter the corresponding pay once below.")
       : L("Your study status does not change your income.");
     const profile = b.studies === "studying" ? L("Student") : b.studies === "notStudying" ? L("Not studying") : "";
     document.getElementById("profileSummary").textContent =
@@ -1943,6 +2095,14 @@
     setVal("bTargetRunwayMonths", b.targetRunwayMonths);
     setVal("bHoursYtdPrior", b.hoursYtdPrior);
     setVal("bHoursQuota", b.hoursQuota);
+    const summary = Situation.hoursSummary(b, belgianDate());
+    for (const id of ["shiftTracker", "openingField", "shiftList"]) document.getElementById(id).hidden = !summary;
+    for (const id of ["priorField", "oldHoursBar", "hoursQuotaNote"]) document.getElementById(id).hidden = Boolean(summary);
+    if (summary) {
+      document.getElementById("budgetHours").innerHTML = hoursHtml(summary);
+      document.getElementById("shiftList").innerHTML = shiftListHtml(b.shifts);
+      setVal("bHoursOpening", fmtHours(currentOpening(b)));
+    }
 
     document.getElementById("planIncome").textContent = fmtEUR(wf.totalIncome);
     document.getElementById("allocatorBody").innerHTML = allocationBreakdown([
@@ -3365,13 +3525,15 @@
     });
     for (const [id, key] of [["bStudies", "studies"], ["bTrack", "tracking"]]) {
       document.getElementById(id).addEventListener("change", event => {
-        state.budget[key] = event.target.value;
+        if (event.target.value === "shifts") beginShifts();
+        else state.budget[key] = event.target.value;
         if (state.budget.studies === "notStudying") state.budget.tracking = "off";
         saveState();
         renderBudget();
         renderOverview();
       });
     }
+    bindShifts();
     const budgetFieldMap = {
       bSalary: "salary",
       bIndependent: "independent",

@@ -290,6 +290,7 @@
                   <label class="field" id="trackField">Student@work hours
                     <select id="bTrack">
                       <option value="off">Do not track</option>
+                      <option value="shifts">One entry per shift</option>
                       <option value="hourly">Use hourly work below</option>
                       <option value="separate">Enter separately</option>
                     </select>
@@ -406,8 +407,18 @@
             </div>
             <div class="card" id="studentTracker" hidden>
               <div class="card-header"><h2 class="card-title">Student@work hours</h2></div>
+              <div id="shiftTracker" hidden>
+                <div id="budgetHours"></div>
+                <div class="hours-actions">
+                  <button class="btn btn-primary btn-sm" type="button" data-shift="new">+ Add shift</button>
+                  <button class="btn btn-sm" type="button" data-balance>Update official balance</button>
+                </div>
+              </div>
               <div class="form-grid" style="margin-bottom:10px;">
-                <label class="field">Prior student hours
+                <label class="field" id="openingField" hidden>Hours worked this year before your first entry
+                  <input type="text" inputmode="decimal" id="bHoursOpening" />
+                </label>
+                <label class="field" id="priorField">Prior student hours
                   <input type="number" id="bHoursYtdPrior" step="0.25" min="0" />
                 </label>
                 <label class="field">Annual quota (h)
@@ -415,7 +426,7 @@
                 </label>
               </div>
 
-              <div class="envelope" style="margin-bottom:8px;">
+              <div class="envelope" id="oldHoursBar" style="margin-bottom:8px;">
                 <div class="envelope-head">
                   <span><strong>Hours used</strong></span>
                   <span class="mono" id="hoursQuotaText">0 / 650 h</span>
@@ -425,6 +436,7 @@
                 </div>
               </div>
               <div class="muted" id="hoursQuotaNote">Check your official balance on studentatwork.be.</div>
+              <div id="shiftList"></div>
             </div>
 
             <!-- Intelligent Brand, Business & Market Categorizer -->
@@ -968,6 +980,56 @@
       <div class="entry-actions">
         <button type="button" class="btn" data-close-modal="txModal">Cancel</button>
         <button class="btn btn-primary" type="submit" id="btnSaveTx">Add expense</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: Student shift -->
+  <dialog class="modal" id="shiftModal" aria-labelledby="shiftModalTitle">
+    <form id="shiftForm" novalidate>
+      <div class="card-header">
+        <h2 class="card-title" id="shiftModalTitle">Add shift</h2>
+        <button type="button" class="btn btn-sm" data-close-modal="shiftModal" aria-label="Close">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="field entry-wide">Date <input type="date" id="sDate" /></label>
+        <label class="field entry-half">Hours <input type="text" inputmode="decimal" id="sHours" placeholder="0" /></label>
+        <label class="field entry-half">Minutes <input type="text" inputmode="numeric" id="sMinutes" placeholder="0" /></label>
+        <label class="field entry-wide">Employer <input type="text" class="sensitive" id="sEmployer" maxlength="80" list="employers" autocomplete="off" /></label>
+        <datalist id="employers"></datalist>
+        <label class="field entry-wide">Net hourly pay (€, optional)
+          <input type="text" inputmode="decimal" class="sensitive" id="sRate" />
+        </label>
+      </div>
+      <label class="guide-check"><input type="checkbox" id="sStudent" checked> Worked under a student contract</label>
+      <p class="muted">A shift that ends after midnight belongs to the day it started.</p>
+      <label class="field" id="sOpeningField" hidden>Student hours already worked this year, without this shift
+        <input type="text" inputmode="decimal" id="sOpening" />
+      </label>
+      <p class="insight-item warn" id="shiftNotice" role="alert" hidden></p>
+      <div class="entry-actions">
+        <button type="button" class="btn" data-close-modal="shiftModal">Cancel</button>
+        <button class="btn btn-primary" type="submit" id="btnSaveShift">Save shift</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: Student@work balance -->
+  <dialog class="modal" id="balanceModal" aria-labelledby="balanceModalTitle">
+    <form id="balanceForm" novalidate>
+      <div class="card-header">
+        <h2 class="card-title" id="balanceModalTitle">Student@work balance</h2>
+        <button type="button" class="btn btn-sm" data-close-modal="balanceModal" aria-label="Close">×</button>
+      </div>
+      <p class="muted">Copy the hours left shown on <a href="https://www.studentatwork.be" target="_blank" rel="noopener noreferrer">studentatwork.be</a>. Koffers does not connect to it.</p>
+      <div class="form-grid">
+        <label class="field entry-wide">Hours left <input type="text" inputmode="decimal" id="oRemaining" /></label>
+        <label class="field entry-wide">Read on <input type="date" id="oDate" /></label>
+      </div>
+      <p class="insight-item warn" id="balanceNotice" role="alert" hidden></p>
+      <div class="entry-actions">
+        <button type="button" class="btn" id="btnClearBalance">Remove balance</button>
+        <button class="btn btn-primary" type="submit">Save balance</button>
       </div>
     </form>
   </dialog>

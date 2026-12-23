@@ -79,5 +79,32 @@ window.KoffersSituation = (function () {
     return { ...budget, tracking: "shifts", hoursOpening: hours ? { year, hours } : null };
   }
 
-  return { hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  // Accepts a decimal comma. Returns null for anything that is not a plain positive number or zero.
+  function decimal(value) {
+    const clean = String(value ?? "").trim().replace(",", ".");
+    return /^\d+(\.\d+)?$/.test(clean) ? Number(clean) : null;
+  }
+  const blankAsZero = value => String(value ?? "").trim() === "" ? 0 : decimal(value);
+
+  function readShift(form, today) {
+    if (!isDate(form.date) || form.date > today) return { error: "date" };
+    const hours = blankAsZero(form.hours), extra = blankAsZero(form.minutes);
+    const minutes = hours === null || extra === null ? 0 : Math.round(hours * 60 + extra);
+    if (minutes <= 0 || minutes > MAX_SHIFT_MINUTES) return { error: "duration" };
+    const rate = blankAsZero(form.rate);
+    if (rate === null) return { error: "rate" };
+    return { shift: { date: form.date, minutes, employer: text(form.employer), rate: rate || null, student: Boolean(form.student) } };
+  }
+
+  function readBalance(form, today) {
+    const remaining = decimal(form.remaining);
+    if (remaining === null) return { error: "remaining" };
+    if (!isDate(form.date) || form.date > today) return { error: "date" };
+    return { balance: { date: form.date, remaining } };
+  }
+
+  const sameShift = (shifts, shift) => shifts.some(s => s.id !== shift.id && s.date === shift.date &&
+    s.minutes === shift.minutes && s.employer.toLowerCase() === shift.employer.toLowerCase());
+
+  return { decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();
