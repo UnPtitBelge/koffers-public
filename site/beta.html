@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Demander une place dans la bêta · Koffers</title>
+  <meta name="description" content="Réponds à quelques questions sur ton budget, puis demande une place gratuite dans la bêta de Koffers. Environ trois minutes.">
+  <meta name="theme-color" content="#dfebe4">
+  <link rel="canonical" href="https://decouvrir-koffers.chouket.be/beta">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/site.css">
+  <script src="/beta.js" defer></script>
+</head>
+<body class="survey" data-step="0">
+  <a class="skip" href="#contenu">Aller au contenu</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/favicon.svg" width="38" height="38" alt="">Koffers</a>
+    <a class="link" href="/">Retour au site</a>
+  </header>
+  <main id="contenu">
+    <div class="survey-intro">
+      <h1>Demande ta place dans la bêta</h1>
+      <p class="lead">Réponds d’abord à ces questions, en trois minutes environ. Je cherche des avis francs, étudiants ou non. La bêta est gratuite, sans carte bancaire ni engagement.</p>
+    </div>
+    <form id="beta" action="/api/beta" method="post">
+<!-- questions -->
+      <p class="trap" aria-hidden="true"><label>Laisse ce champ vide <input name="site_web" tabindex="-1" autocomplete="off"></label></p>
+      <p class="status" role="alert"></p>
+      <p class="actions"><button class="button" type="submit">Envoyer mes réponses</button> <button class="link" type="button" id="back" hidden>Étape précédente</button></p>
+      <p class="note">Tes réponses sont gardées un an chez Cloudflare et envoyées à notre boîte e-mail, chez Proton. Pour les faire supprimer&nbsp;: <a href="mailto:contact@chouket.be">contact@chouket.be</a>.</p>
+    </form>
+  </main>
+  <div class="scene"><div class="sun"></div><img src="/img/hills.svg" alt=""></div>
+</body>
+</html>

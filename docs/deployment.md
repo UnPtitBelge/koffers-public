@@ -69,11 +69,16 @@ This mode is for a small private beta. Use a Worker, a KV namespace and an Acces
 
 Removing a member closes access and keeps the encrypted vault. Hosted mode requires a passphrase before the first upload and refuses readable vaults. Bank connections, online merchant lookup and Workers AI are off.
 
-## Presentation site
+## Presentation site and beta questionnaire
 
-`npm run deploy:site` publishes the pages of `site/` as a separate Worker named `koffers-site`. It holds static files only: no secret, binding or vault. The demo at `/demo` is the app itself with invented people. It answers every server request in the page, so nothing leaves the browser, and it starts again from the same data at each load.
+`npm run deploy:site` publishes the pages of `site/` at `decouvrir-koffers.chouket.be`, as a separate Worker named `koffers-site`. The first deployment creates the address and the database of answers. There is no secret to set. The mail domain `forms.chouket.be` and the recipient `contact@chouket.be` are already verified in the Cloudflare account. For another account, change the addresses in `site/wrangler.jsonc` and `site/worker.js`.
 
-Use `npm run site` to view it locally. After a visible change in the app, take the screens in `site/img` again from the demo.
+Use `npm run site` to view everything locally, with a local database and no real e-mail.
+
+- **Demo**: `/demo` is the app itself with invented people. It answers every server request in the page, so nothing leaves the browser, and it starts again from the same data at each load. After a visible change in the app, take the screens in `site/img` again from the demo.
+- **Questionnaire**: `/beta` is the only way to ask for a place. Edit the questions in `site/questions.js`; the page, the checks, the e-mail and the table follow. Each answer is stored in the D1 database `koffers-site-answers` for a year, then mailed.
+- **Read the answers**: `npm run answers` writes them all to `reponses-beta.csv`, which Git ignores. `npm run answers -- remove EMAIL` deletes those of one person. Delete the mailbox copy yourself.
+- **Invite someone**: add their address with `npm run members -- add EMAIL` and in the Access policy, as above.
 
 ## Storage and recovery
 

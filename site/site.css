@@ -115,6 +115,46 @@ footer p { max-width: 82ch; }
 .missing { min-height: 70vh; padding: 18vh var(--edge); background: var(--sky); }
 .missing p { margin-top: 28px; }
 
+/* The beta questionnaire. The sun rises with each step. */
+.survey { display: flex; flex-direction: column; min-height: 100svh; background: linear-gradient(var(--sky), #fff1d2 900px); }
+.survey main { flex: 1; width: 100%; max-width: 780px; margin: 0 auto; padding: clamp(28px, 6vh, 64px) clamp(20px, 5vw, 32px) 48px; }
+.survey h1 { font-size: clamp(2.3rem, 5vw, 3.6rem); }
+.survey-intro .lead + .lead { margin-top: 12px; }
+.survey-intro + form { margin-top: 44px; }
+.step h2 { margin-bottom: 32px; max-width: none; font-size: clamp(1.6rem, 3.4vw, 2.2rem); outline: none; }
+.step h2 span { display: block; margin-bottom: 6px; color: var(--muted); font-size: 1rem; font-weight: 600; letter-spacing: 0; }
+.step + .step { margin-top: 64px; }
+.q { margin-bottom: 40px; }
+.q legend, .q > label { display: block; padding: 0; font-size: 1.18rem; font-weight: 700; letter-spacing: -.015em; line-height: 1.35; }
+.q .hint { max-width: 60ch; margin-top: 4px; color: var(--muted); font-size: .95rem; }
+.choices { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.choices label { position: relative; display: flex; align-items: center; min-height: 48px; padding: 8px 18px; border: 2px solid #b9cbbd; border-radius: 24px; background: var(--light); cursor: pointer; line-height: 1.3; }
+.choices input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
+.choices label:hover { border-color: var(--forest); }
+.choices label:has(:checked) { border-color: var(--forest); background: var(--forest); color: var(--light); font-weight: 600; }
+.choices label:has(:disabled) { opacity: .5; cursor: not-allowed; }
+.choices label:has(:focus-visible) { outline: 3px solid var(--sun); outline-offset: 2px; }
+/* Without :has(), show the browser's own boxes. */
+@supports not selector(:has(*)) { .choices input { position: static; margin-right: 10px; opacity: 1; } }
+.q textarea, .q input:not([type=radio], [type=checkbox]) { display: block; width: 100%; min-height: 52px; margin-top: 14px; padding: 12px 16px; border: 2px solid #b9cbbd; border-radius: 14px; background: var(--light); color: inherit; font: inherit; }
+.q input[type=number] { max-width: 180px; }
+.q textarea { min-height: 104px; resize: vertical; }
+.q .error, .survey .status { color: #8c2f1d; font-weight: 600; white-space: pre-line; }
+.q .error:not(:empty) { margin-top: 10px; }
+.q [aria-invalid=true]:not([type=radio], [type=checkbox]) { border-color: #8c2f1d; }
+.trap { position: absolute; left: -9999px; }
+button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+button.link { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+button.button { background: var(--forest); color: var(--light); font-weight: 700; }
+button.button:disabled { opacity: .6; cursor: progress; }
+.survey .note { margin-top: 24px; max-width: 62ch; color: var(--muted); font-size: .92rem; }
+.scene { position: relative; height: clamp(170px, 26vh, 260px); container-type: size; }
+.scene img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scene .sun { right: 14%; bottom: 0; width: clamp(80px, 10vw, 130px); animation: none; transform: translateY(-52cqh); transition: transform .9s cubic-bezier(.2, .7, .2, 1); }
+.survey[data-step="1"] .sun { transform: translateY(-66cqh); }
+.survey[data-step="2"] .sun { transform: translateY(-80cqh); }
+.survey[data-step="3"] .sun { transform: translateY(-100cqh); }
+
 @media (min-width: 980px) {
   .top nav { display: flex; }
   .cast { grid-template-columns: 300px 1fr; gap: 64px; }
@@ -139,5 +179,5 @@ footer p { max-width: 82ch; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .sun { animation: none; }
+  .sun, .scene .sun { animation: none; transition: none; }
 }

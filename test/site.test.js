@@ -3,22 +3,33 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import vm from "node:vm";
 import "../scripts/build-site.mjs";
+import { QUESTIONS } from "../site/questions.js";
 
 const at = path => new URL("../site/dist/" + path, import.meta.url);
 const read = path => readFileSync(at(path), "utf8");
-const index = read("index.html"), demo = read("demo.html");
+const index = read("index.html"), beta = read("beta.html"), demo = read("demo.html");
 const people = [...demo.matchAll(/<option value="(\w+)">\w+, /g)].map(m => m[1]);
 
 test("the site only links to files it ships and loads nothing from elsewhere", () => {
-  for (const [name, html] of [["index", index], ["404", read("404.html")], ["demo", demo]]) {
-    const loaded = [...html.matchAll(/<(?:link|script|img|source)\b[^>]*?\b(?:href|src|srcset)="([^"]+)"/g)].map(m => m[1]);
+  for (const [name, html] of [["index", index], ["404", read("404.html")], ["merci", read("merci.html")], ["beta", beta], ["demo", demo]]) {
+    const loaded = [...html.replace(/<link rel="canonical"[^>]*>/, "").matchAll(/<(?:link|script|img|source)\b[^>]*?\b(?:href|src|srcset)="([^"]+)"/g)].map(m => m[1]);
     assert.ok(loaded.length > 1, name);
     for (const url of loaded) assert.ok(url.startsWith("/") && existsSync(at(url.slice(1).split("?")[0])), `${name}: ${url}`);
   }
   for (const [, id] of index.matchAll(/href="#([^"]+)"/g)) assert.ok(index.includes(`id="${id}"`), id);
   assert.doesNotMatch(index, /<script/);
+  assert.ok(existsSync(at(index.match(/og:image" content="https:\/\/decouvrir-koffers\.chouket\.be\/([^"]+)"/)[1])));
   assert.match(read("_headers"), /script-src 'self'/);
   assert.doesNotMatch(read("_headers"), /X-Robots-Tag/);
+});
+
+test("the questionnaire asks every question with its choices, and is the only way to ask for a place", () => {
+  for (const q of QUESTIONS) {
+    assert.ok(beta.includes(`name="${q.id}"`), q.id);
+    for (const option of q.options || []) assert.ok(beta.includes(`value="${option}"`), option);
+  }
+  assert.equal(index.split(`href="/beta"`).length, 3);
+  assert.doesNotMatch(index, /mailto:[^"]*subject/);
 });
 
 function open(search, today) {

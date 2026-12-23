@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const NAMESPACE = "koffers-beta";
 
-function wrangler(args) {
+export function wrangler(args) {
   const result = spawnSync("npx", ["wrangler", ...args], { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] });
   if (result.status !== 0) throw new Error("Wrangler did not finish. The list may be unchanged.");
   return result.stdout;
