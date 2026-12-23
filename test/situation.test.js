@@ -2679,6 +2679,11 @@ test("the amount a day is the smaller of the plan and what the accounts allow un
   assert.deepEqual(u(3500, 16000, "2026-11-15"), [1000, false, 2500], "income today");
   assert.deepEqual(u(3500, 16000, "2026-11-05"), [1000, false, 2500], "late income");
   assert.equal(until("2026-11-05", forecasted(bill("2026-11-10", 9000)), 100, 16000).perDayCents, null, "late with a shortage");
+  for (const date of ["2026-11-15", "2026-11-05"]) {
+    assert.deepEqual(u(1000, 16000, date), [0, true, 0], `${date}: the bills take everything`);
+    assert.deepEqual(u(1400, 16000, date), [400, true, 400], `${date}: less left than the plan allows`);
+    assert.equal(S.untilIncome({ date, name: "" }, forecasted(bill(date, 1000)), 3500, 16000, "2026-11-15", 2100).perDayCents, 400, `${date}: 21 euros still to set aside`);
+  }
   const none = S.untilIncome(null, forecasted(bill("2026-11-30", 1000), bill("2026-12-01", 5000)), 4200, 16000, "2026-11-15");
   assert.deepEqual([none.billCents, none.perDayCents, none.limited], [1000, 200, true]);
 });
