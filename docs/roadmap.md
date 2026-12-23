@@ -27,7 +27,7 @@ The dashboard should answer three questions. What can I spend, what changed, and
 - [x] Let users confirm, dismiss or add subscriptions, and warn when a cancelled one is charged again. They inform and never reduce flexible spending twice.
 - [x] Propose bills that vary, let users leave one-off purchases out of benchmarks and recurring detection, and keep an exam, semester and season calendar that adjusts suggestions and simulations without changing the plan or stored limits. A goal can have a deadline and be kept in limit proposals.
 - [x] Offer an income-aware alternative for personal flexible limits. Keep planned reserve and investing contributions fixed. Check the combined allocation in cents, explain shortfalls and never raise a positive cap.
-- [ ] Add independent household income plans before proposing income-aware limits for shared views.
+- [x] Let the Shared view have its own household plan: what each person puts into the shared accounts, shared essentials and money set aside. It drives Overview, the lean-month test and limit proposals for shared limits only, and never touches the personal plan. My share and All have no income-aware limits.
 
 ### First implementation
 

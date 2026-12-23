@@ -886,6 +886,7 @@ tbody tr:hover { background: #f4f6ef; }
   .flow h2,.recent-card thead { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
   .month-data { gap: 8px; }
   .month-data > :first-child .card-label { padding-right: 95px; }
+  #ovSafeLabel[hidden] ~ #ovSafeNote { padding-right: 95px; }
   .flow .kpi-value { font-size: 29px; margin: 2px 0; }
   .flow .account-tile { padding-top: 7px; }
   .flow .card-label { margin-bottom: 3px; }

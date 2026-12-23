@@ -110,7 +110,7 @@
             <p class="muted" id="ovPeriod" hidden></p>
             <div class="month-data">
               <div>
-                <div class="card-label">Flexible spending left</div>
+                <div class="card-label" id="ovSafeLabel">Flexible spending left</div>
                 <div class="kpi-value mono sensitive" id="ovSafeToSpend">€0,00</div>
                 <progress class="sensitive" id="flexProgress" aria-label="Flexible budget spent" hidden></progress>
                 <div class="muted sensitive" id="ovSafeNote">After essentials and savings</div>
@@ -299,8 +299,30 @@
       <section class="view" id="view-budget">
         <div class="bento-grid">
           <div class="dashboard-column span-7">
+            <div class="card" id="householdCard" hidden>
+              <div class="card-header">
+                <h2 class="card-title">Household plan</h2>
+                <button class="btn btn-sm" type="button" data-member="new">+ Add contribution</button>
+              </div>
+              <div id="memberList"></div>
+              <div class="form-grid" style="margin:12px 0;">
+                <label class="field">Shared essentials a month (€)
+                  <input type="number" class="sensitive" id="householdEssentials" inputmode="decimal" step="0.01" min="0" />
+                </label>
+                <label class="field">Shared money set aside a month (€)
+                  <input type="number" class="sensitive" id="householdReserve" inputmode="decimal" step="0.01" min="0" />
+                </label>
+              </div>
+              <div id="householdSummary" hidden>
+                <div class="plan-total"><span class="card-label">Contributions</span><strong class="sensitive" id="householdTotal"></strong></div>
+                <div class="sensitive" id="householdSplit"></div>
+                <p class="insight-item warn sensitive" id="householdShortfall" role="status" hidden></p>
+              </div>
+              <p class="muted">This plan is only for shared accounts. It does not change anyone’s personal plan.</p>
+            </div>
+
             <!-- Monthly income and allocation -->
-            <div class="card">
+            <div class="card" id="planCard">
               <div class="plan-summary">
                 <div class="plan-heading">
                   <h2 class="card-title">Monthly plan</h2>
@@ -397,6 +419,11 @@
               <details id="limitScenario">
                 <summary>Test a lean month</summary>
                 <div id="leanMonths"></div>
+                <div id="householdPrompt" hidden>
+                  <p class="muted">Add a household plan to test a lean month for the shared accounts.</p>
+                  <button class="btn btn-sm" type="button" data-member="new">Add the first contribution</button>
+                </div>
+                <div id="scenarioBody">
                 <p id="variableNote" class="muted sensitive"></p>
                 <div id="variableControls" role="group" aria-labelledby="leanShareTitle">
                   <p id="leanShareTitle" class="card-label">Variable income retained</p>
@@ -416,12 +443,14 @@
                     <label for="leanShare-fixedSupport">Support or other <output id="leanOutput-fixedSupport" for="leanShare-fixedSupport">100%</output></label>
                     <input type="range" min="0" max="100" step="5" value="100" id="leanShare-fixedSupport" data-share="fixedSupport">
                   </div>
+                  <div id="householdShares" hidden></div>
                 </div>
                 <div id="scenarioTotals" class="income-breakdown sensitive"></div>
                 <div class="muted">Essentials use the higher of your plan and actual spending. Your planned reserve and investment amounts stay fixed. Remaining money is shared in proportion to unused caps or historical benchmarks.</div>
                 <div id="scenarioRows" class="sensitive"></div>
                 <p class="muted" id="scenarioNote" role="status"></p>
                 <button class="btn btn-primary" id="reviewScenario" hidden>Review personal limits</button>
+                </div>
               </details>
               <p id="limitGuide" class="muted"></p>
               <div id="envelopesContainer"></div>
@@ -1177,6 +1206,26 @@
         <button type="button" class="btn btn-danger" id="removePeriod" hidden>Remove</button>
         <button type="button" class="btn" data-close-modal="periodModal">Cancel</button>
         <button class="btn btn-primary" type="submit">Save period</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="memberModal" aria-labelledby="memberModalTitle">
+    <form id="memberForm" novalidate>
+      <div class="card-header">
+        <h2 class="card-title" id="memberModalTitle">Add contribution</h2>
+        <button type="button" class="btn btn-sm" data-close-modal="memberModal" aria-label="Close">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="field entry-wide">Name <input type="text" class="sensitive" id="mName" maxlength="80" autocomplete="off" /></label>
+        <label class="field entry-wide">Amount a month (€) <input type="text" inputmode="decimal" class="sensitive" id="mAmount" /></label>
+      </div>
+      <label class="guide-check"><input type="checkbox" id="mVariable"> This amount varies</label>
+      <p class="insight-item warn" id="memberNotice" role="alert" hidden></p>
+      <div class="entry-actions">
+        <button type="button" class="btn btn-danger" id="removeMember" hidden>Remove</button>
+        <button type="button" class="btn" data-close-modal="memberModal">Cancel</button>
+        <button class="btn btn-primary" type="submit">Save contribution</button>
       </div>
     </form>
   </dialog>

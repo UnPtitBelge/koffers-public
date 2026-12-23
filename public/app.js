@@ -223,6 +223,7 @@
     if (keys.some((k) => Number(b[k]) > 0)) return true;
     if (b.shifts?.length || b.subscriptions?.length || b.officialHours || b.hoursOpening || b.selfEmployedCosts) return true;
     if (b.periods?.length || b.goal?.by || b.goal?.hold) return true;
+    if (b.household?.members?.length || b.household?.essentialsCents > 0 || b.household?.reserveCents > 0) return true;
     if (Object.keys(b.leanShares || {}).length) return true;
     if (b.goal?.name || Number(b.goal?.target) > 0 || Number(b.goal?.saved) > 0) return true;
     return Object.values(b.envelopes || {}).some(v => Number(v) > 0) ||
@@ -1496,6 +1497,92 @@
     });
   }
 
+  // ---------- HOUSEHOLD PLAN ----------
+  // Shared view only. Nothing here reads or changes the personal plan.
+  const householdPlan = () => Situation.householdPlan(state.budget.household);
+
+  function renderHousehold() {
+    const el = id => document.getElementById(id);
+    const { members, essentialsCents, reserveCents } = state.budget.household;
+    el("memberList").innerHTML = members.map(m => `<div class="sub-row">
+        <span><strong class="sensitive">${escapeHtml(m.name)}</strong>
+          <small><span class="sensitive">${fmtEUR(m.cents / 100)}</span>${m.variable ? " · " + L("This amount varies") : ""}</small></span>
+        <div><button class="btn btn-sm" type="button" data-member="${escapeHtml(m.id)}" aria-label="${L`Edit ${escapeHtml(m.name)}`}">${L("Edit")}</button></div>
+      </div>`).join("") || `<p class="muted">${L("Add what each person puts into the shared accounts each month.")}</p>`;
+    for (const [id, cents] of [["householdEssentials", essentialsCents], ["householdReserve", reserveCents]]) {
+      const field = el(id);
+      if (document.activeElement !== field) field.value = cents ? cents / 100 : "";
+    }
+    const plan = householdPlan();
+    el("householdSummary").hidden = !plan;
+    if (!plan) return;
+    el("householdTotal").textContent = fmtEUR(plan.totalIncome);
+    el("householdSplit").innerHTML = allocationBreakdown([
+      [L("Essentials"), plan.toBaseline], [L("Set aside"), plan.toBuffer], [L("Flexible"), plan.toFun]
+    ], plan.totalIncome);
+    el("householdShortfall").hidden = !plan.shortfall;
+    el("householdShortfall").textContent = plan.shortfall
+      ? L`Contributions are ${fmtEUR(plan.shortfall)} short of the shared essentials.` : "";
+  }
+
+  function bindHousehold() {
+    const el = id => document.getElementById(id);
+    let editing = null;
+    const members = () => state.budget.household.members;
+    const changed = message => { el("memberModal").close(); saveState(); renderAll(); showToast(message); };
+
+    el("memberForm").addEventListener("submit", event => {
+      event.preventDefault();
+      // A contribution is read like a monthly subscription: a name and an amount above zero.
+      const { subscription, error } = Situation.readSubscription({ name: el("mName").value, amount: el("mAmount").value, variable: el("mVariable").checked });
+      if (error) {
+        el("memberNotice").textContent = error === "name" ? L("Enter a name.") : L("Enter an amount above zero.");
+        el("memberNotice").hidden = false;
+        return el(error === "name" ? "mName" : "mAmount").focus();
+      }
+      const member = { name: subscription.name, cents: subscription.cents, variable: subscription.variable === true };
+      const existing = members().find(m => m.id === editing);
+      if (existing) Object.assign(existing, member);
+      else members().push({ id: crypto.randomUUID(), ...member });
+      changed(L("Contribution saved."));
+    });
+    el("removeMember").addEventListener("click", () => {
+      if (!window.confirm(L("Remove this contribution?"))) return;
+      state.budget.household.members = members().filter(m => m.id !== editing);
+      changed(L("Contribution removed."));
+    });
+    document.addEventListener("click", event => {
+      const button = event.target.closest?.("[data-member]");
+      if (!button) return;
+      const member = members().find(m => m.id === button.dataset.member);
+      editing = member?.id || null;
+      el("memberModalTitle").textContent = member ? L("Edit contribution") : L("Add contribution");
+      el("mName").value = member?.name || "";
+      el("mAmount").value = member ? (member.cents / 100).toFixed(2).replace(".", LANG === "fr" ? "," : ".") : "";
+      el("mVariable").checked = member?.variable === true;
+      el("removeMember").hidden = !member;
+      el("memberNotice").hidden = true;
+      el("memberModal").showModal();
+      el("mName").focus();
+    });
+    for (const [id, key] of [["householdEssentials", "essentialsCents"], ["householdReserve", "reserveCents"]]) {
+      const field = el(id);
+      field.addEventListener("input", () => {
+        const cents = Math.round((Number(field.value) || 0) * 100);
+        if (!field.validity.valid || !Number.isSafeInteger(cents)) return;
+        state.budget.household[key] = cents;
+        saveState();
+        renderBudget();
+        renderOverview();
+      });
+      field.addEventListener("blur", () => {
+        if (field.validity.valid) return;
+        field.value = state.budget.household[key] / 100 || "";
+        showToast(L("Outside the allowed range. Previous value restored."));
+      });
+    }
+  }
+
   // ---------- FIRST-LAUNCH GUIDE ----------
   // A new browser looks empty until the cloud copy is read. Never open the guide before that.
   function guideNeeded() {
@@ -1774,7 +1861,10 @@
     document.getElementById("ovPeriod").hidden = !line;
     const nw = calcNetWorth();
     const cash = calcCashTotal();
-    const wf = monthlyPlan();
+    const shared = activeScope === "shared";
+    const household = shared ? householdPlan() : null;
+    const noPlan = shared && !household;
+    const wf = shared ? household || { totalIncome: 0, baseline: 0, shortfall: 0, toFun: 0, toInvest: 0 } : monthlyPlan();
     const stats = getCurrentMonthStats();
 
     document.getElementById("ovNetWorth").textContent = fmtEUR(nw);
@@ -1786,22 +1876,27 @@
     const runwayEl = document.getElementById("ovRunwayPill");
     if (wf.baseline > 0) {
       runwayEl.textContent = L`${runwayMonths.toFixed(1)} months of essentials`;
-      runwayEl.className = `pill ${runwayMonths >= state.budget.targetRunwayMonths ? "pill-pos" : "pill-warn"}`;
+      runwayEl.className = `pill ${runwayMonths >= (shared ? 3 : state.budget.targetRunwayMonths) ? "pill-pos" : "pill-warn"}`;
     } else {
       runwayEl.textContent = L("Set monthly essentials in Budget");
       runwayEl.className = "pill pill-neutral";
     }
+    runwayEl.hidden = noPlan;
 
     const effectiveMonthIncome = Math.max(stats.income, wf.totalIncome);
     const safeToSpend = Math.max(0, wf.toFun - stats.discretionarySpend);
 
-    document.getElementById("ovSafeToSpend").textContent = fmtEUR(safeToSpend);
+    document.getElementById("ovSafeLabel").hidden = noPlan;
+    document.getElementById("ovSafeToSpend").hidden = noPlan;
+    document.getElementById("ovSafeToSpend").textContent = noPlan ? "" : fmtEUR(safeToSpend);
     const progress = document.getElementById("flexProgress");
     progress.hidden = wf.toFun <= 0;
     progress.max = wf.toFun || 1;
     progress.value = Math.min(stats.discretionarySpend, progress.max);
     progress.classList.toggle("over", stats.discretionarySpend > wf.toFun);
-    document.getElementById("ovSafeNote").textContent = wf.shortfall > 0
+    document.getElementById("ovSafeNote").classList.toggle("sensitive", !noPlan);
+    document.getElementById("ovSafeNote").textContent = noPlan ? L("Add a household plan in Budget to see what is left.")
+      : wf.shortfall > 0
       ? L`${fmtEUR(wf.shortfall)} below your monthly essentials.`
       : L`${fmtEUR(wf.toFun)} planned · ${fmtEUR(stats.discretionarySpend)} spent`;
     const planned = wf.totalIncome > stats.income;
@@ -2266,30 +2361,66 @@
     return need > Math.round(plan.toAside * 100) ? { ...plan, toAside: need / 100, goalCents: need } : plan;
   }
 
+  // Shared sliders are a preview and are never saved.
+  let householdShares = {}, householdSlidersHtml = "";
+
+  // Null in the Shared view without a household plan.
   function currentScenario(history = spendingHistory(), stats = getCurrentMonthStats()) {
-    return flexibleScenario(leanPlan(monthlyPlan()), history, stats, limitsFor(), state.budget.variableSources || {}, leanShares());
+    const shared = activeScope === "shared";
+    const plan = shared ? householdPlan() : leanPlan(monthlyPlan());
+    if (!plan) return null;
+    const variable = shared ? Object.fromEntries(state.budget.household.members.filter(m => m.variable).map(m => [m.id, true]))
+      : state.budget.variableSources || {};
+    const shares = shared ? householdShares : leanShares();
+    return { plan, variable, shares, ...flexibleScenario(plan, history, stats, limitsFor(), variable, shares) };
+  }
+
+  function renderHouseholdSliders(plan, variable) {
+    const box = document.getElementById("householdShares");
+    const html = plan.sources.filter(([, , id]) => variable[id]).map(([name, cents, id]) => {
+      const field = escapeHtml("memberShare-" + id);
+      return `<div>
+        <label for="${field}"><span class="sensitive">${escapeHtml(name)} · ${fmtEUR(cents / 100)}</span> <output for="${field}">100%</output></label>
+        <input type="range" min="0" max="100" step="5" value="100" id="${field}" data-member-share="${escapeHtml(id)}">
+      </div>`;
+    }).join("");
+    // Rebuilt only when the people change, so a slider being dragged stays in place.
+    if (html !== householdSlidersHtml) box.innerHTML = householdSlidersHtml = html;
+    for (const input of box.querySelectorAll("input")) {
+      const percent = householdShares[input.dataset.memberShare] ?? 100;
+      input.value = percent;
+      input.parentElement.querySelector("output").textContent = percent + "%";
+    }
   }
 
   function renderScenario(history, stats) {
     const box = document.getElementById("limitScenario");
-    box.hidden = activeScope !== "personal";
+    const shared = activeScope === "shared";
+    box.hidden = !shared && activeScope !== "personal";
     if (box.hidden) return;
     const scenario = currentScenario(history, stats);
-    const { variableCents, income, essential, protectedCents, spent, balance, rows, applicable } = scenario;
-    const plan = leanPlan(monthlyPlan());
-    const shares = leanShares(), variable = state.budget.variableSources || {}, sources = plan.sources;
+    document.getElementById("householdPrompt").hidden = Boolean(scenario);
+    document.getElementById("scenarioBody").hidden = !scenario;
+    document.getElementById("leanMonths").hidden = shared;
+    document.getElementById("reviewScenario").textContent = shared ? L("Review shared limits") : L("Review personal limits");
+    if (!scenario) return;
+    const { plan, variable, shares, variableCents, income, essential, protectedCents, spent, balance, rows, applicable } = scenario;
+    const sources = plan.sources;
     document.getElementById("variableControls").hidden = !variableCents;
     for (const key of Situation.SOURCE_KEYS) {
       const percent = shares[key] ?? 100;
-      document.getElementById("share-" + key).hidden = !(variable[key] === true && sources.some(([, , id]) => id === key));
+      document.getElementById("share-" + key).hidden = shared || !(variable[key] === true && sources.some(([, , id]) => id === key));
       document.getElementById("leanShare-" + key).value = percent;
       document.getElementById("leanOutput-" + key).textContent = percent + "%";
     }
-    const hourly = state.budget.variableSources?.hourlyRate && state.budget.hourlyRate > 0 && state.budget.hoursMonth > 0;
+    document.getElementById("householdShares").hidden = !shared;
+    if (shared) renderHouseholdSliders(plan, variable);
+    const hourly = !shared && variable.hourlyRate && state.budget.hourlyRate > 0 && state.budget.hoursMonth > 0;
     document.getElementById("variableNote").textContent = variableCents
       ? (hourly ? L`${fmtEUR(variableCents / 100)} variable · ${Number((state.budget.hoursMonth * (shares.hourlyRate ?? 100) / 100).toFixed(2))} projected hours` : L`${fmtEUR(variableCents / 100)} variable`)
-      : L("All income is counted. Mark variable sources in Edit profile to test a lean month.");
-    const fromCalendar = periodShare().hourlyRate;
+      : shared ? L("All contributions are counted. Mark a contribution as varying to test a lean month.")
+        : L("All income is counted. Mark variable sources in Edit profile to test a lean month.");
+    const fromCalendar = shared ? undefined : periodShare().hourlyRate;
     if (variable.hourlyRate === true && fromCalendar !== undefined && sources.some(([, , id]) => id === "hourlyRate") &&
         (state.budget.leanShares.hourlyRate ?? leanPreview.hourlyRate) === undefined) {
       const { names } = Situation.periodEffect(state.budget.periods.filter(p => p.hoursPct < 100), thisMonth());
@@ -2301,14 +2432,14 @@
       [L("Flexible spending so far"), spent], [balance < 0 ? L("Shortfall") : L("Still available"), Math.abs(balance)]
     ].map(([label, amount]) => `<div><span>${label}</span><strong>${money(amount)}</strong></div>`).join("");
     document.getElementById("scenarioTotals").classList.toggle("shortfall", balance < 0);
-    const message = !state.budget.survivalBaseline ? L("Enter your monthly essentials first.")
+    const message = !plan.baseline ? (shared ? L("Enter the shared essentials first.") : L("Enter your monthly essentials first."))
       : balance < 0 ? L("This scenario cannot cover your plan and recorded spending. No changes proposed.")
       : !balance ? L("No flexible spending left in this scenario.")
       : !rows.length ? L("Set a flexible limit or add more spending history to get a proposal.")
       : rows.some(r => !r.proposed) ? L("Too little remains to set positive limits for all categories.")
       : !applicable ? L("Current limits fit this scenario. No changes needed.")
       : L("Monthly caps include spending so far. Existing caps never increase. Categories without a limit or history stay uncapped.");
-    const show = state.budget.survivalBaseline > 0 && applicable;
+    const show = plan.baseline > 0 && applicable;
     document.getElementById("scenarioNote").textContent = plan.goalCents
       ? message + " " + L`Planned contributions include ${money(plan.goalCents)} for your goal.` : message;
     document.getElementById("scenarioRows").innerHTML = show ? rows.map(r =>
@@ -2545,7 +2676,7 @@
     setVal("bIndependent", b.independent);
     const tracking = studentHoursUsed(b) !== null;
     document.getElementById("trackField").hidden = b.studies === "notStudying";
-    document.getElementById("studentTracker").hidden = !tracking;
+    document.getElementById("studentTracker").hidden = activeScope === "shared" || !tracking;
     document.getElementById("separateField").hidden = b.tracking !== "separate";
     document.getElementById("trackingHint").textContent = tracking
       ? b.tracking === "hourly"
@@ -2571,6 +2702,11 @@
     setVal("bTargetRunwayMonths", b.targetRunwayMonths);
     setVal("bHoursYtdPrior", b.hoursYtdPrior);
     setVal("bHoursQuota", b.hoursQuota);
+    const shared = activeScope === "shared";
+    document.getElementById("planCard").hidden = shared;
+    document.getElementById("reserveCard").hidden = shared;
+    document.getElementById("householdCard").hidden = !shared;
+    if (shared) renderHousehold();
     const own = activeScope === "personal" && selfEmployment();
     document.getElementById("selfEmployedCard").hidden = !own;
     if (own) {
@@ -4054,6 +4190,7 @@
     bindShifts();
     bindSubscriptions();
     bindCalendar();
+    bindHousehold();
     const budgetFieldMap = {
       bSalary: "salary",
       bIndependent: "independent",
@@ -4096,7 +4233,11 @@
     });
     const shareControls = document.getElementById("variableControls");
     shareControls.addEventListener("input", event => {
-      const key = event.target.dataset.share;
+      const { share: key, memberShare } = event.target.dataset;
+      if (memberShare) {
+        householdShares[memberShare] = Number(event.target.value);
+        return renderScenario();
+      }
       if (!key) return;
       leanPreview[key] = Number(event.target.value);
       renderScenario();
@@ -4199,20 +4340,21 @@
       document.getElementById("showPersonal").click();
     });
     document.getElementById("reviewScenario").addEventListener("click", () => {
-      if (activeScope !== "personal" || !(state.budget.survivalBaseline > 0)) return;
+      const scope = activeScope, shared = scope === "shared";
+      if (!shared && scope !== "personal") return;
       const scenario = currentScenario();
-      if (!scenario.applicable) { renderScenario(); return; }
+      if (!scenario || !(scenario.plan.baseline > 0) || !scenario.applicable) { renderScenario(); return; }
       const changes = scenario.changes.map(r =>
         L(r.category) + " • " + (r.current ? fmtEUR(r.current / 100) : L("No limit")) + " → " + fmtEUR(r.proposed / 100));
-      if (!window.confirm([L("Apply these personal limits until you change them?"), ...changes,
-        L("Your planned income, hours and savings will stay unchanged.")].join("\n"))) return;
+      if (!window.confirm([shared ? L("Apply these shared limits until you change them?") : L("Apply these personal limits until you change them?"), ...changes,
+        shared ? L("Your household plan will stay unchanged.") : L("Your planned income, hours and savings will stay unchanged.")].join("\n"))) return;
       const overrides = state.budget.limitsByScope || {};
-      const personal = { ...overrides.personal };
-      for (const row of scenario.changes) personal[row.category] = row.proposed / 100;
-      state.budget.limitsByScope = { ...overrides, personal };
+      const limits = { ...overrides[scope] };
+      for (const row of scenario.changes) limits[row.category] = row.proposed / 100;
+      state.budget.limitsByScope = { ...overrides, [scope]: limits };
       saveState();
       renderBudget();
-      showToast(L("Personal spending limits updated."));
+      showToast(shared ? L("Shared spending limits updated.") : L("Personal spending limits updated."));
     });
 
     const limitDialog = document.getElementById("limitReview");
@@ -4543,8 +4685,9 @@
       switchView("transactions");
     }
     document.getElementById("incomeLink").addEventListener("click", () => {
-      if (monthlyPlan().totalIncome > getCurrentMonthStats().income) {
-        document.querySelector(".budget-settings").open = true;
+      const shared = activeScope === "shared", plan = shared ? householdPlan() : monthlyPlan();
+      if (plan?.totalIncome > getCurrentMonthStats().income) {
+        if (!shared) document.querySelector(".budget-settings").open = true;
         switchView("budget");
       }
       else openMonthlyRows("income");

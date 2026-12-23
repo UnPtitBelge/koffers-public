@@ -12,14 +12,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
 // The real app closure, with browser storage stubbed.
 function app(saved = null, fetch = async () => ({ ok: false }), now = null, elements = null) {
   let start;
-  const clicks = [];
+  const clicks = [], confirms = [];
   const context = vm.createContext({
     crypto, fetch, URLSearchParams, Option: class {},
     document: {
       getElementById: id => elements && elements[id], querySelectorAll: () => [], querySelector: () => ({}),
       addEventListener(name, fn) { if (name === "DOMContentLoaded") start = fn; else if (name === "click") clicks.push(fn); }
     },
-    window: { addEventListener() {}, confirm: () => true, scrollTo() {}, location: { search: "" } },
+    window: { addEventListener() {}, confirm: message => confirms.push(message) > 0, scrollTo() {}, location: { search: "" } },
     localStorage: {
       getItem: key => key === "koffers_state_v2" ? saved : null,
       setItem: (_, value) => { saved = value; }, removeItem() {}
@@ -32,14 +32,14 @@ function app(saved = null, fetch = async () => ({ ok: false }), now = null, elem
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, flexibleScenario, limitsFor, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats, prepareCsv, commitCsv, mergeEnableBankingPayload, renderPlans, renderTransactions
+      hasMeaningfulState, flexibleScenario, limitsFor, setLimit, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats, prepareCsv, commitCsv, mergeEnableBankingPayload, renderPlans, renderTransactions
     };
   })();`), context);
   if (elements) start();
   // Clicks handled for the whole page.
   const click = dataset => clicks.forEach(fn => fn({ target: { closest: selector =>
     Object.keys(dataset).some(key => selector.includes("data-" + key.replace(/[A-Z]/g, c => "-" + c.toLowerCase()))) ? { dataset } : null } }));
-  return Object.assign(context.api, { saved: () => saved, click });
+  return Object.assign(context.api, { saved: () => saved, click, confirms });
 }
 
 const shift = { id: "s1", date: "2026-03-10", minutes: 330, employer: "Café Test", rate: 13.5, student: true };
@@ -1002,4 +1002,199 @@ test("the deadline and the keep box are saved, and the guide leaves them in plac
   a.elements.goalBy.value = "";
   a.elements.goalBy.handlers.change();
   assert.equal("by" in a.state.budget.goal, false);
+});
+
+// ---------- Household plan ----------
+const member = (id, name, cents, variable = false) => ({ id, name, cents, variable });
+const home = (members, essentialsCents = 0, reserveCents = 0) => ({ members, essentialsCents, reserveCents });
+const couple = home([member("a", "Alex", 90000), member("b", "Sam", 60000, true)], 100000, 20000);
+const month = TODAY.slice(0, 7);
+const sharedSpend = (amount, category = "Dining & Cafés") =>
+  ({ id: category + amount, date: month + "-03", amount: -amount, category, merchant: "Bistro", ownership: "shared" });
+// Amounts that appear nowhere else.
+const personalPlan = { salary: 4321, survivalBaseline: 1234.56, bufferBalance: 9876, hourlyRate: 11, hoursMonth: 87,
+  studies: "studying", tracking: "hourly", hoursQuota: 613, variableSources: { salary: true }, leanShares: { salary: 70 },
+  limitsByScope: { personal: { "Dining & Cafés": 777 } } };
+
+function householdPage(household, more = {}, budget = {}) {
+  const a = page({ transactions: [sharedSpend(40)], budget: { ...personalPlan, household, ...budget }, ...more });
+  for (const id of ["memberModal"]) Object.assign(a.elements[id], { showModal() {}, close() {} });
+  return a;
+}
+const renderScope = (a, scope) => { a.setScope(scope); a.renderBudget(); a.renderOverview(); return a; };
+
+// What is on screen on Overview and Budget: elements whose card and parents are all shown.
+function visible(a) {
+  const stack = [], shown = {};
+  const html = read("index.html"), body = html.slice(html.indexOf("<body"));
+  for (const [, close, tag, attrs] of body.matchAll(/<(\/?)([a-z][a-z0-9]*)((?:\s+[^\s=>\/]+(?:="[^"]*")?)*)\s*\/?>/g)) {
+    if (close) { stack.pop(); continue; }
+    const id = attrs.match(/\sid="([^"]+)"/)?.[1];
+    const node = { id, hidden: a.elements[id]?.hidden ?? /\shidden(\s|$)/.test(attrs) };
+    if (id && stack.concat(node).some(n => n.id === "view-overview" || n.id === "view-budget") && !stack.concat(node).some(n => n.hidden)) {
+      const { textContent = "", innerHTML = "", value = "" } = a.elements[id];
+      shown[id] = `${textContent} ${innerHTML} ${value}`;
+    }
+    if (!/^(input|br|hr|img|meta|link|path|circle|rect|source)$/.test(tag)) stack.push(node);
+  }
+  return shown;
+}
+const digits = shown => Object.values(shown).join(" ").replace(/(\d)[.,\s\u00a0\u202f](?=\d)/g, "$1");
+const PERSONAL_AMOUNTS = /4321|123456|9876|613|777/;
+
+test("a household plan splits contributions, reducing the reserve before anything is missing", () => {
+  const plan = h => plain(S.householdPlan(h));
+  assert.equal(S.householdPlan(home([], 100000, 5000)), null);
+  const one = plan(home([member("a", "Alex", 90000)]));
+  assert.deepEqual([one.totalIncome, one.toFun, one.shortfall, one.sources], [900, 900, 0, [["Alex", 90000, "a"]]]);
+  const two = plan(couple);
+  assert.deepEqual([two.totalIncome, two.baseline, two.toBuffer, two.toFun, two.shortfall], [1500, 1000, 200, 300, 0]);
+  assert.deepEqual([two.toInvest, two.toAside, two.surplus], [0, 0, 500]);
+  const tight = plan({ ...couple, essentialsCents: 140000 });
+  assert.deepEqual([tight.toBuffer, tight.toFun, tight.shortfall], [100, 0, 0]);
+  const short = plan({ ...couple, essentialsCents: 160001 });
+  assert.deepEqual([short.toBuffer, short.toFun, short.shortfall, short.toBaseline], [0, 0, 100.01, 1500]);
+});
+
+test("unusable household entries are dropped, valid ones survive a reload and count as data", () => {
+  const good = member("a", "Alex", 90000, true);
+  const first = app(JSON.stringify({ version: 2, budget: { household: { essentialsCents: -5, reserveCents: 2000, members: [good, null,
+    member("b", "Sam", -100), member("c", "Kim", 0), member("d", "Lee", 10.5), member("e", "  ", 100), { name: "No id", cents: 100 },
+    { id: "f", name: "n".repeat(90), cents: 100, variable: "yes" }] } } }));
+  assert.deepEqual(plain(first.state.budget.household),
+    home([good, member("f", "n".repeat(80), 100)], 0, 2000));
+  first.saveState();
+  assert.deepEqual(plain(app(first.saved()).state.budget.household), plain(first.state.budget.household));
+  for (const household of [home([good]), home([], 100), home([], 0, 100)]) {
+    const a = app(JSON.stringify({ version: 2, budget: { household } }));
+    assert.equal(a.hasMeaningfulState(a.state), true);
+  }
+  const empty = app();
+  assert.deepEqual(plain(empty.state.budget.household), home([]));
+  assert.equal(empty.hasMeaningfulState(empty.state), false);
+});
+
+test("Personal, My share and All are the same with or without a household plan", () => {
+  const snapshot = (household, scope) => {
+    const a = renderScope(householdPage(household), scope);
+    return plain([a.monthlyPlan(), a.limitsFor("personal"),
+      Object.fromEntries(Object.entries(a.elements).map(([id, e]) => [id, [e.innerHTML, e.textContent, e.value, e.hidden]]))]);
+  };
+  for (const scope of ["personal", "my_share", "all"]) {
+    assert.deepEqual(snapshot(couple, scope), snapshot(home([]), scope), scope);
+  }
+  for (const scope of ["my_share", "all"]) {
+    const shown = visible(renderScope(householdPage(couple), scope));
+    assert.equal("householdCard" in shown, false);
+    assert.equal("limitScenario" in shown, false);
+    assert.ok("planCard" in shown && "reserveCard" in shown);
+  }
+});
+
+test("the Shared view shows no personal amount, with or without a household plan", () => {
+  for (const household of [home([]), home([], 100000, 20000), couple]) {
+    const a = householdPage(household, { accounts: [{ id: "j", bank: "KBC", name: "Joint", type: "Checking", balance: 2000, ownership: "shared" }] });
+    renderScope(a, "personal");
+    const shown = visible(renderScope(a, "shared"));
+    assert.ok("householdCard" in shown && "ovIncome" in shown && "ovInsights" in shown);
+    for (const id of ["planCard", "reserveCard", "studentTracker", "periodsCard", "billsCard", "subscriptionsCard", "completeMonths", "leanMonths"]) {
+      assert.equal(id in shown, false, id);
+    }
+    assert.doesNotMatch(digits(shown), PERSONAL_AMOUNTS);
+  }
+  const a = renderScope(householdPage(home([])), "shared");
+  const shown = visible(a);
+  assert.equal(shown.ovSafeNote.trim(), "Add a household plan in Budget to see what is left.");
+  assert.equal("ovSafeToSpend" in shown || "ovSafeLabel" in shown || "ovRunwayPill" in shown, false);
+  assert.equal(a.elements.incomeLabel.textContent, "Income");
+  assert.match(digits(shown), /4000/);
+  assert.ok("householdPrompt" in shown);
+  assert.equal("reviewScenario" in shown, false);
+  renderScope(a, "personal");
+  const back = visible(a);
+  assert.ok("ovSafeToSpend" in back && "ovRunwayPill" in back && "planCard" in back && "studentTracker" in back);
+  assert.equal("householdCard" in back, false);
+});
+
+test("Overview in the Shared view takes income, flexible money, shortfall and runway from the household plan", () => {
+  const accounts = [{ id: "j", bank: "KBC", name: "Joint", type: "Checking", balance: 2500, ownership: "shared" }];
+  const a = renderScope(householdPage(couple, { accounts }), "shared");
+  assert.match(digits(visible(a)), /150000/);
+  assert.match(a.elements.ovSafeToSpend.textContent, /260/);
+  assert.equal(a.elements.ovRunwayPill.textContent, "2.5 months of essentials");
+  assert.match(a.elements.householdSplit.innerHTML, /Essentials[\s\S]*Set aside[\s\S]*Flexible/);
+  assert.equal(a.elements.householdShortfall.hidden, true);
+  const short = renderScope(householdPage({ ...couple, essentialsCents: 170000 }), "shared");
+  assert.match(short.elements.ovSafeNote.textContent, /200.*below your monthly essentials/);
+  assert.equal(short.elements.householdShortfall.hidden, false);
+  assert.match(short.elements.householdShortfall.textContent, /200.*short of the shared essentials/);
+});
+
+test("contributions are added, checked, edited and removed, and a removed person's slider is forgotten", () => {
+  const a = householdPage(home([member("b", "Sam", 60000, true)], 50000));
+  renderScope(a, "shared");
+  const submit = () => a.elements.memberForm.handlers.submit({ preventDefault() {} });
+  a.click({ member: "new" });
+  assert.equal(a.elements.removeMember.hidden, true);
+  a.elements.mAmount.value = "900";
+  submit();
+  assert.equal(a.elements.memberNotice.textContent, "Enter a name.");
+  a.elements.mName.value = "Sam";
+  a.elements.mAmount.value = "-1";
+  submit();
+  assert.match(a.elements.memberNotice.textContent, /above zero/);
+  a.elements.mAmount.value = "900,50";
+  a.elements.mVariable.checked = true;
+  submit();
+  const added = a.state.budget.household.members[1];
+  assert.deepEqual([added.name, added.cents, added.variable], ["Sam", 90050, true]);
+
+  // Two people with one name keep their own slider.
+  a.renderBudget();
+  a.fire("variableControls", "input", { memberShare: "b" }, { value: "0" });
+  assert.match(a.elements.scenarioTotals.innerHTML.match(/Income counted<\/span><strong>([^<]+)/)[1], /900[.,]50/);
+  assert.equal(a.elements.householdShares.innerHTML.match(/data-member-share=/g).length, 2);
+  assert.deepEqual(plain(a.state.budget.leanShares), { salary: 70 });
+
+  a.click({ member: "b" });
+  a.elements.removeMember.handlers.click();
+  a.renderBudget();
+  assert.deepEqual(plain(a.state.budget.household.members.map(m => m.id)), [added.id]);
+  assert.match(a.elements.scenarioTotals.innerHTML.match(/Income counted<\/span><strong>([^<]+)/)[1], /900[.,]50/);
+  assert.doesNotMatch(a.elements.householdShares.innerHTML, /data-member-share="b"/);
+  a.click({ member: added.id });
+  a.elements.mName.value = "<Kim>";
+  submit();
+  a.renderBudget();
+  assert.match(a.elements.memberList.innerHTML, /&lt;Kim&gt;/);
+  assert.equal(app(a.saved()).state.budget.household.members[0].name, "<Kim>");
+
+  Object.assign(a.elements.householdEssentials, { value: "812.34", validity: { valid: true } });
+  a.elements.householdEssentials.handlers.input();
+  Object.assign(a.elements.householdReserve, { value: "-3", validity: { valid: false } });
+  a.elements.householdReserve.handlers.input();
+  assert.deepEqual([a.state.budget.household.essentialsCents, a.state.budget.household.reserveCents], [81234, 0]);
+});
+
+test("shared and personal limits are reviewed and applied apart", () => {
+  const caps = { "Dining & Cafés": 500 };
+  const a = householdPage(couple, {}, { limitsByScope: { personal: caps, shared: caps }, leanShares: {} });
+  renderScope(a, "shared");
+  assert.equal(a.elements.reviewScenario.textContent, "Review shared limits");
+  assert.equal(a.elements.reviewScenario.hidden, false);
+  const planBefore = plain([a.state.budget.household, a.monthlyPlan()]);
+  a.elements.reviewScenario.handlers.click();
+  assert.match(a.confirms.at(-1), /shared limits[\s\S]*household plan/);
+  assert.doesNotMatch(a.confirms.at(-1), /personal/);
+  assert.equal(a.limitsFor("shared")["Dining & Cafés"], 300);
+  assert.equal(a.limitsFor("personal")["Dining & Cafés"], 500);
+  assert.deepEqual(plain([a.state.budget.household, a.monthlyPlan()]), planBefore);
+
+  renderScope(a, "personal");
+  assert.equal(a.elements.reviewScenario.textContent, "Review personal limits");
+  a.setLimit("Dining & Cafés", 9000, "personal");
+  a.elements.reviewScenario.handlers.click();
+  assert.match(a.confirms.at(-1), /personal limits/);
+  assert.notEqual(a.limitsFor("personal")["Dining & Cafés"], 9000);
+  assert.equal(a.limitsFor("shared")["Dining & Cafés"], 300);
 });
