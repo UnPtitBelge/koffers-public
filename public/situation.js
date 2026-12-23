@@ -103,6 +103,7 @@ window.KoffersSituation = (function () {
       selfEmployedCosts: costs && Number.isInteger(costs.year) && Number.isSafeInteger(costs.cents) && costs.cents >= 0
         ? { year: costs.year, cents: costs.cents } : null,
       confirmedMonths: [...new Set(list(b.confirmedMonths).filter(m => typeof m === "string" && isDate(m + "-01")))].sort(),
+      usualPurchases: [...new Set(list(b.usualPurchases).filter(id => typeof id === "string" && id))],
       leanShares: Object.fromEntries(SOURCE_KEYS.filter(key => Number.isInteger(shares[key]) && shares[key] >= 0 && shares[key] <= 100)
         .map(key => [key, shares[key]])),
       periods: list(b.periods).map(cleanPeriod).filter(Boolean),
@@ -453,6 +454,67 @@ window.KoffersSituation = (function () {
     return { enough: true, confirmed: closed.length, usualCents: Math.round(usual), months };
   }
 
+  // ---------- Month by month ----------
+  const closedMonths = today => Array.from({ length: 12 }, (_, i) => addMonths(today, -1 - i, 1).slice(0, 7));
+  const medianOf = values => {
+    const sorted = [...values].sort((a, b) => a - b), mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  };
+
+  // The 12 closed months, newest first. Only months the user ticked feed the estimates.
+  function monthlySummary(months, confirmedMonths, today) {
+    const confirmed = new Set(list(confirmedMonths));
+    const rows = closedMonths(today).map(month => {
+      const t = months[month];
+      const coverage = confirmed.has(month) ? "complete" : t?.records ? "partial" : "missing";
+      const [incomeCents, essentialCents, flexibleCents] = coverage === "missing" ? [null, null, null]
+        : [t?.incomeCents || 0, t?.essentialCents || 0, t?.flexibleCents || 0];
+      return { month, coverage, incomeCents, essentialCents, flexibleCents,
+        savingCents: coverage === "missing" ? null : incomeCents - essentialCents - flexibleCents };
+    });
+    const complete = rows.filter(r => r.coverage === "complete");
+    const used = complete.map(r => r.month);
+    const result = { months: rows, completeMonths: used, medianIncome: null, medianEssential: null, medianSaving: null, incomeVariation: null };
+    if (complete.length < 3) return result;
+    const estimate = values => ({ cents: Math.round(medianOf(values)), months: used });
+    const incomes = complete.map(r => r.incomeCents), usual = medianOf(incomes);
+    result.medianIncome = estimate(incomes);
+    result.medianEssential = estimate(complete.map(r => r.essentialCents));
+    result.medianSaving = estimate(complete.map(r => r.savingCents));
+    if (used.some(month => months[month]?.oneOffCents > 0)) {
+      result.medianSaving.savingWithoutOneOffsCents =
+        estimate(complete.map(r => r.savingCents + (months[r.month]?.oneOffCents || 0))).cents;
+    }
+    if (usual) result.incomeVariation = { pct: Math.round((Math.max(...incomes) - Math.min(...incomes)) * 100 / usual), months: used };
+    return result;
+  }
+
+  // Each month keeps its last dated snapshot. Older snapshots have no date and belong to no month.
+  function netWorthByMonth(history, scope) {
+    const last = {};
+    for (const h of list(history)) {
+      if (h?.scope !== scope || !isDate(h.date) || !Number.isFinite(h.value)) continue;
+      const month = h.date.slice(0, 7);
+      if (!last[month] || h.date >= last[month].date) last[month] = h;
+    }
+    return Object.fromEntries(Object.entries(last).map(([month, h]) => [month, h.value]));
+  }
+
+  // At least 100 euros and three times the median of five or more purchases of the same category.
+  function unusualPurchases(purchases, dismissed, today) {
+    const months = new Set(closedMonths(today)), categories = new Map();
+    for (const p of purchases) {
+      if (!months.has(p.date.slice(0, 7))) continue;
+      if (!categories.has(p.category)) categories.set(p.category, []);
+      categories.get(p.category).push(p);
+    }
+    const usual = new Set(dismissed);
+    return [...categories.values()].filter(items => items.length >= 5).flatMap(items => {
+      const median = medianOf(items.map(p => p.cents));
+      return items.filter(p => p.cents >= 10000 && p.cents >= 3 * median && !usual.has(p.id));
+    }).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+  }
+
   // ---------- Overview ----------
   // Situations combine, so each block depends on one fact and not on a named profile.
   function overviewBlocks(state, scope, { subscriptions = false, invests = false } = {}) {
@@ -470,5 +532,5 @@ window.KoffersSituation = (function () {
   // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
   const asksOpening = budget => !list(budget.shifts).length;
 
-  return { householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  return { householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, monthlySummary, netWorthByMonth, unusualPurchases, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();
