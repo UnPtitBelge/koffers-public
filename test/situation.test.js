@@ -1547,13 +1547,13 @@ test("See growth in Invest carries the new monthly total, capped at the flexible
 });
 
 test("Budget follows one reading order, with student hours right after the limits", () => {
-  const order = ["planCard", "openLeanTest", "periodsCard", "billsCard", "subscriptionsCard", "studentTracker", "selfEmployedCard",
+  const order = ["planCard", "openLeanTest", "periodsCard", "billsCard", "subscriptionsCard", "studentTracker", "selfEmployedCard", "setAsideCard",
     "reserveCard", "monthlyCard", "historyDetails", "btnRecatAllBudget"].map(id => html.indexOf(`id="${id}"`));
   assert.deepEqual(order, [...order].sort((x, y) => x - y));
   for (const [studies, before] of [["studying", "periodsCard"], ["notStudying", "reserveCard"]]) {
     const a = page({ guide: "hidden", budget: { studies } });
     a.renderBudget();
-    assert.deepEqual(a.elements[before].preceded?.map(e => e === a.elements.studentTracker || e === a.elements.selfEmployedCard), [true, true], studies);
+    assert.deepEqual(a.elements[before].preceded, [a.elements.studentTracker, a.elements.selfEmployedCard, a.elements.setAsideCard], studies);
   }
 });
 
@@ -2682,6 +2682,7 @@ test("the amount a day is the smaller of the plan and what the accounts allow un
   for (const date of ["2026-11-15", "2026-11-05"]) {
     assert.deepEqual(u(1000, 16000, date), [0, true, 0], `${date}: the bills take everything`);
     assert.deepEqual(u(1400, 16000, date), [400, true, 400], `${date}: less left than the plan allows`);
+    assert.equal(S.untilIncome({ date, name: "" }, forecasted(bill(date, 1000)), 3500, 16000, "2026-11-15", 2100).perDayCents, 400, `${date}: 21 euros still to set aside`);
   }
   const none = S.untilIncome(null, forecasted(bill("2026-11-30", 1000), bill("2026-12-01", 5000)), 4200, 16000, "2026-11-15");
   assert.deepEqual([none.billCents, none.perDayCents, none.limited], [1000, 200, true]);
@@ -2705,4 +2706,306 @@ test("without a date the block runs to the end of the month and asks for the day
   const unknown = overviewPage({}, { transactions: rent, accounts: [account(20), account(null)] });
   assert.doesNotMatch(unknown.text(), /short|Everyday accounts|limited/);
   assert.match(unknown.text(), /a day until/);
+});
+
+// ---------- SELF-EMPLOYED ----------
+const move = (id, date, amount, category = "Self-employment", more = {}) =>
+  ({ id, date, amount, category, merchant: "Studio Test", ownership: "personal", accountId: "c", ...more });
+const fund = (id, date, amount, more) => move(id, date, amount, "Business expenses", { merchant: "Liantis", ...more });
+const bank = (id, type, more) => ({ id, type, bank: "Test", name: id, ownership: "personal", balance: 100, ...more });
+
+test("receiving 3,000 and paying 890 of contributions gives 2,110 of income and no spending", () => {
+  const rows = month => [move(month + "in", month + "-05", 3000), fund(month + "out", month + "-10", -890)];
+  const a = page({ transactions: [...rows("2026-11"), ...rows("2026-10")] });
+  const stats = a.getCurrentMonthStats();
+  assert.deepEqual([stats.income, stats.spend, stats.discretionarySpend, stats.excluded, stats.excludedCount], [2110, 0, 0, 890, 1]);
+  a.renderOverview();
+  assert.match(a.elements.ovIncome.textContent.replace(/\s/g, " "), /2.?110,00/);
+  a.renderBudget();
+  const month = a.elements.monthlyBody.innerHTML.replace(/\s/g, " ");
+  assert.match(month, /2.?110,00/);
+  assert.doesNotMatch(month, /3.?000,00|890,00/);
+});
+
+test("a refund adds back, a month can end below zero, and a payment marked Counted is ordinary spending", () => {
+  const stats = (...rows) => {
+    const s = app(JSON.stringify({ version: 2, transactions: rows }), undefined, TODAY).getCurrentMonthStats();
+    return [s.income, s.spend];
+  };
+  assert.deepEqual(stats(fund("1", TODAY, -890), fund("2", TODAY, 90)), [-800, 0]);
+  assert.deepEqual(stats(move("1", TODAY, 1000), fund("2", TODAY, -890, { isTransfer: false, manualInclusion: true })), [1000, 890]);
+  const a = page({ transactions: [fund("1", TODAY, -890)] });
+  a.renderOverview();
+  assert.match(a.elements.ovIncome.textContent, /-/);
+});
+
+test("transfers, investments and other totals do not change with the category", () => {
+  const a = app(JSON.stringify({ version: 2, transactions: [move("1", TODAY, 1000, "Salary"), move("2", TODAY, -40, "Groceries"),
+    move("3", TODAY, -200, "Internal Transfer"), move("4", TODAY, -100, "Savings & Investing"), move("5", TODAY, 30, "Internal Transfer")] }), undefined, TODAY);
+  const s = a.getCurrentMonthStats();
+  assert.deepEqual([s.income, s.spend, s.discretionarySpend, s.excluded, s.excludedCount], [1000, 40, 0, 330, 3]);
+});
+
+test("sorting again moves an old Salary debit of a social fund, whatever the profile", async () => {
+  for (const studies of ["studying", "notStudying", "unspecified"]) {
+    const old = (id, amount) => move(id, TODAY, amount, "Salary", { merchant: "Liantis", catSource: "be_brand_catalog" });
+    const a = page({ budget: { studies }, transactions: [old("1", -890), old("2", 2000)] },
+      async (url, init) => Response.json(url !== "/api/categorize" ? { ok: true }
+        : { results: JSON.parse(init.body).items.map(item => ({ id: item.id, ...classifyLocal(item) })) }));
+    a.fire("btnSmartSortLedger", "click", {});
+    await new Promise(setImmediate);
+    assert.deepEqual(plain(a.state.transactions.map(t => [t.category, t.isTransfer])), [["Business expenses", true], ["Salary", false]], studies);
+    assert.equal(a.getCurrentMonthStats().income, 1110);
+  }
+});
+
+test("an own business category becomes the built-in one, without its limit", () => {
+  for (const name of ["Frais pro", "Beroepskosten", "Professional costs", "business expenses"]) {
+    const a = app(JSON.stringify({ version: 2, categories: [name, "Pets"],
+      transactions: [move("1", TODAY, -50, name, { isTransfer: false }), move("2", TODAY, -20, name, { isTransfer: false, manualInclusion: true })],
+      rules: [{ keyword: "zyxwv", category: name, learned: true }], refusals: [{ key: "zyxwv", category: name }],
+      budget: { envelopes: { Pets: 10, [name]: 60 }, limitsByScope: { shared: { [name]: 25 } } } }));
+    const b = a.state.budget;
+    assert.deepEqual(plain([a.state.categories, a.state.transactions.map(t => [t.category, t.isTransfer]), a.state.rules[0].category,
+      a.state.refusals[0].category, b.envelopes.Pets, b.limitsByScope.shared]),
+    [["Pets"], [["Business expenses", true], ["Business expenses", false]], "Business expenses", "Business expenses", 10, {}], name);
+    assert.equal([name, "Business expenses"].some(key => Object.hasOwn(b.envelopes, key)), false, name);
+    a.saveState();
+    const again = app(a.saved());
+    again.saveState();
+    assert.deepEqual({ ...JSON.parse(again.saved()), updatedAt: 0 }, { ...JSON.parse(a.saved()), updatedAt: 0 });
+  }
+});
+
+test("a business name typed as a new category is refused", async () => {
+  for (const name of ["Frais pro", "Business costs", "Beroepskosten"]) {
+    const a = await suggest({ "Toutou Salon": "Pets" });
+    await a.ask();
+    a.rename(name);
+    a.accept();
+    assert.deepEqual([a.row("1").category, plain(a.state.categories)], ["Other", []], name);
+  }
+});
+
+const aside = (received, { moved = null, vat = 21, share = 30, today = "2026-11-15" } = {}) =>
+  plain(S.setAsideSummary({ received: received.map(([date, cents]) => ({ date, cents })), moved, settings: { vat, share, accountId: "" }, today }));
+
+test("VAT and share are taken from what the quarter received, in cents", () => {
+  const s = aside([["2026-10-01", 200000], ["2026-11-15", 220000], ["2026-09-30", 999], ["2026-11-16", 999]],
+    { moved: { own: [{ date: "2026-10-02", cents: 99025 }, { date: "2026-10-03", cents: -50000 }], mirror: [] } });
+  assert.deepEqual([s.receivedCents, s.vatCents, s.shareCents, s.neededCents, s.movedCents, s.missingCents],
+    [420000, 72893, 104132, 177025, 99025, 78000]);
+  for (const [vat, expected] of [[0, 0], [6, 566], [12, 1072], [21, 1736]]) assert.equal(aside([["2026-10-01", 10005]], { vat }).vatCents, expected, `${vat}%`);
+  assert.equal(aside([["2026-10-01", 10005]], { share: 0 }).shareCents, 0);
+  const over = aside([["2026-10-01", 1000]], { moved: { own: [{ date: "2026-10-02", cents: 5000 }], mirror: [] } });
+  assert.equal(over.missingCents, 0);
+  assert.equal(aside([]).receivedCents, 0);
+  assert.deepEqual(aside([]).deadlines.map(d => [d.kind, d.date]), [["contributions", "2026-12-31"], ["vat", "2027-01-25"]]);
+});
+
+test("a transfer counts once, and money taken out of the account is ignored", () => {
+  const moved = (own, mirror) => aside([["2026-10-01", 100000]], { moved: { own, mirror } }).movedCents;
+  const both = { date: "2026-10-05", cents: 3000 };
+  assert.equal(moved([both], [{ date: "2026-10-05", cents: -3000 }]), 3000);
+  assert.equal(moved([], [{ date: "2026-10-05", cents: -3000 }, { date: "2026-10-06", cents: 1000 }]), 3000);
+  assert.equal(moved([{ date: "2026-10-07", cents: -3000 }], []), 0);
+  assert.equal(moved([], []), 0);
+});
+
+test("the previous quarter stays until the 25th, and only when it received something", () => {
+  const rows = [["2026-09-30", 1], ["2026-10-01", 100], ["2026-12-31", 200], ["2027-01-01", 400]];
+  const at = (today, vat = 21) => aside(rows, { today, vat });
+  const dates = s => s.deadlines.map(d => d.date);
+  assert.deepEqual([at("2026-12-31").receivedCents, at("2026-12-31").previous, dates(at("2026-12-31"))], [300, null, ["2026-12-31", "2027-01-25"]]);
+  for (const today of ["2027-01-01", "2027-01-25"]) {
+    const s = at(today);
+    assert.deepEqual([s.receivedCents, s.previous.receivedCents, s.previous.from, s.previous.to, dates(s)],
+      [400, 300, "2026-10-01", "2026-12-31", ["2027-01-25", "2027-03-31"]], today);
+  }
+  assert.deepEqual([at("2027-01-26").previous, dates(at("2027-01-26"))], [null, ["2027-03-31", "2027-04-25"]]);
+  assert.deepEqual(dates(at("2027-01-10", 0)), ["2027-03-31"]);
+  assert.deepEqual(dates(aside([], { today: "2027-01-10" })), ["2027-03-31", "2027-04-25"]);
+  const leap = aside([["2028-02-29", 100], ["2028-03-31", 10], ["2028-04-01", 1]], { today: "2028-03-31" });
+  assert.deepEqual([leap.from, leap.to, leap.receivedCents], ["2028-01-01", "2028-03-31", 110]);
+});
+
+test("malformed settings are dropped and valid ones keep a vault alive across a reload", () => {
+  for (const setAside of [null, "x", { vat: 7, share: 30 }, { vat: "21", share: 30 }, { vat: 21, share: 81 }, { vat: 21, share: -1 }, { vat: 21, share: 2.5 }, { vat: 21 }]) {
+    assert.equal(app(JSON.stringify({ version: 2, budget: { setAside } })).state.budget.setAside, null, JSON.stringify(setAside));
+  }
+  const a = app(JSON.stringify({ version: 2, budget: { setAside: { vat: 0, share: 0, accountId: 5 } } }));
+  assert.equal(a.hasMeaningfulState(a.state), true);
+  a.saveState();
+  assert.deepEqual(plain(app(a.saved()).state.budget.setAside), { vat: 0, share: 0, accountId: "" });
+});
+
+const selfPage = (more = {}, accounts = [bank("c", "Checking"), bank("s", "Savings", { name: "Tax pot", iban: "BE68539007547034" })]) => page({
+  accounts, transactions: [move("in", "2026-11-03", 4200), move("joint", "2026-11-03", 999, "Self-employment", { accountId: "j", ownership: "shared" }),
+    move("out", "2026-11-04", -990.25, "Internal Transfer", { counterpartyIban: "BE68539007547034" }),
+    move("in2", "2026-11-04", 990.25, "Internal Transfer", { accountId: "s" }),
+    fund("cost", "2026-11-05", -100, { accountId: "s", merchant: "Coolblue" })], budget: { studies: "notStudying", ...more } });
+const asideText = a => (a.renderOverview(), a.elements.ovSetAside.innerHTML.replace(/\s/g, " "));
+const hasNoBareAmount = html => assert.doesNotMatch(html.replace(/<(\w+) class="[^"]*sensitive[^"]*">.*?<\/\1>/g, ""), /€/);
+
+test("the block shows what is missing for the quarter, hides amounts in privacy mode and survives a gone account", () => {
+  const settings = { vat: 21, share: 30, accountId: "s" };
+  const html = asideText(selfPage({ setAside: settings }));
+  assert.match(html, /780,00[\s\S]*4.?200,00 € received · VAT 728,93 € · contributions and tax 1.?041,32 €[\s\S]*990,25 € already set aside/);
+  assert.match(html, /by 31 December[\s\S]*VAT for October to December: by 25 January/);
+  assert.doesNotMatch(html, /Tax pot/);
+  hasNoBareAmount(html);
+  for (const accounts of [[bank("c", "Checking")], [bank("c", "Checking"), bank("s", "Savings", { ownership: "shared" })]]) {
+    const gone = asideText(selfPage({ setAside: settings }, accounts));
+    assert.match(gone, /1.?770,25[\s\S]*Choose an account to follow/);
+    assert.doesNotMatch(gone, /already set aside/);
+  }
+});
+
+test("saving the settings changes only the settings, and Budget recomputes on change", () => {
+  const a = selfPage();
+  a.renderOverview();
+  assert.equal(a.elements.ovSetAsideForm.hidden, false);
+  assert.match(a.elements.ovAsideAccount.innerHTML, /Tax pot/);
+  assert.match(read("index.html"), /id="ovAsideAccount" class="sensitive"[\s\S]*id="bAsideAccount" class="sensitive"/);
+  const untouched = () => plain([a.monthlyPlan(), a.limitsFor(), a.state.transactions, a.getCurrentMonthStats()]);
+  const before = untouched();
+  Object.assign(a.elements.ovAsideVat, { value: "21" });
+  Object.assign(a.elements.ovAsideShare, { value: "30" });
+  Object.assign(a.elements.ovAsideAccount, { value: "s" });
+  a.elements.ovSetAsideForm.handlers.submit({ preventDefault() {} });
+  assert.deepEqual(plain(app(a.saved()).state.budget.setAside), { vat: 21, share: 30, accountId: "s" });
+  assert.deepEqual(untouched(), before);
+  assert.match(asideText(a), /780,00/);
+  assert.equal(a.elements.ovSetAsideForm.hidden, true);
+  a.renderBudget();
+  assert.deepEqual([a.elements.setAsideCard.hidden, a.elements.bAsideVat.value, a.elements.bAsideShare.value, a.elements.bAsideAccount.value], [false, "21", 30, "s"]);
+  a.elements.bAsideVat.value = "0";
+  a.elements.bSetAsideForm.handlers.change();
+  assert.match(asideText(a), /269,75/);
+});
+
+test("the block and its card stay in the Personal view and need self-employment", () => {
+  const a = selfPage();
+  a.setScope("all");
+  a.renderOverview();
+  a.renderBudget();
+  assert.deepEqual([a.elements.blockSetAside.hidden, a.elements.setAsideCard.hidden], [true, true]);
+  const none = page({ transactions: [move("old", "2026-06-30", 100)], budget: { salary: 900, setAside: { vat: 21, share: 30 } } });
+  none.renderOverview();
+  none.renderBudget();
+  assert.deepEqual([none.elements.blockSetAside.hidden, none.elements.setAsideCard.hidden], [true, true]);
+  for (const state of [{ budget: { independent: 1500 } }, { transactions: [move("q3", "2026-07-01", 100)] }]) {
+    const some = page(state);
+    some.renderOverview();
+    assert.equal(some.elements.blockSetAside.hidden, false);
+  }
+});
+
+test("the block comes after this month and hours, before the next income", () => {
+  const order = budget => blocks(budget, "personal", false, {}).split(",");
+  const withAside = (budget, income) => S.overviewBlocks({ guide: "hidden", studiesAsked: true, holdings: [], budget }, "personal", { aside: true, income }).slice(0, 4).join();
+  assert.equal(withAside({ studies: "notStudying" }, true), "month,aside,income,priorities");
+  assert.equal(withAside({ studies: "studying", tracking: "shifts" }, true), "month,hours,aside,income");
+  assert.equal(withAside({ studies: "notStudying" }, false), "month,aside,priorities,accounts");
+  assert.equal(order({ studies: "notStudying" }).includes("aside"), false);
+});
+
+test("a payment for the business from a followed account does not change its goal", () => {
+  const goal = { id: "g", name: "Trip", target: 100, saved: 10, accountId: "s", since: "2026-11-01" };
+  const a = page({ accounts: [bank("s", "Savings")], budget: { goals: [goal] },
+    transactions: [move("t", "2026-11-04", 50, "Internal Transfer", { accountId: "s" }), fund("f", "2026-11-05", -40, { accountId: "s" })] });
+  a.renderPlans();
+  assert.match(a.elements.goalList.innerHTML.replace(/\s/g, " "), /60,00 €/);
+});
+
+const paidTo = (date, cents, payee = "Liantis", chosen = false) => ({ date, cents, payee, chosen });
+const settle = (today, { received = [["2026-10-05", 100000]], paid = [], own = [] } = {}) => plain(S.setAsideSummary({
+  received: received.map(([date, cents]) => ({ date, cents })), moved: { own, mirror: [] }, paid, settings: { vat: 0, share: 30, accountId: "s" }, today }));
+
+test("contributions and tax paid from another account are settled, other costs are not", () => {
+  const s = settle("2026-12-20", { own: [{ date: "2026-12-01", cents: 1000 }], paid: [paidTo("2026-12-10", 500), paidTo("2026-12-15", 700),
+    paidTo("2026-12-01", 800, "Liantis", true), paidTo("2026-12-02", 100, "SPF Finances TVA"), paidTo("2026-12-02", 200, "FOD Financien"),
+    paidTo("2026-12-02", 300, "MINFIN"), paidTo("2026-12-02", 400, "BTW Q3"), paidTo("2026-12-03", 120000, "Coolblue laptop"),
+    paidTo("2026-12-03", 900, "SPF Justice"), paidTo("2026-12-03", 900, "Group Spirit")] });
+  assert.deepEqual([s.movedCents, s.paidCents, s.missingCents], [1000, 2200, 26800]);
+  // The deadline tells what the fund received, from any account.
+  assert.deepEqual(s.deadlines[0].paid, { cents: 2000, date: "2026-12-15" });
+  assert.equal(settle("2026-12-20", { paid: [paidTo("2026-12-10", 99000)] }).missingCents, 0);
+});
+
+test("until the 25th, what is settled first covers the quarter just ended, except a fund payment", () => {
+  const received = [["2026-10-05", 100000], ["2027-01-02", 100000]];
+  const at = (today, more) => {
+    const s = settle(today, { received, ...more });
+    return [s.previous?.missingCents ?? null, s.movedCents, s.paidCents, s.missingCents];
+  };
+  // December misses 100 euros.
+  const moved = [{ date: "2026-12-01", cents: 20000 }];
+  assert.deepEqual(at("2027-01-20", { own: moved, paid: [paidTo("2027-01-20", 15000, "SPF Finances TVA")] }), [0, 0, 5000, 25000]);
+  assert.deepEqual(at("2027-01-10", { own: [...moved, { date: "2027-01-10", cents: 25000 }] }), [0, 15000, 0, 15000]);
+  assert.deepEqual(at("2027-01-10", { own: moved, paid: [paidTo("2027-01-05", 15000)] }), [10000, 0, 15000, 15000]);
+  assert.deepEqual(at("2027-01-26", { own: [...moved, { date: "2027-01-10", cents: 25000 }] }), [null, 25000, 0, 5000]);
+});
+
+const fromEveryday = (more = {}) => fund("paid", "2026-11-10", -890, more);
+const withPaid = (rows, setAside = { vat: 21, share: 30, accountId: "s" }) => {
+  const a = selfPage({ setAside });
+  a.state.transactions.push(...rows);
+  return asideText(a);
+};
+
+test("a fund already paid is no longer asked for", () => {
+  const html = withPaid([fromEveryday()]);
+  assert.match(html, /Everything is set aside[\s\S]*990,25 € already set aside · 890,00 € already paid/);
+  assert.match(html, /Social contributions: <span class="sensitive">890,00 €<\/span> paid on 10 November/);
+  hasNoBareAmount(html);
+  // From the chosen account: its money was counted when it came in.
+  assert.match(withPaid([fromEveryday({ accountId: "s" })]), /780,00[\s\S]*990,25 € already set aside<[\s\S]*paid on 10 November/);
+  const unfollowed = withPaid([fromEveryday()], { vat: 21, share: 30, accountId: "" });
+  assert.match(unfollowed, /<p class="sensitive">890,00 € already paid<\/p>[\s\S]*Choose an account/);
+  // VAT lands in Taxes & Fines on its own. A fine there is not a payment to the ministry.
+  const taxes = [["v", -300, "SPF Finances TVA"], ["a", -100, "SPF Justice"]].map(([id, amount, merchant]) => move(id, "2026-11-12", amount, "Taxes & Fines", { merchant }));
+  assert.match(withPaid(taxes), /480,00[\s\S]*990,25 € already set aside · 300,00 € already paid/);
+});
+
+test("the amount a day leaves out what is still to set aside, only when an account is chosen", () => {
+  const next = (accountId, balance) => {
+    const a = selfPage({ setAside: { vat: 21, share: 30, accountId }, independent: 9000 },
+      [bank("c", "Checking", { balance }), bank("s", "Savings")]);
+    a.state.transactions[3].accountId = "s";
+    a.renderOverview();
+    return a.elements.ovNextIncome.innerHTML.replace(/\s/g, " ");
+  };
+  // 780 to set aside out of 1,080: 300 over the 16 days left of November.
+  const chosen = next("s", 1080);
+  assert.match(chosen, />18,75 €<[\s\S]*limited by your everyday accounts[\s\S]*1.?080,00 €<\/span>, of which <span class="sensitive">780,00 €<\/span> to set aside/);
+  hasNoBareAmount(chosen);
+  const unchosen = next("", 1080);
+  assert.match(unchosen, />67,50 €</);
+  assert.doesNotMatch(unchosen, /to set aside/);
+  const small = next("s", 500);
+  assert.match(small, /Nothing left to spend freely[\s\S]*of which <span class="sensitive">500,00 €/);
+  assert.doesNotMatch(small, /short on your everyday/);
+});
+
+test("spending history takes business payments off income, not into spending", () => {
+  const a = app(JSON.stringify({ version: 2, transactions: [move("1", "2026-11-01", 3000), fund("2", "2026-11-02", -890)] }));
+  for (const w of a.spendingHistory(TODAY).windows) assert.deepEqual([w.income, w.spent], [211000, 0], `${w.days}`);
+});
+
+test("without a chosen account, a contribution typed by hand with no account is settled", () => {
+  const html = withPaid([fromEveryday({ accountId: undefined })], { vat: 21, share: 30, accountId: "" });
+  assert.match(html, /890,00 € already paid/);
+});
+
+test("a Checking account chosen to set aside is not an everyday account", () => {
+  const next = accounts => {
+    const a = selfPage({ setAside: { vat: 21, share: 30, accountId: "s" }, independent: 9000 }, accounts);
+    a.renderOverview();
+    return a.elements.ovNextIncome.innerHTML.replace(/\s/g, " ");
+  };
+  const pot = more => bank("s", "Checking", more);
+  assert.match(next([bank("c", "Checking", { balance: 1080 }), pot({ balance: null })]), /after these bills: <span class="sensitive">1.?080,00 €/);
+  assert.match(next([bank("c", "Checking", { balance: 1080 }), pot({ balance: 5000 })]), /after these bills: <span class="sensitive">1.?080,00 €/);
+  assert.doesNotMatch(next([pot({ balance: 5000 })]), /Everyday accounts after/);
 });

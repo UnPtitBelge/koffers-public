@@ -32,13 +32,14 @@ export const VALID_CATEGORIES = [
   "Taxes & Fines",
   "Other",
   "Savings & Investing",
+  "Business expenses",
   "Internal Transfer"
 ];
 
 // What a merchant lookup by AI may answer, apart from the user's own categories and "Other".
 export const NOT_SPENDING = [
   "Income", "Salary", "Self-employment", "Student Paycheck", "Allowance / Support",
-  "Savings & Investing", "Internal Transfer", "Other"
+  "Savings & Investing", "Business expenses", "Internal Transfer", "Other"
 ];
 export const SPENDING_CATEGORIES = VALID_CATEGORIES.filter((c) => !NOT_SPENDING.includes(c));
 
@@ -223,6 +224,16 @@ export const BELGIAN_BRAND_CATALOG = [
     ]
   },
 
+  // --- SELF-EMPLOYED SOCIAL INSURANCE ---
+  // Before insurance and payroll: "assurances sociales" and "Group S" are theirs. Outgoing only: some also run payrolls.
+  // Keep the names in step with FUND_PAYEE in public/situation.js.
+  {
+    category: "Business expenses", keywords: [
+      "group s", "xerius", "liantis", "partena", "acerta", "securex", "avixi", "ucm",
+      "caisse d'assurances sociales", "sociaal verzekeringsfonds", "cotisations sociales", "sociale bijdragen", "sociale bijdrage"
+    ]
+  },
+
   // --- INSURANCE ---
   // This late: "assurance" and "verzekering" must not win over a mutual fund, a rent, a pension saving or a transfer between own accounts.
   {
@@ -276,13 +287,16 @@ const WRONG_GROUP = {
   "Utilities & Telecom": /bpost[\s-]+ban(k|que)/
 };
 
+// Longer names that start other words: "Group Spirit", "partenaire".
+const WHOLE_WORDS = new Set(["group s", "partena"]);
+
 // Short keywords must be whole words ("action" is not in "transaction").
 // Longer ones also match inside a word, for Dutch compounds such as "Dorpsbakkerij".
 const CATALOG = BELGIAN_BRAND_CATALOG.map(({ category, keywords }) => ({
   category,
   keywords: keywords.map((kw) => {
     const word = kw.trim();
-    if (word.length > 6) return { word, test: (text) => text.includes(kw) };
+    if (word.length > 6 && !WHOLE_WORDS.has(word)) return { word, test: (text) => text.includes(kw) };
     const exact = new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:s|'s)?(?![\\p{L}\\p{N}])`, "u");
     return { word, test: (text) => exact.test(text) };
   })

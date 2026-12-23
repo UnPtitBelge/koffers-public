@@ -184,6 +184,7 @@ window.KoffersSituation = (function () {
         .map(key => [key, shares[key]])),
       periods: list(b.periods).map(cleanPeriod).filter(Boolean),
       household: cleanHousehold(b.household),
+      setAside: cleanSetAside(b.setAside),
       goals: cleanGoals(b),
       incomeDay: isIncomeDay(b.incomeDay) ? b.incomeDay : null
     };
@@ -272,6 +273,72 @@ window.KoffersSituation = (function () {
     const thresholds = SELF_EMPLOYED_THRESHOLDS[year] || null;
     const band = cents => thresholds && ["none", "reduced", "main"][thresholds.filter(limit => cents >= limit).length];
     return { year, receivedCents, costsCents, incomeCents, projectedCents, thresholds, band: band(incomeCents), projectedBand: band(projectedCents) };
+  }
+
+  // ---------- Self-employment: what to set aside ----------
+  const VAT_RATES = [0, 6, 12, 21];
+
+  function cleanSetAside(raw) {
+    if (!raw || !VAT_RATES.includes(raw.vat) || !Number.isInteger(raw.share) || raw.share < 0 || raw.share > 80) return null;
+    return { vat: raw.vat, share: raw.share, accountId: typeof raw.accountId === "string" ? raw.accountId : "" };
+  }
+
+  // First and last day of the calendar quarter, `back` quarters before the one of today.
+  function quarter(today, back = 0) {
+    const [year, month] = today.split("-").map(Number);
+    const from = new Date(Date.UTC(year, (Math.floor((month - 1) / 3) - back) * 3, 1)).toISOString().slice(0, 10);
+    return { from, to: addMonths(from, 2, 31) };
+  }
+
+  // Keep the fund names in step with the "Business expenses" group of src/categorizer.js.
+  const FUND_PAYEE = /(?<![\p{L}\p{N}])(group s|partena|xerius|acerta|avixi|ucm)(?![\p{L}\p{N}])|liantis|securex|caisse d'assurances sociales|sociaal verzekeringsfonds|cotisations sociales|sociale bijdragen?/iu;
+  const word = words => new RegExp(`(?<![\\p{L}\\p{N}])(${words})(?![\\p{L}\\p{N}])`, "iu");
+  const MINISTRY = word("spf|fod|fps"), VAT_WORD = word("tva|btw");
+  const isTaxPayee = label => (MINISTRY.test(label) && /finan/i.test(label)) || /minfin/i.test(label) || VAT_WORD.test(label);
+
+  // received: self-employment payments, VAT included, as { date, cents }. moved: { own, mirror } of the chosen
+  // account as for goalSaved, or null without one. paid: business payments as { date, cents, payee, chosen },
+  // chosen when made from that account.
+  function setAsideSummary({ received, moved, paid = [], settings, today }) {
+    const figures = ({ from, to }) => {
+      const within = items => items.filter(p => p.date >= from && p.date <= to && p.date <= today);
+      const sum = items => items.reduce((all, p) => all + p.cents, 0);
+      const receivedCents = sum(within(received));
+      const vatCents = Math.round(receivedCents * settings.vat / (100 + settings.vat));
+      const shareCents = Math.round((receivedCents - vatCents) * settings.share / 100);
+      const own = within(moved?.own || []);
+      // Only what came in counts. An account with records speaks for itself, as for a goal.
+      const movedCents = own.length ? sum(own.filter(p => p.cents > 0))
+        : -sum(within(moved?.mirror || []).filter(p => p.cents < 0)) || 0;
+      // What left the chosen account was counted when it came in.
+      const direct = within(paid).filter(p => !p.chosen);
+      const funds = within(paid).filter(p => FUND_PAYEE.test(p.payee));
+      const fundCents = sum(direct.filter(p => FUND_PAYEE.test(p.payee)));
+      const paidCents = fundCents + sum(direct.filter(p => !FUND_PAYEE.test(p.payee) && isTaxPayee(p.payee)));
+      return { from, to, receivedCents, vatCents, shareCents, neededCents: vatCents + shareCents, movedCents, paidCents, fundCents,
+        fund: funds.length ? { cents: sum(funds), date: funds.map(p => p.date).sort().at(-1) } : null };
+    };
+    const missing = q => Math.max(0, q.neededCents - q.movedCents - q.paidCents);
+    const current = figures(quarter(today));
+    // Until the VAT date, the quarter just ended stays in sight.
+    const ended = Number(today.slice(5, 7)) % 3 === 1 && Number(today.slice(8)) <= 25 ? figures(quarter(today, 1)) : null;
+    const previous = ended?.receivedCents ? ended : null;
+    // What is settled now pays off the quarter just ended first. A fund payment belongs to its own quarter.
+    if (previous) {
+      for (const [key, available] of [["movedCents", current.movedCents], ["paidCents", current.paidCents - current.fundCents]]) {
+        const used = Math.min(missing(previous), available);
+        previous[key] += used;
+        current[key] -= used;
+      }
+      previous.missingCents = missing(previous);
+    }
+    current.missingCents = missing(current);
+    const deadlines = [{ kind: "contributions", date: current.to, ...(current.fund && { paid: current.fund }) }];
+    if (settings.vat) {
+      const { from, to } = previous || current;
+      deadlines.push({ kind: "vat", date: addMonths(to, 1, 25), from, to });
+    }
+    return { ...current, previous, deadlines: deadlines.sort((a, b) => a.date.localeCompare(b.date)) };
   }
 
   // ---------- Subscriptions ----------
@@ -536,7 +603,7 @@ window.KoffersSituation = (function () {
 
   // forecast: billForecast. next is null when no income date is known: the end of the month is then the horizon.
   // everydayCents and flexibleCents are null when unknown.
-  function untilIncome(next, forecast, everydayCents, flexibleCents, today) {
+  function untilIncome(next, forecast, everydayCents, flexibleCents, today, asideCents = 0) {
     const monthEnd = addMonths(today, 0, 31), daysLeft = Number(monthEnd.slice(8)) - Number(today.slice(8)) + 1;
     // A late income has not arrived, so bills due today still come before it.
     const until = !next ? monthEnd : next.date > today ? next.date : today;
@@ -546,8 +613,9 @@ window.KoffersSituation = (function () {
     const afterCents = everydayCents === null ? null : everydayCents - billCents;
     // The money really there comes first: nothing a day when it does not cover the bills.
     let perDayCents = flexibleCents === null || afterCents < 0 ? null : Math.max(0, Math.floor(flexibleCents / daysLeft)), limited = false;
+    // Money still to set aside is not money to spend, though no shortage yet.
     // An income due today or late is not there yet: what is left must last at least today.
-    const capCents = afterCents === null ? null : Math.floor(afterCents / Math.max(1, days));
+    const capCents = afterCents === null ? null : Math.floor(Math.max(0, afterCents - asideCents) / Math.max(1, days));
     if (perDayCents !== null && capCents !== null && capCents < perDayCents) {
       perDayCents = capCents;
       limited = true;
@@ -624,7 +692,7 @@ window.KoffersSituation = (function () {
       result.medianSaving.savingWithoutOneOffsCents =
         estimate(complete.map(r => r.savingCents + (months[r.month]?.oneOffCents || 0))).cents;
     }
-    if (usual) result.incomeVariation = { pct: Math.round((Math.max(...incomes) - Math.min(...incomes)) * 100 / usual), months: used };
+    if (usual > 0) result.incomeVariation = { pct: Math.round((Math.max(...incomes) - Math.min(...incomes)) * 100 / usual), months: used };
     return result;
   }
 
@@ -702,15 +770,15 @@ window.KoffersSituation = (function () {
 
   // ---------- Overview ----------
   // Situations combine, so each block depends on one fact and not on a named profile.
-  // income: the plan holds at least one income source.
-  function overviewBlocks(state, scope, { subscriptions = false, invests = false, income = false } = {}) {
+  // income: the plan holds at least one income source. aside: self-employment is planned or was received.
+  function overviewBlocks(state, scope, { subscriptions = false, invests = false, income = false, aside = false } = {}) {
     const b = state.budget, personal = scope === "personal";
     const usual = ["networth", "month", "history", "accounts", "priorities", personal && subscriptions && "subscriptions", "recent"];
     if (!personal) return usual.filter(Boolean);
     const studying = b.studies === "studying";
     const ask = b.studies === "unspecified" && !state.studiesAsked && state.guide !== "new" && !state.guideStep;
-    if (!studying && !income) return [ask && "studies", ...usual].filter(Boolean);
-    return [ask && "studies", "month", studying && b.tracking !== "off" && "hours", income && "income",
+    if (!studying && !income && !aside) return [ask && "studies", ...usual].filter(Boolean);
+    return [ask && "studies", "month", studying && b.tracking !== "off" && "hours", aside && "aside", income && "income",
       (studying || subscriptions) && "subscriptions", (state.holdings.length > 0 || invests) && "investments",
       "priorities", "accounts", "recent", "networth", "history"].filter(Boolean);
   }
@@ -718,5 +786,5 @@ window.KoffersSituation = (function () {
   // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
   const asksOpening = budget => !list(budget.shifts).length;
 
-  return { nextIncome, untilIncome, readDay, MAX_CATEGORIES, cleanCategoryName, cleanCategories, cleanRefusals, ADVICE_VERSION, cleanAdvice, adviceHides, lastAnswer, suggestLimit, checkPredictions, householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, monthlySummary, netWorthByMonth, unusualPurchases, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  return { cleanSetAside, quarter, setAsideSummary, nextIncome, untilIncome, readDay, MAX_CATEGORIES, cleanCategoryName, cleanCategories, cleanRefusals, ADVICE_VERSION, cleanAdvice, adviceHides, lastAnswer, suggestLimit, checkPredictions, householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, monthlySummary, netWorthByMonth, unusualPurchases, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();

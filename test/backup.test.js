@@ -113,3 +113,14 @@ test("a backup holding an own insurance category restores it as the built-in one
   assert.deepEqual([[...b.state.categories], b.state.transactions[0].category, b.state.rules[0].category, b.state.budget.envelopes.Insurance],
     [[], "Insurance", "Insurance", 60]);
 });
+
+test("an encrypted backup keeps what to set aside and moves an own business category", async () => {
+  const a = app();
+  a.state.budget.setAside = { vat: 21, share: 30, accountId: "s" };
+  a.state.categories = ["Frais pro"];
+  a.state.transactions = [{ id: "1", date: "2026-12-01", merchant: "Zyxwv", amount: -50, category: "Frais pro" }];
+  const saved = await a.save(), b = app();
+  await b.restore(saved);
+  assert.deepEqual(JSON.parse(JSON.stringify([b.state.budget.setAside, b.state.categories, b.state.transactions[0].category, b.state.transactions[0].isTransfer])),
+    [{ vat: 21, share: 30, accountId: "s" }, [], "Business expenses", true]);
+});

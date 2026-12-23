@@ -402,3 +402,17 @@ test("an insurance place on the map is the built-in category without AI", async 
   assert.deepEqual(refused.results, []);
   assert.equal(refused.users[0].allowed.includes("Insurance"), false);
 });
+
+test("outgoing payments to a social insurance fund are Business expenses, incoming ones stay Salary", () => {
+  for (const merchant of ["Group S", "Xerius Sociaal Verzekeringsfonds", "Liantis", "Partena Professional", "Acerta Antwerpen", "Securex",
+    "Avixi", "UCM Namur", "Caisse d'assurances sociales X", "Assurances sociales Liantis", "Sociaal verzekeringsfonds Y",
+    "Cotisations sociales T4", "Sociale bijdragen 4e kwartaal", "Sociale bijdrage"]) {
+    assert.equal(categoryOf(merchant), "Business expenses", merchant);
+  }
+  assert.equal(categoryOf("Liantis", 2400), "Salary");
+  assert.equal(categoryOf("Group S", 2400), "Salary");
+  assert.equal(categoryOf("Partenamut"), "Healthcare");
+  assert.notEqual(categoryOf("Group Spirit"), "Business expenses");
+  assert.notEqual(categoryOf("Cabinet partenaire"), "Business expenses");
+  for (const merchant of ["SPF Finances TVA", "FOD Financien BTW"]) assert.equal(categoryOf(merchant), "Taxes & Fines", merchant);
+});

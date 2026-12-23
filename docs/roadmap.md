@@ -19,6 +19,7 @@ The dashboard should answer three questions. What can I spend, what changed, and
 - [x] Order Overview from the person's situation: students and anyone with a planned income see this month first. People with neither, and shared views, keep the earlier order.
 - [x] Show on the personal Overview what happens until the next income: its expected date (a day of the month the user types, or payments repeated over three closed months), the bills before it, everyday accounts after them and the amount a day left for flexible spending.
 - [x] Follow the yearly thresholds of students who are also self-employed. Budget estimates this year's income from received payments minus entered professional costs, projects it with planned income, and Overview warns near or past a threshold. Only 2026 amounts are known and contributions are not computed.
+- [x] Keep what is not yours out of reach of anyone self-employed, employees and students included: payments to social insurance funds go to a built-in Business expenses category that lowers recorded income instead of counting as personal spending, and Overview shows what to set aside each quarter from the VAT rate and share the user enters, with the official deadlines. No tax or contribution rate is computed or suggested.
 - [x] Point out possible seasonal lean months from the months the user ticks as complete, at least six of the last 24, and let the user keep a separate share of each variable source in the lean-month test.
 
 ## 2. Adaptive limits
