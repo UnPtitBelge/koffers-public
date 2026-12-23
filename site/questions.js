@@ -53,7 +53,8 @@ export function readAnswers(form) {
   const answers = {};
   for (const q of QUESTIONS) {
     if (q.when && !q.when[1].includes(answers[q.when[0]])) continue;
-    const given = form.getAll(q.id).map(v => typeof v === "string" ? v.trim() : "").filter(Boolean);
+    // A form sent without the script ends lines with two signs, where the page counted one.
+    const given = form.getAll(q.id).map(v => typeof v === "string" ? v.replaceAll("\r\n", "\n").trim() : "").filter(Boolean);
     if (!given.length && q.optional) continue;
     if (!given.length || !VALID[q.type](given, q)) return { wrong: q };
     answers[q.id] = q.type === "many" ? given : given[0];

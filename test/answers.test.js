@@ -60,6 +60,18 @@ test("no place can be asked for without every answer, an address and an agreemen
   assert.throws(s.rows, /no such table/);
 });
 
+test("the longest answers the page allows are accepted, whatever the signs", async () => {
+  const all = Object.fromEntries(QUESTIONS.filter(q => q.type === "many").map(q => [q.id, q.options.slice(0, q.max)]));
+  const lines = "a\r\n".repeat(500).slice(0, -2);
+  for (const text of ["é".repeat(1000), "’".repeat(1000), "😀".repeat(500), lines]) {
+    const s = server();
+    const result = await s.post({ ...FULL, ...all, paye: "Oui", agacement: text, priorite: text, paye_detail: text });
+    assert.equal(result.status, 303, `${text.slice(0, 2)}: ${result.text}`);
+    assert.equal(JSON.parse(s.rows()[0].answers).priorite, text.replaceAll("\r\n", "\n"));
+    assert.equal((await s.post({ ...FULL, priorite: "’".repeat(1001) })).status, 400);
+  }
+});
+
 test("an opinion without the beta keeps no address", async () => {
   const s = server();
   assert.equal((await s.post({ ...FULL, beta: "Non", paye_detail: "not asked" })).status, 303);
@@ -83,7 +95,7 @@ test("robots, floods and huge forms store nothing", async () => {
   const flood = server({ allowed: false });
   assert.equal((await flood.post(FULL)).status, 429);
   const huge = server();
-  assert.equal((await huge.post({ ...FULL, extra: "a".repeat(20_000) })).status, 413);
+  assert.equal((await huge.post({ ...FULL, extra: "a".repeat(70_000) })).status, 413);
   for (const s of [robot, flood, huge]) { assert.throws(s.rows, /no such table/); assert.equal(s.mails.length, 0); }
 });
 

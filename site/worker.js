@@ -1,7 +1,8 @@
 // The site is static files. This Worker only receives the beta questionnaire.
 import { CREATE_TABLE, QUESTIONS, asText, readAnswers } from "./questions.js";
 
-const MAX_BODY = 16_384;
+// Three texts of MAX_TEXT signs take up to 9 bytes a sign once encoded: 27,000 bytes, plus the choices.
+const MAX_BODY = 65_536;
 const say = (text, status) => new Response(text, { status, headers: {
   "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"
 } });
