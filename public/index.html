@@ -142,6 +142,30 @@
             <div id="ovHours"></div>
             <button class="idea-link" type="button" data-section="studentTracker">View my shifts ›</button>
           </div>
+          <div class="card span-6" id="blockSetAside" hidden>
+            <div class="card-header"><h2 class="card-title">Not yours to spend</h2></div>
+            <div id="ovSetAside"></div>
+            <form id="ovSetAsideForm" hidden>
+              <p class="muted">Part of what you receive for self-employment goes to VAT, social contributions and tax.</p>
+              <div class="set-aside-fields">
+                <label class="field">VAT included in what you receive
+                  <select id="ovAsideVat"><option value="0">None</option><option value="6">6%</option><option value="12">12%</option><option value="21">21%</option></select>
+                </label>
+                <label class="field">Share for contributions and tax (%)
+                  <input type="number" id="ovAsideShare" inputmode="numeric" min="0" max="80" step="1" required />
+                </label>
+                <p class="muted">Ask your accountant or your social insurance fund which share fits you. <a href="https://www.inasti.be/fr/faq/combien-de-cotisations-sociales-dois-je-payer" data-href-nl="https://www.rsvz.be/nl/faq/hoeveel-sociale-bijdragen-moet-ik-betalen" target="_blank" rel="noopener">How much social contributions are (INASTI)</a></p>
+                <label class="field">Account where you set it aside (optional)
+                  <select id="ovAsideAccount" class="sensitive"></select>
+                </label>
+              </div>
+              <div class="hours-actions"><button class="btn btn-primary" type="submit">Save</button></div>
+            </form>
+            <div id="ovSetAsideMore" hidden>
+              <p class="muted hours-note">Estimate before your professional costs. VAT dates move when they fall on a weekend: check the official calendar. <a href="https://finances.belgium.be/fr/entreprises/tva/calendrier-tva" data-href-nl="https://finances.belgium.be/nl/ondernemingen/btw/btw-kalender" target="_blank" rel="noopener">VAT calendar (FPS Finance)</a></p>
+              <button class="idea-link" type="button" data-section="setAsideCard">Change these settings ›</button>
+            </div>
+          </div>
           <div class="card span-6" id="blockNextIncome" hidden>
             <div class="card-header"><h2 class="card-title" id="ovNextTitle">Until your next income</h2></div>
             <div id="ovNextIncome"></div>
@@ -385,6 +409,7 @@
                   </label>
                   <label class="field">Net self-employment (€)
                     <input type="number" id="bIndependent" inputmode="decimal" step="0.01" min="0" />
+                    <small class="muted">What you keep after VAT, contributions, tax and costs.</small>
                   </label>
                   <label class="field">Hourly pay (€/h)
                     <input type="number" id="bHourlyRate" step="0.01" min="0" />
@@ -464,7 +489,7 @@
 
             <div class="card" id="subscriptionsCard">
               <div class="card-header">
-                <h2 class="card-title">Subscriptions</h2>
+                <h2 class="card-title" tabindex="-1">Subscriptions</h2>
                 <button class="btn btn-sm" type="button" data-sub="new">+ Add subscription</button>
               </div>
               <div id="subscriptionList"></div>
@@ -472,7 +497,7 @@
             </div>
 
             <div class="card" id="studentTracker" hidden>
-              <div class="card-header"><h2 class="card-title">Student@work hours</h2></div>
+              <div class="card-header"><h2 class="card-title" tabindex="-1">Student@work hours</h2></div>
               <div id="shiftTracker" hidden>
                 <div id="budgetHours"></div>
                 <div id="workedHours"></div>
@@ -517,6 +542,25 @@
               <p class="muted">This applies only if your social insurance fund granted you the student self-employed status.</p>
               <p class="muted">Amounts received may include VAT, which is not income. Your planned self-employment income counts for the coming months.</p>
               <p class="muted"><a href="https://www.inasti.be/fr/cotisations-sociales-en-tant-quetudiant-independant" data-href-nl="https://www.rsvz.be/nl/sociale-bijdragen-als-student-zelfstandige" target="_blank" rel="noopener">Read the INASTI page</a></p>
+            </div>
+
+            <div class="card" id="setAsideCard" hidden>
+              <div class="card-header"><h2 class="card-title" tabindex="-1">Self-employment</h2></div>
+              <form id="bSetAsideForm">
+              <div class="set-aside-fields">
+                <label class="field">VAT included in what you receive
+                  <select id="bAsideVat"><option value="0">None</option><option value="6">6%</option><option value="12">12%</option><option value="21">21%</option></select>
+                </label>
+                <label class="field">Share for contributions and tax (%)
+                  <input type="number" id="bAsideShare" inputmode="numeric" min="0" max="80" step="1" required />
+                </label>
+                <p class="muted">Ask your accountant or your social insurance fund which share fits you. <a href="https://www.inasti.be/fr/faq/combien-de-cotisations-sociales-dois-je-payer" data-href-nl="https://www.rsvz.be/nl/faq/hoeveel-sociale-bijdragen-moet-ik-betalen" target="_blank" rel="noopener">How much social contributions are (INASTI)</a></p>
+                <label class="field">Account where you set it aside (optional)
+                  <select id="bAsideAccount" class="sensitive"></select>
+                </label>
+              </div>
+              </form>
+              <p class="muted">Used to estimate what to set aside on Overview. Changes are saved at once.</p>
             </div>
 
             <div class="card" id="reserveCard">

@@ -53,13 +53,17 @@
     "Taxes & Fines",
     "Other",
     "Savings & Investing",
+    "Business expenses",
     "Internal Transfer"
   ];
+
+  // Money kept or gone to the business: never personal spending.
+  const EXCLUDED_CATEGORIES = ["Internal Transfer", "Savings & Investing", "Business expenses"];
 
   // Never proposed for an expense: income, money kept, and the absence of a category.
   const NOT_SPENDING = [
     "Income", "Salary", "Self-employment", "Student Paycheck", "Allowance / Support",
-    "Savings & Investing", "Internal Transfer"
+    ...EXCLUDED_CATEGORIES
   ];
   const allCategories = () => [...CATEGORIES, ...state.categories];
 
@@ -73,20 +77,27 @@
     "Insurance"
   ]);
 
-  // Names an own category may have had for what is now the built-in "Insurance".
-  const INSURANCE_NAMES = ["insurance", "insurances", "assurance", "assurances", "verzekering", "verzekeringen"];
+  // Names an own category may have had for what is now built in.
+  const ADOPTED_NAMES = {
+    "Insurance": ["insurance", "insurances", "assurance", "assurances", "verzekering", "verzekeringen"],
+    "Business expenses": ["business expenses", "business costs", "professional costs", "frais professionnels", "frais pro", "beroepskosten"]
+  };
+  const builtinFor = (name) => Object.keys(ADOPTED_NAMES).find((builtin) => ADOPTED_NAMES[builtin].includes(name.toLowerCase()));
 
-  // Moves what an own insurance category holds to the built-in one, without touching `raw`.
-  function adoptInsurance(raw) {
-    const old = new Set(Situation.cleanCategories(raw.categories).filter((name) => INSURANCE_NAMES.includes(name.toLowerCase())));
+  // Moves what such an own category holds to the built-in one, without touching `raw`.
+  function adoptBuiltins(raw) {
+    const old = new Map(Situation.cleanCategories(raw.categories).map((name) => [name, builtinFor(name)]).filter(([, builtin]) => builtin));
     if (!old.size) return raw;
-    const rename = (entry) => old.has(entry?.category) ? { ...entry, category: "Insurance" } : entry;
+    const rename = (entry) => old.has(entry?.category) ? { ...entry, category: old.get(entry.category) } : entry;
+    // What the user marked Counted or Excluded by hand stays so.
+    const renameTransaction = (tx) => EXCLUDED_CATEGORIES.includes(old.get(tx?.category)) && !tx.manualInclusion
+      ? { ...rename(tx), isTransfer: true } : rename(tx);
     const moveLimit = (limits) => {
       const moved = { ...limits };
-      for (const name of old) {
+      for (const [name, builtin] of old) {
         if (name === "Insurance" || !Object.hasOwn(moved, name)) continue;
-        // The user's own limit wins, but an empty one does not erase a built-in limit.
-        if (Number(moved[name]) > 0 || !(Number(moved.Insurance) > 0)) moved.Insurance = moved[name];
+        // The user's own limit wins, but an empty one does not erase a built-in limit. What is not spending takes none.
+        if (!NOT_SPENDING.includes(builtin) && (Number(moved[name]) > 0 || !(Number(moved[builtin]) > 0))) moved[builtin] = moved[name];
         delete moved[name];
       }
       return moved;
@@ -99,7 +110,7 @@
       ...raw,
       budget,
       categories: Situation.cleanCategories(raw.categories).filter((name) => !old.has(name)),
-      transactions: Array.isArray(raw.transactions) ? raw.transactions.map(rename) : raw.transactions,
+      transactions: Array.isArray(raw.transactions) ? raw.transactions.map(renameTransaction) : raw.transactions,
       rules: Array.isArray(raw.rules) ? raw.rules.map(rename) : raw.rules,
       refusals: Situation.cleanRefusals(raw.refusals).map(rename)
     };
@@ -221,7 +232,7 @@
   function migrateState(raw) {
     const base = createEmptyState();
     if (!raw || typeof raw !== "object") return base;
-    raw = adoptInsurance(raw);
+    raw = adoptBuiltins(raw);
     const categories = Situation.cleanCategories(raw.categories, CATEGORIES);
     const migrated = {
       ...base,
@@ -280,7 +291,7 @@
     const keys = ["salary", "independent", "studentHours", "hourlyRate", "hoursMonth", "fixedSupport", "survivalBaseline", "bufferBalance", "hoursYtdPrior", "incomeDay"];
     if (keys.some((k) => Number(b[k]) > 0)) return true;
     if (b.shifts?.length || b.subscriptions?.length || b.officialHours || b.hoursOpening || b.selfEmployedCosts) return true;
-    if (b.usualPurchases?.length) return true;
+    if (b.usualPurchases?.length || b.setAside) return true;
     // cleanGoals also sees the single goal of a vault not yet migrated.
     if (b.periods?.length || Situation.cleanGoals(b).length) return true;
     if (b.household?.members?.length || b.household?.essentialsCents > 0 || b.household?.reserveCents > 0) return true;
@@ -948,7 +959,7 @@
   }
 
   function isExcluded(tx) {
-    return tx.isTransfer ?? ["Internal Transfer", "Savings & Investing"].includes(tx.category);
+    return tx.isTransfer ?? EXCLUDED_CATEGORIES.includes(tx.category);
   }
 
   function getCurrentMonthStats(scope = activeScope) {
@@ -963,6 +974,8 @@
       if (isExcluded(tx)) {
         excluded += Math.abs(amt);
         excludedCount += 1;
+        // Unlike a transfer, this money is gone: it was never income to spend.
+        if (tx.category === "Business expenses") income += amt;
         continue;
       }
       if (amt > 0) {
@@ -1097,12 +1110,89 @@
       </div>`).join("")}</details>`).join("");
   }
 
+  // What the user's own accounts received for self-employment.
+  const selfEmploymentPayments = () => state.transactions.filter(tx => tx.date && tx.amount > 0 &&
+    tx.category === "Self-employment" && !isExcluded(tx) && getTxWeight(tx, "personal") > 0)
+    .map(tx => ({ date: tx.date, cents: Math.round(Number(tx.amount) * 100) }));
+
   function selfEmployment() {
     const today = belgianDate(), year = today.slice(0, 4);
-    const received = state.transactions.filter(tx => tx.date?.startsWith(year) && tx.date <= today && tx.amount > 0 &&
-      tx.category === "Self-employment" && !isExcluded(tx) && getTxWeight(tx, "personal") > 0)
-      .reduce((sum, tx) => sum + Math.round(Number(tx.amount) * 100), 0);
+    const received = selfEmploymentPayments().filter(p => p.date.startsWith(year) && p.date <= today)
+      .reduce((sum, p) => sum + p.cents, 0);
     return Situation.selfEmployedSummary(state.budget, received, today);
+  }
+
+  // ---------- SET ASIDE ----------
+  // Null when self-employment is neither planned nor recently received.
+  function setAsideState() {
+    const today = belgianDate(), received = selfEmploymentPayments(), since = Situation.quarter(today, 1).from;
+    if (!(Number(state.budget.independent) > 0) && !received.some(p => p.date >= since && p.date <= today)) return null;
+    const settings = state.budget.setAside;
+    if (!settings) return { summary: null };
+    const account = followedAccount(settings);
+    const paid = state.transactions.filter(tx => tx.date && tx.amount < 0 && tx.category === "Business expenses" &&
+      isExcluded(tx) && getTxWeight(tx, "personal") > 0)
+      .map(tx => ({ date: tx.date, cents: Math.round(-tx.amount * 100), payee: String(tx.merchant || ""), chosen: Boolean(account) && tx.accountId === account.id }));
+    return { account, summary: Situation.setAsideSummary({ received, moved: account && accountTransfers(account), paid, settings, today }) };
+  }
+
+  function setAsideHtml({ account, summary: s }) {
+    const money = cents => fmtEUR(cents / 100);
+    const months = q => [fmtMonthName(q.from.slice(0, 7)), fmtMonthName(q.to.slice(0, 7))];
+    let late = "";
+    if (s.previous?.missingCents) {
+      const [first, last] = months(s.previous);
+      late = `<p class="insight-item warn sensitive">${L`Still to set aside for ${first} to ${last}: ${money(s.previous.missingCents)}`}</p>`;
+    }
+    const settled = [
+      account && (s.movedCents || !s.paidCents) && L`${money(s.movedCents)} already set aside`,
+      s.paidCents && L`${money(s.paidCents)} already paid`
+    ].filter(Boolean).join(" · ");
+    const figures = !s.receivedCents ? `<p>${L("Nothing received for your self-employment this quarter.")}</p>`
+      : `${s.missingCents ? `<div class="kpi-value mono sensitive">${money(s.missingCents)}</div><div class="muted">${L("to set aside for this quarter")}</div>`
+        : `<p><strong>${L("Everything is set aside for this quarter.")}</strong></p>`}
+        <p class="sensitive">${L`${money(s.receivedCents)} received · VAT ${money(s.vatCents)} · contributions and tax ${money(s.shareCents)}`}</p>
+        ${settled ? `<p class="sensitive">${settled}</p>` : ""}
+        ${account ? "" : `<p class="muted">${L("Choose an account to follow what you set aside.")}</p>`}`;
+    const deadlines = s.deadlines.map(d => {
+      const by = fmtLongDay(d.date);
+      if (d.paid) {
+        const amount = `<span class="sensitive">${money(d.paid.cents)}</span>`;
+        return `<p>${L`Social contributions: ${amount} paid on ${fmtLongDay(d.paid.date)}`}</p>`;
+      }
+      if (d.kind === "contributions") return `<p>${L`Social contributions: on your fund’s account by ${by}`}</p>`;
+      const [first, last] = months(d);
+      return `<p>${L`VAT for ${first} to ${last}: by ${by}`}</p>`;
+    }).join("");
+    return late + figures + deadlines;
+  }
+
+  // The same three fields on Overview ("ov") and in Budget ("b").
+  function fillSetAsideForm(prefix) {
+    const field = name => document.getElementById(prefix + name), settings = state.budget.setAside;
+    const accounts = state.accounts.filter(a => a.ownership !== "shared"), select = field("AsideAccount");
+    const chosen = settings ? settings.accountId : select.value;
+    select.innerHTML = `<option value="">${L("No account")}</option>` +
+      accounts.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(formatAccountLabel(a, true))}</option>`).join("");
+    select.value = accounts.some(a => a.id === chosen) ? chosen : "";
+    if (!settings) return;
+    field("AsideVat").value = String(settings.vat);
+    if (document.activeElement !== field("AsideShare")) field("AsideShare").value = settings.share;
+  }
+
+  function saveSetAside(prefix) {
+    const field = name => document.getElementById(prefix + name), share = field("AsideShare");
+    // Nothing to save until a share is typed.
+    if (!String(share.value).trim()) return false;
+    const settings = Situation.cleanSetAside({ vat: Number(field("AsideVat").value), share: Number(share.value), accountId: field("AsideAccount").value });
+    if (!settings) {
+      share.reportValidity();
+      return false;
+    }
+    state.budget.setAside = settings;
+    saveState();
+    renderAll();
+    return true;
   }
 
   const bandText = band => band === "none" ? L("Below the first threshold: no contributions would be due.")
@@ -1954,7 +2044,7 @@
 
   const OVERVIEW_IDS = {
     studies: "blockStudies", networth: "blockNetWorth", month: "blockMonth", history: "historyPanel", hours: "blockHours",
-    income: "blockNextIncome", subscriptions: "blockSubscriptions", investments: "blockInvestments", accounts: "blockAccounts",
+    aside: "blockSetAside", income: "blockNextIncome", subscriptions: "blockSubscriptions", investments: "blockInvestments", accounts: "blockAccounts",
     priorities: "blockPriorities", recent: "blockRecent"
   };
 
@@ -1968,13 +2058,14 @@
   const topCategories = stats => Object.entries(stats.byCat).sort((a, b) => b[1] - a[1]).slice(0, 3);
 
   // next is null when no income date is known.
-  function nextIncomeHtml(next, plan, stats, subscriptions) {
-    const everyday = state.accounts.filter(a => a.type === "Checking" && a.ownership !== "shared");
+  function nextIncomeHtml(next, plan, stats, subscriptions, asideCents) {
+    // Money on the set-aside account is never spendable, whatever its type.
+    const everyday = state.accounts.filter(a => a.type === "Checking" && a.ownership !== "shared" && a.id !== state.budget.setAside?.accountId);
     // One unknown balance could turn into a false shortage.
     const known = everyday.length > 0 && everyday.every(a => a.balance != null && Number.isFinite(Number(a.balance)));
     const flexible = plan.shortfall > 0 ? null : Math.max(0, Math.round((plan.toFun - stats.discretionarySpend) * 100));
     const u = Situation.untilIncome(next, upcomingBills(subscriptions),
-      known ? everyday.reduce((sum, a) => sum + Math.round(a.balance * 100), 0) : null, flexible, belgianDate());
+      known ? everyday.reduce((sum, a) => sum + Math.round(a.balance * 100), 0) : null, flexible, belgianDate(), asideCents);
     const money = cents => `<span class="sensitive">${fmtEUR(cents / 100)}</span>`;
     const end = fmtLongDay(u.monthEnd), short = u.afterCents < 0;
     const main = short
@@ -1995,7 +2086,10 @@
     const bills = u.bills.length
       ? `<p>${next ? L`Bills expected before then: ${total} (${u.bills.length})` : L`Bills expected by ${end}: ${total} (${u.bills.length})`}<br><button class="idea-link" type="button" data-section="billsCard">${L("View upcoming bills")} ›</button></p>`
       : `<p>${next ? L("No known bill before then.") : L`No known bill by ${end}.`}</p>`;
-    const after = u.afterCents === null || short ? "" : `<p>${L`Everyday accounts after these bills: ${money(u.afterCents)}`}</p>`;
+    const reserved = Math.min(asideCents, u.afterCents);
+    const after = u.afterCents === null || short ? "" : `<p>${reserved
+      ? L`Everyday accounts after these bills: ${money(u.afterCents)}, of which ${money(reserved)} to set aside`
+      : L`Everyday accounts after these bills: ${money(u.afterCents)}`}</p>`;
     return `${main}${arrival}${bills}${after}<p class="muted hours-note">${L("Estimates from your plan and past payments.")}</p>`;
   }
 
@@ -2003,8 +2097,9 @@
   function renderOverviewBlocks(plan, stats) {
     const el = id => document.getElementById(id);
     const subscriptions = subscriptionState();
+    const aside = activeScope === "personal" && setAsideState();
     const names = Situation.overviewBlocks(state, activeScope, {
-      subscriptions: subscriptions.active.length > 0 || subscriptions.toConfirm.length > 0, invests: plan.toInvest > 0,
+      aside: Boolean(aside), subscriptions: subscriptions.active.length > 0 || subscriptions.toConfirm.length > 0, invests: plan.toInvest > 0,
       income: plan.sources?.length > 0
     });
     const grid = el("overviewGrid"), monthFirst = names.indexOf("month") < names.indexOf("networth");
@@ -2016,7 +2111,7 @@
     for (const node of hidden) node.hidden = true;
     grid.classList.toggle("month-first", monthFirst);
     // An odd number of half-width blocks would leave a hole, so the month takes the whole row.
-    grid.classList.toggle("odd-blocks", names.filter(n => ["month", "hours", "income", "subscriptions", "investments"].includes(n)).length % 2 === 1);
+    grid.classList.toggle("odd-blocks", names.filter(n => ["month", "hours", "aside", "income", "subscriptions", "investments"].includes(n)).length % 2 === 1);
     grid.classList.toggle("with-subscriptions", !monthFirst && names.includes("subscriptions"));
 
     const top = topCategories(stats);
@@ -2024,10 +2119,18 @@
     el("ovTopCats").innerHTML = top.map(([category, amount]) => `<div><span>${escapeHtml(L(category))}</span><strong>${fmtEUR(amount)}</strong></div>`).join("");
     const hours = names.includes("hours") && Situation.hoursSummary(state.budget, belgianDate());
     if (hours) el("ovHours").innerHTML = hoursHtml(hours);
+    if (names.includes("aside")) {
+      el("ovSetAside").innerHTML = aside.summary ? setAsideHtml(aside) : "";
+      el("ovSetAsideForm").hidden = Boolean(aside.summary);
+      el("ovSetAsideMore").hidden = !aside.summary;
+      if (!aside.summary) fillSetAsideForm("ov");
+    }
     if (names.includes("income")) {
       const next = Situation.nextIncome(incomingPayments(), state.budget.incomeDay, belgianDate());
       el("ovNextTitle").textContent = next ? L("Until your next income") : L("Until the end of the month");
-      el("ovNextIncome").innerHTML = nextIncomeHtml(next, plan, stats, subscriptions);
+      // Without a chosen account, what was already moved is unknown.
+      const unsettled = aside?.account ? aside.summary.missingCents + (aside.summary.previous?.missingCents || 0) : 0;
+      el("ovNextIncome").innerHTML = nextIncomeHtml(next, plan, stats, subscriptions, unsettled);
       // Self-employment has no usual day.
       el("incomeDayForm").hidden = Boolean(next) || plan.sources.every(([, , id]) => id === "independent");
     }
@@ -2095,7 +2198,6 @@
     }
     runwayEl.hidden = noPlan;
 
-    const effectiveMonthIncome = Math.max(stats.income, wf.totalIncome);
     const safeToSpend = Math.max(0, wf.toFun - stats.discretionarySpend);
 
     document.getElementById("ovSafeLabel").hidden = noPlan;
@@ -2111,11 +2213,12 @@
       : wf.shortfall > 0
       ? L`${fmtEUR(wf.shortfall)} below your monthly essentials.`
       : L`${fmtEUR(wf.toFun)} planned · ${fmtEUR(stats.discretionarySpend)} spent`;
-    const planned = wf.totalIncome > stats.income;
+    // Without a plan, a month below zero shows as it is.
+    const planned = wf.totalIncome > 0 && wf.totalIncome > stats.income;
     document.getElementById("incomeLabel").textContent = planned ? L("Planned income") : L("Income");
     document.getElementById("incomeLink").title = planned ? L("View monthly plan") : L("View this month’s income");
     document.getElementById("excludedRow").hidden = !stats.excludedCount;
-    document.getElementById("ovIncome").textContent = fmtEUR(effectiveMonthIncome);
+    document.getElementById("ovIncome").textContent = fmtEUR(planned ? wf.totalIncome : stats.income);
     document.getElementById("ovSpend").textContent = fmtEUR(stats.spend);
     document.getElementById("ovExcluded").textContent = L`${fmtEUR(stats.excluded)} (${stats.excludedCount} tx)`;
 
@@ -2448,7 +2551,8 @@
     const categories = new Map(Object.keys(state.budget.envelopes).map(cat => [cat, Array(6).fill(0)]));
     const repeats = new Map(), paid = new Set(), bills = new Map();
     for (const tx of state.transactions) {
-      if (!tx.date || isExcluded(tx)) continue;
+      const excluded = isExcluded(tx);
+      if (!tx.date || (excluded && tx.category !== "Business expenses")) continue;
       const age = (end - Date.parse(tx.date + "T00:00:00Z")) / 86400000;
       if (!Number.isInteger(age) || age < 0 || age >= 365) continue;
       const cents = Math.round(Math.abs(Number(tx.amount)) * getTxWeight(tx, scope) * 100);
@@ -2456,9 +2560,12 @@
       for (const w of windows) {
         if (age >= w.days) continue;
         w.dates.add(tx.date);
-        if (tx.amount > 0) w.income += cents;
+        // As in the months: what left for the business was never income.
+        if (excluded) w.income += Math.sign(tx.amount) * cents;
+        else if (tx.amount > 0) w.income += cents;
         else w.spent += cents;
       }
+      if (excluded) continue;
       const index = periods.indexOf(tx.date.slice(0, 7));
       // A one-off purchase is spending, but says nothing about usual months.
       if (tx.amount >= 0 || tx.oneOff === true) continue;
@@ -2677,7 +2784,10 @@
       const t = months[period] ||= { incomeCents: 0, essentialCents: 0, flexibleCents: 0, oneOffCents: 0, records: 0 };
       t.records++;
       const cents = Math.round(Number(tx.amount) * 100) || 0;
-      if (isExcluded(tx)) continue;
+      if (isExcluded(tx)) {
+        if (tx.category === "Business expenses") t.incomeCents += cents;
+        continue;
+      }
       if (cents > 0) t.incomeCents += cents;
       else {
         t[ESSENTIAL_CATS.has(tx.category) ? "essentialCents" : "flexibleCents"] -= cents;
@@ -2886,17 +2996,25 @@
   // The savings account a goal follows, or null once it is removed or shared.
   const followedAccount = goal => state.accounts.find(a => a.id === goal.accountId && a.ownership !== "shared") || null;
 
-  // The typed amount, or what the followed account's transfers make of it.
-  function goalProgressCents(goal) {
-    const account = goal.accountId && followedAccount(goal);
-    if (!account) return Math.round(goal.saved * 100);
+  // What the account's own records move in or out, and what the other accounts' transfers to it say.
+  // A payment for the business is excluded from spending but is not a transfer.
+  function accountTransfers(account) {
     const iban = normalizeIban(account.rawIban || account.iban), own = [], mirror = [];
     for (const tx of state.transactions) {
       if (getTxWeight(tx, "personal") <= 0) continue;
       const cents = Math.round(Number(tx.amount) * 100) || 0;
-      if (tx.accountId === account.id) own.push({ date: tx.date, cents: isExcluded(tx) ? cents : 0 });
-      else if (iban && isExcluded(tx) && normalizeIban(tx.counterpartyIban) === iban) mirror.push({ date: tx.date, cents });
+      const transfer = isExcluded(tx) && tx.category !== "Business expenses";
+      if (tx.accountId === account.id) own.push({ date: tx.date, cents: transfer ? cents : 0 });
+      else if (iban && transfer && normalizeIban(tx.counterpartyIban) === iban) mirror.push({ date: tx.date, cents });
     }
+    return { own, mirror };
+  }
+
+  // The typed amount, or what the followed account's transfers make of it.
+  function goalProgressCents(goal) {
+    const account = goal.accountId && followedAccount(goal);
+    if (!account) return Math.round(goal.saved * 100);
+    const { own, mirror } = accountTransfers(account);
     return Situation.goalSaved(goal, own, mirror, belgianDate());
   }
 
@@ -3190,9 +3308,9 @@
     document.getElementById("trackField").hidden = b.studies === "notStudying";
     document.getElementById("studentTracker").hidden = activeScope === "shared" || !tracking;
     // Sections move in the page itself, so the keyboard follows the same order as the screen.
-    const hours = ["studentTracker", "selfEmployedCard"].map(id => document.getElementById(id));
+    const hours = ["studentTracker", "selfEmployedCard", "setAsideCard"].map(id => document.getElementById(id));
     const next = document.getElementById(b.studies === "studying" ? "periodsCard" : "reserveCard");
-    if (hours[1].nextElementSibling !== next) next.before(...hours);
+    if (hours.at(-1).nextElementSibling !== next) next.before(...hours);
     document.getElementById("separateField").hidden = b.tracking !== "separate";
     document.getElementById("trackingHint").textContent = tracking
       ? b.tracking === "hourly"
@@ -3230,6 +3348,9 @@
       document.getElementById("selfEmployedSummary").innerHTML = selfEmploymentHtml(own);
       setVal("bSelfCosts", fmtHours(own.costsCents / 100));
     }
+    const aside = activeScope === "personal" && setAsideState();
+    document.getElementById("setAsideCard").hidden = !aside;
+    if (aside) fillSetAsideForm("b");
     const subscriptions = subscriptionState();
     document.getElementById("periodsCard").hidden = activeScope !== "personal";
     document.getElementById("periodList").innerHTML = periodListHtml(state.budget.periods);
@@ -3512,8 +3633,7 @@
     const name = Situation.cleanCategoryName(typed);
     if (!name) return L("Give the category a name of 2 to 30 characters.");
     const lower = name.toLowerCase();
-    let category = INSURANCE_NAMES.includes(lower) ? "Insurance"
-      : allCategories().find((c) => c.toLowerCase() === lower || L(c).toLowerCase() === lower);
+    let category = builtinFor(lower) || allCategories().find((c) => c.toLowerCase() === lower || L(c).toLowerCase() === lower);
     if (category === "Other" || NOT_SPENDING.includes(category)) return L("This category cannot be used here. Choose another name.");
     if (!category) {
       if (state.categories.length >= Situation.MAX_CATEGORIES) return L("You already have 20 categories of your own. Remove one in Budget first.");
@@ -4101,7 +4221,7 @@
           if (r.category && (r.source !== "fallback" || !tx.category || unreliableCategory(tx))) {
             tx.category = r.category;
             tx.catSource = r.source;
-            tx.isTransfer = r.category === "Internal Transfer" || r.category === "Savings & Investing";
+            tx.isTransfer = EXCLUDED_CATEGORIES.includes(r.category);
             updated++;
           } else if (!tx.catSource) {
             tx.catSource = "fallback";
@@ -4178,7 +4298,7 @@
         merchant,
         category,
         amount,
-        isTransfer: category === "Internal Transfer" || category === "Savings & Investing"
+        isTransfer: EXCLUDED_CATEGORIES.includes(category)
       };
       if (duplicate(candidate)) { skipped++; continue; }
       pending.push(candidate);
@@ -4307,7 +4427,7 @@
           merchant,
           category,
           amount,
-          isTransfer: category === "Internal Transfer" || category === "Savings & Investing"
+          isTransfer: EXCLUDED_CATEGORIES.includes(category)
         };
         const previousMerchant = t.creditor?.name || t.debtor?.name;
         const row = duplicate(candidate, previousMerchant) || candidate;
@@ -5064,8 +5184,7 @@
         document.getElementById("pageTitle").focus({ preventScroll: true });
       }
       if (section) {
-        switchView("budget");
-        document.getElementById(section).scrollIntoView({ block: "start" });
+        openSection("budget", section);
       }
     });
     bindShifts();
@@ -5199,6 +5318,15 @@
       state.budget.selfEmployedCosts = cents ? { year: belgianYear(), cents } : null;
       saveState();
       renderAll();
+    });
+    document.getElementById("ovSetAsideForm").addEventListener("submit", event => {
+      event.preventDefault();
+      if (saveSetAside("ov")) document.getElementById("pageTitle").focus({ preventScroll: true });
+    });
+    document.getElementById("bSetAsideForm").addEventListener("change", () => saveSetAside("b"));
+    document.getElementById("bSetAsideForm").addEventListener("submit", event => {
+      event.preventDefault();
+      saveSetAside("b");
     });
     document.getElementById("planForm").addEventListener("input", event => {
       if (event.target.name === "planKind") planKind = event.target.value;
@@ -5665,7 +5793,7 @@
         merchant,
         category,
         amount: amountInput.valueAsNumber * (expense.checked ? -1 : 1),
-        isTransfer: category === "Internal Transfer" || category === "Savings & Investing"
+        isTransfer: EXCLUDED_CATEGORIES.includes(category)
       });
       saveState();
       document.getElementById("txModal").close();
@@ -5680,7 +5808,7 @@
         delete tx.manualInclusion;
         tx.category = sel.value;
         tx.catSource = "learned";
-        tx.isTransfer = tx.category === "Internal Transfer" || tx.category === "Savings & Investing";
+        tx.isTransfer = EXCLUDED_CATEGORIES.includes(tx.category);
         learnRuleFromEdit(tx.merchant, tx.category);
         saveState();
         renderAll();
