@@ -1032,7 +1032,7 @@
   }
 
   function subscriptionListHtml(s) {
-    const button = (attribute, id, label) => `<button class="btn btn-sm" type="button" ${attribute}="${escapeHtml(id)}">${label}</button>`;
+    const button = (attribute, id, label, extra = "") => `<button class="btn btn-sm ${extra}" type="button" ${attribute}="${escapeHtml(id)}">${label}</button>`;
     const late = s.chargedAfterCancel.map(c => `<p class="insight-item warn sensitive">${L`${escapeHtml(c.name)} charged ${fmtEUR(c.cents / 100)} on ${fmtDay(c.date)}, after you cancelled it.`}</p>`).join("");
     const found = s.toConfirm.length ? `<h3 class="card-label">${L("To confirm")}</h3>` + s.toConfirm.map(c => `<div class="sub-row">
         <span class="sensitive"><strong>${escapeHtml(c.merchant)}</strong><small>${perPeriod(c.cents, "month")}</small></span>
@@ -1042,7 +1042,7 @@
     const active = s.active.map(({ sub, nextDate, newCents }) => `<div class="sub-row">
         <span class="sensitive"><strong>${escapeHtml(sub.name)}</strong>
           <small>${perPeriod(sub.cents, sub.period)}${nextDate ? " · " + L`around ${fmtDay(nextDate)}` : ""}</small></span>
-        <div>${newCents ? button("data-reprice-sub", sub.id, L`Update to ${fmtEUR(newCents / 100)}`) : ""}
+        <div>${newCents ? button("data-reprice-sub", sub.id, L`Update to ${fmtEUR(newCents / 100)}`, "sensitive") : ""}
         ${button("data-sub", sub.id, L("Edit"))}
         ${button("data-cancel-sub", sub.id, L("I cancelled it"))}</div>
       </div>`).join("");
@@ -1188,7 +1188,7 @@
       el("sStudent").checked = shift ? shift.student : true;
       el("employers").innerHTML = [...new Set(b.shifts.map(s => s.employer).filter(Boolean))].map(name => `<option value="${escapeHtml(name)}"></option>`).join("");
       // Asked once, so hours worked before Koffers are neither lost nor counted twice.
-      el("sOpeningField").hidden = Boolean(shift || b.shifts.length || (b.tracking === "shifts" && currentOpening(b)));
+      el("sOpeningField").hidden = Boolean(shift) || !Situation.asksOpening(b);
       el("sOpening").value = fmtHours(b.tracking === "shifts" ? currentOpening(b) : studentHoursUsed(b) || 0).replace(/\s/g, "");
       notice("shiftNotice", "");
       el("shiftModal").showModal();
@@ -1389,7 +1389,9 @@
     const next = { ...budget };
     if (answers.sources) {
       const on = answers.sources;
-      const tracked = answers.trackHours && (answers.studies === "studying" || (on.hourlyRate && answers.studies !== "notStudying"));
+      const asked = answers.studies === "studying" || (on.hourlyRate && answers.studies !== "notStudying");
+      const tracked = answers.trackHours && asked;
+      const kept = answers.studies !== "notStudying" && (budget.tracking === "separate" || (budget.tracking === "shifts" && !asked));
       const official = tracked && Situation.decimal(answers.officialRemaining);
       Object.assign(next, {
         studies: answers.studies,
@@ -1400,7 +1402,7 @@
         fixedSupport: on.fixedSupport ? amount(answers.fixedSupport) : 0,
         // A tracker already in use keeps working as it is.
         tracking: tracked ? (budget.tracking === "off" ? "shifts" : budget.tracking)
-          : budget.tracking === "separate" && answers.studies !== "notStudying" ? "separate" : "off"
+          : kept ? budget.tracking : "off"
       });
       if (Number.isFinite(official)) {
         if (next.tracking !== "shifts") Object.assign(next, Situation.startShifts(next, studentHoursUsed(next) || 0, belgianYear()));
@@ -1450,8 +1452,10 @@
       }
       const hours = studentHoursUsed(b);
       if (hours !== null && b.hoursQuota > 0 && hours >= 0.8 * b.hoursQuota) {
+        const official = Situation.hoursSummary(b, belgianDate())?.source === "official" ? b.officialHours : null;
         add("hours", hours >= b.hoursQuota ? 5 : 3, 0, L("Check your student hours"),
-          L`${hours} of ${Number(b.hoursQuota)} hours logged. Verify the balance with Student@work.`,
+          official ? L`${fmtHours(official.remaining)} hours left on Student@work, read on ${fmtDay(official.date)}.`
+            : L`${hours} of ${Number(b.hoursQuota)} hours logged. Verify the balance with Student@work.`,
           L("View hours"), "studentTracker",
           L("Confirm that only student hours are included in this tracker."),
           L("Check upcoming shifts against the official balance before updating your income plan."));

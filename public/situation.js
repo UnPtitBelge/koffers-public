@@ -77,7 +77,7 @@ window.KoffersSituation = (function () {
       monthMinutes: sum(inMonth),
       payCents: inMonth.reduce((all, s) => all + Math.round((s.rate || 0) * 100 * s.minutes / 60), 0),
       unpaid: inMonth.filter(s => !s.rate).length,
-      gap: official && loggedMinutes ? round(counted - left) : null,
+      gap: official && loggedMinutes ? round(quota - loggedMinutes / 60 - left) : null,
       stale: Boolean(official) && daysBetween(official.date, today) > 30 && student.some(s => s.date > official.date)
     };
   }
@@ -122,10 +122,30 @@ window.KoffersSituation = (function () {
   const nearAmount = (cents, reference) => Math.abs(cents - reference) <= reference * PRICE_TOLERANCE;
 
   // Confirmed charges know their merchant. A manual entry matches its name inside the bank label.
-  function isPaymentOf(sub, payment) {
-    if (!nearAmount(payment.cents, sub.cents)) return false;
-    const label = same(payment.merchant);
-    return sub.merchant ? label === same(sub.merchant) : ` ${label} `.includes(` ${same(sub.name)} `);
+  const words = value => same(value).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  function sameCompany(sub, merchant) {
+    if (sub.merchant) return same(merchant) === same(sub.merchant);
+    return Boolean(words(sub.name)) && ` ${words(merchant)} `.includes(` ${words(sub.name)} `);
+  }
+
+  // Each payment belongs to one subscription at most. Exact amounts go first. A close amount is a price change
+  // only when that subscription was not already paid in the same period: otherwise it is another service.
+  function assignPayments(subs, payments) {
+    const paid = new Map(subs.map(sub => [sub, []])), rest = [];
+    const byStatus = [...subs].sort((a, b) => Boolean(a.cancelledOn) - Boolean(b.cancelledOn));
+    for (const payment of payments) {
+      const exact = byStatus.find(sub => sub.cents === payment.cents && sameCompany(sub, payment.merchant));
+      if (exact) paid.get(exact).push(payment); else rest.push(payment);
+    }
+    for (const payment of rest) {
+      const near = byStatus.find(sub => {
+        const period = payment.date.slice(0, sub.period === "year" ? 4 : 7);
+        return nearAmount(payment.cents, sub.cents) && sameCompany(sub, payment.merchant) &&
+          !paid.get(sub).some(p => p.cents === sub.cents && p.date.startsWith(period));
+      });
+      if (near) paid.get(near).push(payment);
+    }
+    return paid;
   }
 
   function addMonths(date, months, day) {
@@ -153,7 +173,8 @@ window.KoffersSituation = (function () {
   // payments: the user's own outgoing payments, as { date, cents, merchant }.
   function subscriptionSummary(budget, payments, candidates, today) {
     const all = list(budget.subscriptions), dismissed = new Set(list(budget.dismissedCharges));
-    const paid = sub => payments.filter(p => p.date <= today && isPaymentOf(sub, p));
+    const assigned = assignPayments(all, payments.filter(p => p.date <= today)), paid = sub => assigned.get(sub);
+    const known = new Set([...assigned.values()].flat().map(p => chargeKey(p.merchant, p.cents)));
     const active = all.filter(s => !s.cancelledOn).map(sub => {
       const own = paid(sub), latest = [...own].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
       return { sub, nextDate: nextDate(sub, own, today), newCents: latest && latest.cents !== sub.cents ? latest.cents : null };
@@ -164,7 +185,7 @@ window.KoffersSituation = (function () {
       monthlyCents: Math.round(yearlyCents / 12), yearlyCents, active,
       next: upcoming ? { name: upcoming.sub.name, date: upcoming.nextDate } : null,
       toConfirm: candidates.filter(c => !dismissed.has(chargeKey(c.merchant, c.cents)) &&
-        !all.some(sub => isPaymentOf(sub, c))),
+        !known.has(chargeKey(c.merchant, c.cents)) && !all.some(sub => sub.cents === c.cents && sameCompany(sub, c.merchant))),
       changed: active.filter(a => a.newCents).map(a => ({ id: a.sub.id, cents: a.newCents })),
       chargedAfterCancel: all.filter(s => s.cancelledOn).flatMap(sub => {
         const late = paid(sub).filter(p => p.date > sub.cancelledOn && daysBetween(p.date, today) <= CANCELLED_WATCH_DAYS)
@@ -177,7 +198,7 @@ window.KoffersSituation = (function () {
   function readSubscription(form) {
     const name = text(form.name), amount = decimal(form.amount), cents = Math.round((amount || 0) * 100);
     if (!name) return { error: "name" };
-    if (cents <= 0) return { error: "amount" };
+    if (cents <= 0 || !Number.isSafeInteger(cents)) return { error: "amount" };
     return { subscription: { name, cents, period: form.period === "year" ? "year" : "month", nextDate: isDate(form.nextDate) ? form.nextDate : "" } };
   }
 
@@ -195,5 +216,8 @@ window.KoffersSituation = (function () {
     return [ask && "studies", ...usual].filter(Boolean);
   }
 
-  return { overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
+  const asksOpening = budget => !list(budget.shifts).length;
+
+  return { asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();

@@ -898,5 +898,6 @@ window.KOFFERS_FR = {
   "{0} to confirm": "{0} à confirmer",
   "Add your subscriptions to see what they cost each month and year.": "Ajoute tes abonnements pour voir ce qu’ils coûtent par mois et par an.",
   "Invested this month: {0} of {1} planned": "Investi ce mois-ci : {0} sur {1} prévus",
-  "Invested this month: {0}": "Investi ce mois-ci : {0}"
+  "Invested this month: {0}": "Investi ce mois-ci : {0}",
+  "{0} hours left on Student@work, read on {1}.": "{0} heures restantes sur Student@work, consulté le {1}."
 };

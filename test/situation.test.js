@@ -26,7 +26,7 @@ function app(saved = null, fetch = async () => ({ ok: false })) {
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, shiftListHtml, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
+      hasMeaningfulState, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
     };
   })();`), context);
   return Object.assign(context.api, { saved: () => saved });
@@ -342,4 +342,64 @@ test("the guide leaves non-students, older trackers and later answers alone", ()
 
 test("no gap is shown before the user has logged any hours to compare", () => {
   assert.equal(hours({ officialHours: { date: "2026-06-01", remaining: 420 } }).gap, null);
+});
+
+test("hours already worked are confirmed before the first shift, even when one was carried over", () => {
+  const moved = S.startShifts({ studies: "studying", ...S.cleanSituation() }, 140, 2026);
+  assert.equal(S.asksOpening(moved), true);
+  assert.equal(S.asksOpening({ ...moved, shifts: [worked("2026-06-03", 5)] }), false);
+});
+
+test("a new plan at the same company is not a charge on the cancelled one", () => {
+  const list = [sub({ cents: 1499, cancelledOn: "2026-06-01" }), sub({ id: "b", cents: 1299 })];
+  const s = subs(list, [paid("2026-06-10", 1299)]);
+  assert.equal(s.chargedAfterCancel.length, 0);
+  assert.equal(s.next.date, "2026-07-10");
+});
+
+test("two subscriptions of one company stay separate", () => {
+  const payments = ["2026-03", "2026-04", "2026-05"].flatMap(m => [paid(m + "-05", 999), paid(m + "-09", 1099)]);
+  const one = subs([sub({ cents: 999 })], payments, [{ merchant: "Music BV", cents: 999 }, { merchant: "Music BV", cents: 1099 }]);
+  assert.deepEqual(plain(one.changed), []);
+  assert.deepEqual(one.toConfirm.map(c => c.cents).join(), "1099");
+  assert.deepEqual(plain(subs([sub({ cents: 999 }), sub({ id: "b", cents: 1099 })], payments).changed), []);
+});
+
+test("a manual name matches a bank label with punctuation, without offering it again", () => {
+  const manual = [sub({ name: "Netflix", merchant: "" })];
+  const s = subs(manual, [paid("2026-05-28", 1099, "NETFLIX.COM")], [{ merchant: "Netflix.com", cents: 1099 }]);
+  assert.equal(s.next.date, "2026-06-28");
+  assert.equal(s.toConfirm.length, 0);
+  assert.equal(subs([sub({ name: "+++", merchant: "" })], [paid("2026-05-28")]).next, null);
+});
+
+test("the guide keeps shift tracking when it did not ask about it", () => {
+  const a = app(), current = { ...a.state.budget, tracking: "shifts", shifts: [worked("2026-06-03", 5)] };
+  const unasked = a.applyGuideBudget(current, { studies: "unspecified", trackHours: true, sources: { salary: true }, salary: 900 });
+  assert.equal(unasked.tracking, "shifts");
+  assert.equal(a.applyGuideBudget(current, { studies: "studying", trackHours: false, sources: {} }).tracking, "off");
+});
+
+test("a new price offer is hidden in privacy mode", () => {
+  const a = app(), date = new Date().toISOString().slice(0, 10);
+  a.state.budget.subscriptions.push(sub());
+  a.state.transactions.push({ id: "t", date, account: "A", amount: -11.99, merchant: "Music BV", category: "Subscriptions", ownership: "personal" });
+  const button = a.subscriptionListHtml(a.subscriptionState()).match(/<button[^>]*data-reprice-sub[^>]*>/)[0];
+  assert.match(button, /class="[^"]*sensitive/);
+});
+
+test("the quota warning says where an official figure comes from", () => {
+  const a = app(JSON.stringify({ version: 2, budget: { studies: "studying", tracking: "shifts", survivalBaseline: 1, salary: 900 } }));
+  a.state.budget.officialHours = { date: new Date().toISOString().slice(0, 4) + "-01-01", remaining: 100 };
+  const idea = a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(), a.spendingHistory()).find(i => i.kind === "hours");
+  assert.match(idea.detail, /100 .*left/);
+  assert.doesNotMatch(idea.detail, /logged/);
+});
+
+test("the gap stays exact when the user's count passes the quota", () => {
+  assert.equal(hours({ officialHours: { date: "2026-06-01", remaining: 20 }, hoursOpening: { year: 2026, hours: 708 } }).gap, -78);
+});
+
+test("an absurd subscription amount is refused", () => {
+  assert.equal(S.readSubscription({ name: "Music", amount: "999999999999999999", period: "month" }).error, "amount");
 });
