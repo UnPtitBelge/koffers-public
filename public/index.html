@@ -273,6 +273,17 @@
           </div>
           <div class="dashboard-column span-5">
             <div class="card">
+              <h2 class="card-title">Recommendation history</h2>
+              <label class="guide-check"><input type="checkbox" id="adviceAllowed"> Remember which suggestions I accept or refuse</label>
+              <p class="muted">Keeps the date, the subject, the amount proposed and your answer with your data, never a merchant, a transaction, a balance or anything you typed.</p>
+              <div id="adviceHistory" hidden>
+                <p class="muted" id="adviceOff">Recording is off. These entries have no effect.</p>
+                <p id="adviceCount" role="status"></p>
+                <details id="adviceFold"><summary>Show the history</summary><div id="adviceList"></div></details>
+                <button class="btn btn-danger btn-sm" id="adviceDelete" type="button">Delete the history</button>
+              </div>
+            </div>
+            <div class="card">
               <h2 class="card-title">Language / Langue / Taal</h2>
               <label class="field language-field"><span class="sr-only">Language / Langue / Taal</span>
                 <select data-language><option value="en">English</option><option value="fr">Français</option><option value="nl">Nederlands</option></select></label>

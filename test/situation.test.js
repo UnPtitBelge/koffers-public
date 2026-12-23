@@ -12,14 +12,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
 // The real app closure, with browser storage stubbed.
 function app(saved = null, fetch = async () => ({ ok: false }), now = null, elements = null) {
   let start;
-  const clicks = [], confirms = [];
+  const clicks = [], confirms = [], toasts = [];
   const context = vm.createContext({
-    crypto, fetch, URLSearchParams, Option: class {},
+    toasts, crypto, fetch, URLSearchParams, Option: class {},
     document: {
       getElementById: id => elements && elements[id], querySelectorAll: () => [], querySelector: () => ({}),
       addEventListener(name, fn) { if (name === "DOMContentLoaded") start = fn; else if (name === "click") clicks.push(fn); }
     },
-    window: { addEventListener() {}, confirm: message => confirms.push(message) > 0, scrollTo() {}, location: { search: "" } },
+    window: { addEventListener() {}, confirm: message => confirms.push(message) > 0 && !context.cancel, scrollTo() {}, location: { search: "" } },
     localStorage: {
       getItem: key => key === "koffers_state_v2" ? saved : null,
       setItem: (_, value) => { saved = value; }, removeItem() {}
@@ -28,18 +28,18 @@ function app(saved = null, fetch = async () => ({ ok: false }), now = null, elem
   });
   if (now) vm.runInContext(`Date = class extends Date { constructor(...a) { super(...(a.length ? a : ["${now}T12:00:00Z"])); } };`, context);
   vm.runInContext((read("situation.js") + read("app.js")).replace(/\}\)\(\);\s*$/, `
-    const realRenderAll = renderAll; renderAll = () => {}; showToast = () => {};
+    const realRenderAll = renderAll; renderAll = () => {}; showToast = message => toasts.push(message);
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, flexibleScenario, limitsFor, setLimit, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats, prepareCsv, commitCsv, mergeEnableBankingPayload, renderPlans, renderTransactions, renderIdeas, renderInvestments, useRealRenderAll() { renderAll = realRenderAll; }
+      hasMeaningfulState, flexibleScenario, limitsFor, setLimit, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats, prepareCsv, commitCsv, mergeEnableBankingPayload, renderPlans, renderTransactions, renderIdeas, renderInvestments, ideaSignals, useRealRenderAll() { renderAll = realRenderAll; }
     };
   })();`), context);
   if (elements) start();
   // Clicks handled for the whole page.
   const click = dataset => clicks.forEach(fn => fn({ target: { closest: selector =>
     Object.keys(dataset).some(key => selector.includes("data-" + key.replace(/[A-Z]/g, c => "-" + c.toLowerCase()))) ? { dataset } : null } }));
-  return Object.assign(context.api, { saved: () => saved, click, confirms });
+  return Object.assign(context.api, { saved: () => saved, click, confirms, toasts, cancel() { context.cancel = true; } });
 }
 
 const shift = { id: "s1", date: "2026-03-10", minutes: 330, employer: "Café Test", rate: 13.5, student: true };
@@ -455,7 +455,7 @@ test("a year without known amounts shows the income and no band or priority", ()
 
 const income = (date, amount, more = {}) => ({ id: date + amount + JSON.stringify(more), date, amount, category: "Self-employment", merchant: "Client", ownership: "personal", ...more });
 const student = (budget = {}, today = "2026-06-15") => app(JSON.stringify({ version: 2, budget: { studies: "studying", survivalBaseline: 1, salary: 900, ...budget } }), undefined, today);
-const priority = (a, scope = "personal") => a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(), a.spendingHistory(), scope).find(i => i.kind === "selfEmployed");
+const priority = (a, scope = "personal") => a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(), a.spendingHistory(), scope).find(i => i.kind.startsWith("selfEmployed"));
 
 test("only this year's own self-employment receipts up to today are counted", () => {
   const a = student();
@@ -1694,4 +1694,187 @@ test("a new net worth snapshot records its Brussels date", () => {
   a.fire("btnLogSnapshot", "click", {});
   assert.equal(a.state.netWorthHistory[0].date, TODAY);
   assert.ok(a.state.netWorthHistory[0].label);
+});
+
+// ---------- Recommendation history ----------
+const answer = (over = {}) => ({ id: "a1", date: TODAY, version: 1, scope: "personal", kind: "limit", subject: "Dining & Cafés",
+  cents: 5000, decision: "refused", ...over });
+const priorityAnswer = (over = {}) => answer({ kind: "priority", subject: "reserve", cents: null, level: "normal", ...over });
+const advised = () => ({
+  guide: "hidden",
+  budget: { salary: 1000, survivalBaseline: 500, sweepBufferPct: 45, sweepInvestPct: 30,
+    envelopes: { Groceries: 10, "Dining & Cafés": 10, Shopping: 10 } },
+  transactions: [
+    ...["2026-08", "2026-09", "2026-10"].map(m => spent(m, m + "-10", -43, "Dining & Cafés")),
+    spent("g", "2026-11-02", -60, "Groceries"), spent("d", "2026-11-03", -40, "Dining & Cafés"),
+    spent("s", "2026-11-04", -30, "Shopping")
+  ]
+});
+function advicePage(state = advised()) {
+  const a = page(state);
+  for (const id of ["limitReview", "planReview"]) Object.assign(a.elements[id], { showModal() {}, close() {} });
+  return a;
+}
+const titles = a => {
+  a.renderOverview();
+  return [...a.elements.ovInsights.innerHTML.matchAll(/<strong>([^<]*)<\/strong>/g)].map(m => m[1]);
+};
+const suggested = a => {
+  a.renderBudget();
+  return a.elements.envelopesContainer.innerHTML.includes('data-proposal="Dining &amp; Cafés"');
+};
+const decline = a => a.fire("envelopesContainer", "click", { decline: "Dining & Cafés", amount: "43" });
+const applySuggested = a => {
+  a.fire("envelopesContainer", "click", { proposal: "Dining & Cafés", amount: "43" });
+  a.fire("applyLimit", "click", {});
+};
+const comparePlan = a => {
+  a.elements.planMonthly.value = "100";
+  a.fire("reviewPlan", "click", {});
+  a.fire("applyPlan", "click", {});
+};
+
+test("without permission no answer is stored, and a refusal lasts until the page reloads", () => {
+  const a = advicePage();
+  assert.equal(a.state.advice.allowed, false);
+  assert.equal(suggested(a), true);
+  decline(a);
+  assert.equal(suggested(a), false);
+  assert.equal(a.toasts.at(-1), "Hidden for now. Allow the recommendation history in My account to remember it.");
+  const [first] = titles(a);
+  a.fire("ovInsights", "click", { refuse: "0" });
+  assert.equal(titles(a).includes(first), false);
+  assert.equal(a.saved().includes(first), false);
+  applySuggested(a);
+  assert.equal(suggested(a), true, "accepting clears the refusal");
+  a.fire("reviewScenario", "click", {});
+  comparePlan(a);
+  assert.deepEqual(plain(JSON.parse(a.saved()).advice), { allowed: false, entries: [] });
+
+  const b = advicePage();
+  decline(b);
+  b.saveState();
+  assert.equal(suggested(advicePage(JSON.parse(b.saved()))), true);
+});
+
+test("with permission each answer is stored without merchants, records, balances or typed text", () => {
+  const state = { ...advised(), advice: { allowed: true } };
+  state.budget.envelopes["Dining & Cafés"] = 900; // Room for the lean-month test to lower.
+  const a = advicePage(state);
+  a.fire("reviewScenario", "click", {});
+  decline(a);
+  applySuggested(a);
+  a.renderOverview();
+  a.fire("ovInsights", "click", { refuse: "0" });
+  comparePlan(a);
+  const entries = JSON.parse(a.saved()).advice.entries;
+  assert.deepEqual([...new Set(entries.map(e => `${e.kind} ${e.decision}`))],
+    ["scenario accepted", "limit refused", "limit accepted", "priority refused", "plan accepted"]);
+  for (const e of entries) {
+    assert.deepEqual(Object.keys(e).sort(), ["cents", "date", "decision", "id", "kind", "scope", "subject", "version",
+      ...(e.kind === "priority" ? ["level"] : [])].sort());
+  }
+  assert.equal(entries.filter(e => e.kind === "scenario").length, new Set(entries.filter(e => e.kind === "scenario").map(e => e.subject)).size);
+  assert.deepEqual(entries.filter(e => e.kind === "limit").map(e => e.cents), [4300, 4300]);
+  assert.equal(entries.at(-1).subject, "safety");
+  assert.equal(entries.at(-1).cents, 10000);
+  assert.doesNotMatch(JSON.stringify(entries), /merchant|balance|Bar/);
+  assert.equal(suggested(a), true);
+  assert.match(a.elements.adviceList.innerHTML, /Plan: Safety[\s\S]*Accepted[\s\S]*class="sensitive"/);
+});
+
+test("a refused limit stays hidden within 20% of the refused amount, for that category and view only", () => {
+  const hides = (over, entries = [answer()]) => S.adviceHides(entries,
+    { kind: "limit", subject: "Dining & Cafés", scope: "personal", cents: 5000, ...over }, TODAY);
+  assert.deepEqual([3999, 4000, 6000, 6001].map(cents => hides({ cents })), [false, true, true, false]);
+  assert.equal(hides({ subject: "Shopping" }), false);
+  assert.equal(hides({ scope: "shared" }), false);
+  assert.equal(hides({}, [answer(), answer({ kind: "scenario", decision: "accepted" })]), false);
+  const a = advicePage({ ...advised(), advice: { allowed: true, entries: [answer({ cents: 3584 })] } });
+  assert.equal(suggested(a), false, "43 is within 20% of 35.84");
+  assert.equal(suggested(advicePage({ ...advised(), advice: { allowed: true, entries: [answer({ cents: 3583 })] } })), true);
+});
+
+test("a refused priority returns after 90 days, or when it turns urgent", () => {
+  const hides = (date, urgency, level = "normal") => S.adviceHides([priorityAnswer({ date, level })],
+    { kind: "priority", subject: "reserve", scope: "personal", urgency }, TODAY);
+  assert.equal(hides("2026-08-18", 2), true, "89 days");
+  assert.equal(hides("2026-08-17", 2), false, "90 days");
+  assert.equal(hides(TODAY, 4), false);
+  assert.equal(hides(TODAY, 4, "high"), true);
+  assert.equal(S.adviceHides([priorityAnswer()], { kind: "priority", subject: "reserve", scope: "shared", urgency: 2 }, TODAY), false);
+});
+
+test("hiding a priority lets the next one take its place, and the AI signals carry nothing from the history", () => {
+  const a = advicePage({ ...advised(), advice: { allowed: true } });
+  const before = titles(a);
+  assert.deepEqual(before, ["Groceries over limit", "Reserve below your target"]);
+  a.fire("ovInsights", "click", { refuse: "0" });
+  const after = titles(a);
+  assert.equal(after.length, before.length);
+  assert.equal(after.includes(before[0]), false);
+  const signals = a.ideaSignals(a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(), a.spendingHistory()));
+  for (const signal of signals) assert.deepEqual(Object.keys(signal), ["kind", "priority"]);
+});
+
+test("a shortfall has no refuse button and cannot be hidden by a stored entry", () => {
+  const a = advicePage({ guide: "hidden", budget: { salary: 100, survivalBaseline: 500 },
+    advice: { allowed: true, entries: [priorityAnswer({ subject: "shortfall", level: "high" })] } });
+  assert.equal(titles(a)[0], "Essentials exceed planned income");
+  assert.doesNotMatch(a.elements.ovInsights.innerHTML, /data-refuse/);
+  assert.deepEqual(plain(a.state.advice.entries), []);
+});
+
+test("the history is capped, cleaned on load and survives a reload", () => {
+  const valid = [answer(), priorityAnswer({ id: "a2", subject: "limit|Shopping" }), answer({ id: "a3", kind: "plan", subject: "goal" })];
+  const bad = [null, "x", answer({ kind: "tip" }), answer({ subject: "Night shop" }), priorityAnswer({ subject: "setup" }),
+    priorityAnswer({ subject: "limit|Night shop" }), priorityAnswer({ level: "low" }), answer({ kind: "plan", subject: "luck" }),
+    answer({ cents: 0 }), answer({ date: "2026-02-31" }), answer({ decision: "maybe" }), answer({ scope: "x" })];
+  const a = app(JSON.stringify({ version: 2, advice: { allowed: true, entries: [...bad, ...valid.map(e => ({ ...e, merchant: "Bar" }))] } }));
+  assert.deepEqual(plain(a.state.advice.entries), valid);
+  a.saveState();
+  assert.deepEqual(plain(app(a.saved()).state.advice), { allowed: true, entries: valid });
+
+  const full = advicePage({ ...advised(), advice: { allowed: true, entries: Array.from({ length: 200 }, (_, i) => answer({ id: "n" + i })) } });
+  applySuggested(full);
+  assert.equal(full.state.advice.entries.length, 200);
+  assert.equal(full.state.advice.entries[0].id, "n1");
+  assert.equal(S.cleanAdvice({ entries: Array.from({ length: 201 }, () => answer()) }, ["Dining & Cafés"]).entries.length, 200);
+});
+
+test("turning the history off asks what to do with it, and entries can be removed", () => {
+  const state = { ...advised(), advice: { allowed: true, entries: [answer(), answer({ id: "a2", subject: "Shopping" })] } };
+  const a = advicePage(state);
+  a.fire("adviceList", "click", { advice: "a2" });
+  assert.deepEqual(plain(a.state.advice.entries.map(e => e.id)), ["a1"]);
+  a.fire("adviceAllowed", "change", {}, { checked: false });
+  assert.deepEqual(plain(a.state.advice), { allowed: false, entries: [] });
+  assert.match(a.confirms.at(-1), /Cancel to keep it/);
+
+  const b = advicePage(state);
+  b.cancel();
+  b.fire("adviceAllowed", "change", {}, { checked: false });
+  assert.equal(b.state.advice.allowed, false);
+  assert.equal(b.state.advice.entries.length, 2);
+  assert.equal(suggested(b), true, "kept entries have no effect while off");
+  assert.deepEqual([b.elements.adviceHistory.hidden, b.elements.adviceOff.hidden], [false, false]);
+  b.fire("adviceList", "click", { advice: "a2" });
+  b.fire("adviceDelete", "click", {});
+  assert.deepEqual(plain(b.state.advice.entries.map(e => e.id)), ["a1"]);
+
+  assert.equal(b.confirms.at(-1), "Delete the recommendation history?");
+  const c = advicePage(state);
+  c.fire("adviceDelete", "click", {});
+  assert.deepEqual(plain(c.state.advice), { allowed: true, entries: [] });
+});
+
+test("a refusal at the first self-employment threshold does not hide the second", () => {
+  const a = student({ independent: 100 });
+  a.state.advice.allowed = true;
+  a.state.transactions.push(income("2026-02-01", 9000));
+  assert.equal(priority(a).kind, "selfEmployed");
+  a.state.advice.entries.push(priorityAnswer({ subject: "selfEmployed", level: "high" }));
+  assert.equal(priority(a), undefined);
+  a.state.transactions.push(income("2026-03-01", 9000));
+  assert.equal(priority(a).kind, "selfEmployedMain");
 });
