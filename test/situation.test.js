@@ -12,11 +12,12 @@ const plain = value => JSON.parse(JSON.stringify(value));
 // The real app closure, with browser storage stubbed.
 function app(saved = null, fetch = async () => ({ ok: false }), now = null, elements = null) {
   let start;
+  const clicks = [];
   const context = vm.createContext({
     crypto, fetch, URLSearchParams, Option: class {},
     document: {
       getElementById: id => elements && elements[id], querySelectorAll: () => [], querySelector: () => ({}),
-      addEventListener(name, fn) { if (name === "DOMContentLoaded") start = fn; }
+      addEventListener(name, fn) { if (name === "DOMContentLoaded") start = fn; else if (name === "click") clicks.push(fn); }
     },
     window: { addEventListener() {}, confirm: () => true, scrollTo() {}, location: { search: "" } },
     localStorage: {
@@ -31,11 +32,14 @@ function app(saved = null, fetch = async () => ({ ok: false }), now = null, elem
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, flexibleScenario, limitsFor, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
+      hasMeaningfulState, flexibleScenario, limitsFor, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats, prepareCsv, commitCsv, mergeEnableBankingPayload, renderPlans, renderTransactions
     };
   })();`), context);
   if (elements) start();
-  return Object.assign(context.api, { saved: () => saved });
+  // Clicks handled for the whole page.
+  const click = dataset => clicks.forEach(fn => fn({ target: { closest: selector =>
+    Object.keys(dataset).some(key => selector.includes("data-" + key.replace(/[A-Z]/g, c => "-" + c.toLowerCase()))) ? { dataset } : null } }));
+  return Object.assign(context.api, { saved: () => saved, click });
 }
 
 const shift = { id: "s1", date: "2026-03-10", minutes: 330, employer: "Café Test", rate: 13.5, student: true };
@@ -745,4 +749,257 @@ test("reviewing planned hours is offered from a 10% difference and changes nothi
   assert.doesNotMatch(card(18.2).elements.workedHours.innerHTML, /data-review-hours/);
   assert.match(card(22).elements.workedHours.innerHTML, /more a month[\s\S]*data-review-hours/);
   assert.doesNotMatch(card(18, { hourlyRate: 0 }).elements.workedHours.innerHTML, /a month\.<\/p>\s*<p/);
+});
+
+// ---------- Variable bills, one-off purchases, calendar, goal deadline ----------
+const debit = (date, amount, merchant = "Engie", category = "Utilities & Telecom", more = {}) =>
+  ({ id: date + merchant + amount, date, amount: -amount, merchant, category, accountId: "acc", ownership: "personal", ...more });
+const bills = (amounts, merchant, category) => amounts.map((n, i) => debit(`2026-${["08", "09", "10"][i]}-05`, n, merchant, category));
+const found = transactions => plain(page({ transactions }).subscriptionState().toConfirm.map(c => [c.merchant, c.cents, c.variable ?? false]));
+
+test("a bill that varies is proposed with its median, other patterns are not", () => {
+  assert.deepEqual(found(bills([60, 75, 50])), [["Engie", 6000, true]]);
+  assert.deepEqual(found(bills([60, 60, 60])), [["Engie", 6000, false]]);
+  assert.deepEqual(found(bills([60, 200, 50])), []);
+  assert.deepEqual(found([...bills([60, 75, 50]), debit("2026-10-20", 55)]), []);
+  assert.deepEqual(found(bills([60, 75, 50], "Chez Test", "Dining & Cafés")), []);
+  assert.deepEqual(found(bills([60, 75]).concat(debit("2026-11-05", 50))), []);
+});
+
+test("a proposed bill shows as approximate, is confirmed as variable and follows later amounts", () => {
+  const a = page({ transactions: bills([60, 75, 50]), budget: { salary: 1000 } });
+  a.renderBudget();
+  assert.match(a.elements.subscriptionList.innerHTML, /varies, about [^<]*60,00/);
+  assert.match(a.elements.billList.innerHTML, /about [^<]*60,00/);
+  a.click({ confirmSub: "engie|variable" });
+  assert.deepEqual(plain(a.state.budget.subscriptions.map(x => [x.cents, x.variable])), [[6000, true]]);
+  assert.equal(app(a.saved()).state.budget.subscriptions[0].variable, true);
+  a.state.transactions.push(debit("2026-11-05", 82));
+  const summary = a.subscriptionState();
+  assert.equal(summary.active[0].payments.length, 4);
+  assert.deepEqual(plain([summary.changed, summary.toConfirm]), [[], []]);
+  a.renderBudget();
+  assert.doesNotMatch(a.elements.subscriptionList.innerHTML, /data-reprice-sub/);
+  assert.match(a.elements.subscriptionList.innerHTML, /about [^<]*60,00[^<]* a month/);
+  assert.match(a.elements.billList.innerHTML, /Next month · <span class="sensitive">about [^<]*60,00/);
+});
+
+test("a dismissed variable bill stays dismissed after a new amount", () => {
+  const a = page({ transactions: bills([60, 75, 50]), budget: { dismissedCharges: ["engie|variable"] } });
+  assert.deepEqual(plain(a.subscriptionState().toConfirm), []);
+  a.state.transactions = bills([75, 50, 99]);
+  assert.deepEqual(plain(a.subscriptionState().toConfirm), []);
+});
+
+test("a fixed subscription still gets its price offer beside a variable one of the same company", () => {
+  const result = S.subscriptionSummary({ subscriptions: [sub({ id: "v", cents: 6000, variable: true }), sub()] },
+    [paid("2026-11-02", 1199), paid("2026-11-03", 7000)], [], TODAY);
+  assert.deepEqual(plain(result.changed), [{ id: "a", cents: 1199 }]);
+  assert.deepEqual(plain(result.active[0].payments.map(x => x.cents)), [7000]);
+});
+
+test("the subscription form saves and removes the varying flag", () => {
+  const a = page({ budget: { subscriptions: [sub()] } });
+  Object.assign(a.elements.subModal, { showModal() {}, close() {} });
+  const save = checked => {
+    a.click({ sub: "a" });
+    a.elements.uVariable.checked = checked;
+    a.fire("subForm", "submit", {}, {});
+  };
+  a.elements.subForm.handlers.submit = (submit => () => submit({ preventDefault() {} }))(a.elements.subForm.handlers.submit);
+  save(true);
+  assert.equal(a.state.budget.subscriptions[0].variable, true);
+  save(false);
+  assert.equal("variable" in a.state.budget.subscriptions[0], false);
+});
+
+const dining = amounts => amounts.map((n, i) => debit(`2026-${["07", "08", "09", "10"][i]}-08`, n, "Chez Test", "Dining & Cafés"));
+
+test("a one-off purchase counts in spending but not in benchmarks or recurring charges", () => {
+  const transactions = [...dining([40, 42, 44, 300]), debit("2026-11-02", 500, "Chez Test", "Dining & Cafés"), ...bills([60, 75, 50])];
+  const a = page({ transactions });
+  const totals = () => plain([a.getCurrentMonthStats(), a.spendingHistory().windows.map(w => [w.spent, w.income])]);
+  const before = totals();
+  assert.equal(a.spendingHistory().suggestions.get("Dining & Cafés").limit, 43);
+  for (const tx of [transactions[3], transactions[4], transactions[5]]) {
+    a.fire("txLedgerBody", "click", {}, { closest: selector => selector === "[data-tx-oneoff]" ? { dataset: { txOneoff: tx.id } } : null });
+  }
+  assert.deepEqual(totals(), before);
+  assert.equal(a.spendingHistory().suggestions.get("Dining & Cafés").limit, 42);
+  assert.deepEqual(plain(a.spendingHistory().varying), []);
+  assert.equal(a.personalPayments().some(x => x.cents === 50000), false);
+  assert.equal(app(a.saved()).state.transactions.filter(tx => tx.oneOff).length, 3);
+});
+
+test("the one-off button is offered on counted purchases, and on excluded ones only to unset it", () => {
+  const a = page({ transactions: [debit("2026-11-02", 5, "Counted"), debit("2026-11-02", 6, "Moved", "Shopping", { isTransfer: true }),
+    debit("2026-11-02", 7, "Flagged", "Shopping", { isTransfer: true, oneOff: true }), debit("2026-11-02", -8, "Refund")] });
+  a.renderTransactions();
+  const shown = [...a.elements.txLedgerBody.innerHTML.matchAll(/data-tx-oneoff="([^"]+)" aria-pressed="(\w+)"/g)].map(m => [m[1], m[2]]);
+  assert.deepEqual(shown.sort(), [["2026-11-02Counted5", "false"], ["2026-11-02Flagged7", "true"]]);
+});
+
+test("re-importing a file or syncing a known line keeps the one-off flag", () => {
+  const a = page({});
+  const csv = "Date;Description;Amount\n05/11/2026;Laptop shop;-900,00";
+  a.commitCsv(a.prepareCsv(csv));
+  a.state.transactions[0].oneOff = true;
+  assert.equal(a.prepareCsv(csv).pending.length, 0);
+  const line = { entry_reference: "r1", booking_date: "2026-11-06", credit_debit_indicator: "DBIT",
+    transaction_amount: { amount: "70.00" }, creditor: { name: "Bike shop" } };
+  const bank = { uid: "u", transactions: { transactions: [line] } };
+  a.mergeEnableBankingPayload([bank]);
+  a.state.transactions[0].oneOff = true;
+  a.mergeEnableBankingPayload([bank]);
+  assert.deepEqual(plain(a.state.transactions.map(tx => tx.oneOff)), [true, true]);
+});
+
+const period = (from, to, more = {}) => ({ id: from + to, name: "Exams", kind: "exams", from, to, hoursPct: 100, limitsPct: 100, ...more });
+
+test("a period weighs each month by the days it covers", () => {
+  const over = [period("2026-11-21", "2026-12-10", { hoursPct: 0 })];
+  assert.deepEqual([S.periodEffect(over, "2026-11").hoursPct, S.periodEffect(over, "2026-12").hoursPct], [67, 68]);
+  const both = [period("2026-11-01", "2026-11-30", { hoursPct: 50, limitsPct: 80 }),
+    period("2026-11-01", "2026-11-15", { name: "Season", hoursPct: 80, limitsPct: 130 })];
+  assert.deepEqual(plain(S.periodEffect(both, "2026-11")), { hoursPct: 50, limitsPct: 105, names: ["Exams", "Season"] });
+  assert.equal(S.periodEffect([period("2028-02-29", "2028-02-29", { hoursPct: 0 })], "2028-02").hoursPct, 97);
+  assert.equal(S.periodEffect([period("2027-02-01", "2027-02-14", { hoursPct: 0 })], "2027-02").hoursPct, 50);
+  assert.deepEqual(plain(S.periodEffect([], "2026-11")), { hoursPct: 100, limitsPct: 100, names: [] });
+});
+
+test("unusable periods are dropped on load, and a calendar alone is not an empty budget", () => {
+  const good = period("2027-01-01", "2028-01-01");
+  const periods = [good, null, period("2027-01-02", "2027-01-01"), period("2027-01-01", "2028-01-02"),
+    period("2027-02-30", "2027-03-01"), period("2027-01-01", "2027-01-02", { hoursPct: 201 }),
+    period("2027-01-01", "2027-01-02", { limitsPct: 1.5 }), period("2027-01-01", "2027-01-02", { kind: "holiday" }),
+    period("2027-01-01", "2027-01-02", { name: " " })];
+  const a = app(JSON.stringify({ version: 2, budget: { periods, goal: { by: "2027-13-01", hold: "yes" } } }));
+  assert.deepEqual(plain(a.state.budget.periods), [good]);
+  assert.deepEqual(plain(a.state.budget.goal), { name: "", target: 0, saved: 0 });
+  assert.equal(a.hasMeaningfulState(a.state), true);
+  a.saveState();
+  assert.deepEqual(plain(app(a.saved()).state.budget), plain(a.state.budget));
+});
+
+test("a period is added, checked, edited and removed from its dialog", () => {
+  const a = page({ budget: { periods: [period("2026-01-05", "2026-01-23", { name: "<Old>" })] } });
+  Object.assign(a.elements.periodModal, { showModal() {}, close() {} });
+  const submit = () => a.elements.periodForm.handlers.submit({ preventDefault() {} });
+  a.click({ period: "new" });
+  Object.assign(a.elements.pName, { value: "June" });
+  a.elements.pFrom.value = "2027-06-01";
+  a.elements.pTo.value = "2027-05-01";
+  submit();
+  assert.match(a.elements.periodNotice.textContent, /end date/);
+  a.elements.pTo.value = "2027-06-20";
+  a.elements.pHours.value = "";
+  submit();
+  const added = a.state.budget.periods[1];
+  assert.deepEqual([added.name, added.hoursPct, added.limitsPct], ["June", 100, 100]);
+  a.renderBudget();
+  assert.match(a.elements.periodList.innerHTML, /June[\s\S]*<details[\s\S]*Past \(1\)[\s\S]*&lt;Old&gt;/);
+  a.click({ period: added.id });
+  a.elements.pHours.value = "40";
+  submit();
+  assert.equal(app(a.saved()).state.budget.periods[1].hoursPct, 40);
+  a.click({ period: added.id });
+  a.elements.removePeriod.handlers.click();
+  assert.equal(a.state.budget.periods.length, 1);
+});
+
+test("the calendar adjusts what is suggested and simulated, never what is stored", () => {
+  const periods = [period("2026-11-01", "2026-11-30", { hoursPct: 60, limitsPct: 70 }),
+    period("2026-12-01", "2026-12-31", { hoursPct: 25 })];
+  const a = page({ transactions: [...dining([43, 43, 43, 43]), ...["08", "09", "10"].map(m => debit(`2026-${m}-02`, 100 + Number(m), "Colruyt", "Groceries"))],
+    budget: { salary: 500, hourlyRate: 10, hoursMonth: 40, survivalBaseline: 300, variableSources: { hourlyRate: true }, periods } });
+  const stored = () => plain([a.state.budget, a.monthlyPlan(), a.limitsFor("personal"), a.state.transactions]);
+  const before = stored();
+  a.renderBudget();
+  assert.equal(a.elements["leanShare-hourlyRate"].value, 60);
+  assert.match(a.elements.variableNote.textContent, /starts at 60% because of Exams/);
+  const cards = a.elements.envelopesContainer.innerHTML;
+  assert.match(cards, /43,00[^\n]*30,00[^\n]*during Exams[\s\S]*data-amount="30"/);
+  assert.equal(cards.match(/during Exams/g).length, 1); // groceries are essential
+  Object.assign(a.elements.planHours, { validity: { valid: true }, defaultValue: "20" });
+  a.elements.planMonthly.validity = { valid: true };
+  a.fire("planForm", "input", {}, { name: "planKind", value: "exams" });
+  assert.equal(a.elements.planHours.value, "30");
+  assert.match(a.elements.planNote.textContent, /from your calendar: Exams, 25%/);
+  a.elements.planHours.value = "8";
+  a.fire("planForm", "input", {}, { id: "planHours" });
+  assert.equal(a.elements.planHours.value, "8");
+  assert.doesNotMatch(a.elements.planNote.textContent, /calendar/);
+  assert.deepEqual(stored(), before);
+  Object.assign(a.elements.limitReview, { showModal() {}, close() {} });
+  a.fire("envelopesContainer", "click", { proposal: "Dining & Cafés", amount: "30" });
+  assert.match(a.elements.limitReason.textContent, /70%[\s\S]*Exams[\s\S]*43,00[\s\S]*30,00/);
+  assert.deepEqual(stored(), before);
+  a.elements.applyLimit.handlers.click();
+  assert.equal(a.limitsFor("personal")["Dining & Cafés"], 30);
+  a.fire("variableControls", "change", { share: "hourlyRate" }, { value: "90" });
+  assert.equal(a.elements["leanShare-hourlyRate"].value, 90);
+  assert.doesNotMatch(a.elements.variableNote.textContent, /because of/);
+});
+
+test("Overview names a period in progress or starting within 14 days", () => {
+  const line = (from, to, scope = "personal") => {
+    const a = page({ budget: { periods: [period(from, to)] } });
+    a.setScope(scope);
+    a.renderOverview();
+    return [a.elements.ovPeriod.hidden, a.elements.ovPeriod.textContent];
+  };
+  assert.deepEqual(line("2026-11-20", "2026-11-30"), [false, "Exams from 20 to 30 November"]);
+  assert.deepEqual(line("2026-11-29", "2026-12-04"), [false, "Exams from 29 November to 4 December"]);
+  assert.equal(line("2026-11-30", "2026-12-04")[0], true);
+  assert.equal(line("2026-11-01", "2026-11-14")[0], true);
+  assert.equal(line("2026-11-20", "2026-11-30", "shared")[0], true);
+});
+
+test("the monthly amount needed counts from next month through the deadline", () => {
+  assert.equal(S.monthlyNeed(10000, "2026-11-30", TODAY), 10000);
+  assert.equal(S.monthlyNeed(10000, "2026-12-01", TODAY), 10000);
+  assert.equal(S.monthlyNeed(10000, "2027-02-10", TODAY), 3334);
+  assert.equal(S.monthlyNeed(10000, "2026-11-14", TODAY), null);
+  assert.equal(S.monthlyNeed(0, "2027-02-10", TODAY), 0);
+});
+
+const saving = goal => {
+  const a = page({ budget: { salary: 1000, survivalBaseline: 500, sweepBufferPct: 0, sweepInvestPct: 0, sweepAsidePct: 10, goal } });
+  for (const id of ["planHours", "planMonthly"]) a.elements[id].validity = { valid: true };
+  a.renderPlans();
+  a.renderBudget();
+  return [a.elements.goalNote.textContent, a.elements.scenarioTotals.innerHTML.match(/Planned contributions<\/span><strong>([^<]+)/)[1], a];
+};
+
+test("a kept goal raises what the lean-month test protects, only until it is met or past", () => {
+  const goal = { name: "Trip", target: 1200, saved: 0, by: "2027-05-01" };
+  const [note, planned] = saving(goal);
+  assert.match(note, /takes [^ ]*200,00[^ ]* a month/);
+  assert.match(planned, /50,00/);
+  const [, held, a] = saving({ ...goal, hold: true });
+  assert.match(held, /200,00/);
+  assert.match(a.elements.scenarioNote.textContent, /for your goal/);
+  assert.match(saving({ ...goal, hold: true, target: 120 })[1], /50,00/);
+  assert.match(saving({ ...goal, target: 200 })[0], /is enough to have it by/);
+  const past = saving({ ...goal, hold: true, by: "2026-11-01" });
+  assert.match(past[0], /has passed/);
+  assert.match(past[1], /50,00/);
+  const reached = saving({ ...goal, hold: true, saved: 1200 });
+  assert.equal(reached[0], "Goal reached.");
+  assert.match(reached[1], /50,00/);
+  assert.match(saving({ name: "Trip", target: 1200, saved: 0 })[0], /About 24 months/);
+});
+
+test("the deadline and the keep box are saved, and the guide leaves them in place", () => {
+  const a = page({ budget: { goal: { name: "Trip", target: 100, saved: 0 } } });
+  a.elements.goalBy.value = "2027-05-01";
+  for (const id of ["planHours", "planMonthly"]) a.elements[id].validity = { valid: true };
+  a.elements.goalBy.handlers.change();
+  a.elements.goalHold.checked = true;
+  a.elements.goalHold.handlers.change();
+  assert.deepEqual(plain(app(a.saved()).state.budget.goal), { name: "Trip", target: 100, saved: 0, by: "2027-05-01", hold: true });
+  assert.equal(a.applyGuideBudget(a.state.budget, { goal: { name: "Trip", target: 200, saved: 0 } }).goal.hold, true);
+  a.elements.goalBy.value = "";
+  a.elements.goalBy.handlers.change();
+  assert.equal("by" in a.state.budget.goal, false);
 });

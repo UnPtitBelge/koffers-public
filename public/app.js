@@ -185,7 +185,7 @@
         tracking: raw.budget?.hoursMonth || raw.budget?.hoursYtdPrior ? "hourly" : "off",
         ...(raw.budget || {}),
         ...Situation.cleanSituation(raw.budget),
-        goal: { ...base.budget.goal, ...raw.budget?.goal },
+        goal: { ...base.budget.goal, ...Situation.cleanSituation(raw.budget).goal },
         envelopes: { ...base.budget.envelopes, ...((raw.budget && raw.budget.envelopes) || {}) }
       },
       accounts: Array.isArray(raw.accounts) ? raw.accounts.map((a) => ({
@@ -222,6 +222,7 @@
     const keys = ["salary", "independent", "studentHours", "hourlyRate", "hoursMonth", "fixedSupport", "survivalBaseline", "bufferBalance", "hoursYtdPrior"];
     if (keys.some((k) => Number(b[k]) > 0)) return true;
     if (b.shifts?.length || b.subscriptions?.length || b.officialHours || b.hoursOpening || b.selfEmployedCosts) return true;
+    if (b.periods?.length || b.goal?.by || b.goal?.hold) return true;
     if (Object.keys(b.leanShares || {}).length) return true;
     if (b.goal?.name || Number(b.goal?.target) > 0 || Number(b.goal?.saved) > 0) return true;
     return Object.values(b.envelopes || {}).some(v => Number(v) > 0) ||
@@ -1056,24 +1057,26 @@
 
   // Only the user's own outgoing payments. Transfers between accounts are not subscriptions.
   function personalPayments() {
-    return state.transactions.filter(tx => tx.date && tx.amount < 0 && !isExcluded(tx) && getTxWeight(tx, "personal") > 0)
+    return state.transactions.filter(tx => tx.date && tx.amount < 0 && tx.oneOff !== true && !isExcluded(tx) && getTxWeight(tx, "personal") > 0)
       .map(tx => ({ date: tx.date, cents: Math.round(Math.abs(Number(tx.amount)) * 100), merchant: tx.merchant || "" }));
   }
 
   function subscriptionState(history = spendingHistory(belgianDate(), "personal")) {
-    return Situation.subscriptionSummary(state.budget, personalPayments(), history.recurring, belgianDate());
+    return Situation.subscriptionSummary(state.budget, personalPayments(), [...history.recurring, ...history.varying], belgianDate());
   }
 
-  const perPeriod = (cents, period) => period === "year" ? L`${fmtEUR(cents / 100)} a year` : L`${fmtEUR(cents / 100)} a month`;
+  const about = (text, estimate) => estimate ? L`about ${text}` : text;
+  const perPeriod = (cents, period, estimate) =>
+    about(period === "year" ? L`${fmtEUR(cents / 100)} a year` : L`${fmtEUR(cents / 100)} a month`, estimate);
 
   function billListHtml({ months, unreliable }) {
-    const row = ({ name, cents, date, late }) => `<div class="sub-row">
+    const row = ({ name, cents, date, late, about: estimate }) => `<div class="sub-row">
         <span class="sensitive"><strong>${escapeHtml(name)}</strong>
           <small>${late ? L`expected around ${fmtDay(date)}, not seen yet` : L`around ${fmtDay(date)}`}</small></span>
-        <strong class="sensitive">${fmtEUR(cents / 100)}</strong>
+        <strong class="sensitive">${about(fmtEUR(cents / 100), estimate)}</strong>
       </div>`;
     const list = months.some(m => m.items.length)
-      ? months.map((m, index) => `<h3 class="card-label">${index ? L("Next month") : L("Rest of this month")}${m.items.length ? ` · <span class="sensitive">${fmtEUR(m.cents / 100)}</span>` : ""}</h3>
+      ? months.map((m, index) => `<h3 class="card-label">${index ? L("Next month") : L("Rest of this month")}${m.items.length ? ` · <span class="sensitive">${about(fmtEUR(m.cents / 100), m.items.some(i => i.about))}</span>` : ""}</h3>
         ${m.items.map(row).join("") || `<p class="muted">${L("Nothing expected")}</p>`}`).join("")
       : `<p class="muted">${L("Bills appear here once a subscription has a date or a charge repeats for three months.")}</p>`;
     return list + (unreliable ? `<p class="muted">${L`Regular charges without a reliable date, not listed: ${unreliable}.`}</p>` : "");
@@ -1082,8 +1085,9 @@
   // Shared by Overview and Budget.
   function subscriptionTotalsHtml(s) {
     if (!s.active.length) return "";
-    return `<div class="kpi-value sensitive">${perPeriod(s.monthlyCents, "month")}</div>
-      <div class="muted sensitive">${perPeriod(s.yearlyCents, "year")}</div>
+    const estimate = s.active.some(a => a.sub.variable);
+    return `<div class="kpi-value sensitive">${perPeriod(s.monthlyCents, "month", estimate)}</div>
+      <div class="muted sensitive">${perPeriod(s.yearlyCents, "year", estimate)}</div>
       ${s.next ? `<div class="sensitive">${L`Next: ${escapeHtml(s.next.name)}, around ${fmtDay(s.next.date)}`}</div>` : ""}`;
   }
 
@@ -1091,13 +1095,13 @@
     const button = (attribute, id, label, extra = "") => `<button class="btn btn-sm ${extra}" type="button" ${attribute}="${escapeHtml(id)}">${label}</button>`;
     const late = s.chargedAfterCancel.map(c => `<p class="insight-item warn sensitive">${L`${escapeHtml(c.name)} charged ${fmtEUR(c.cents / 100)} on ${fmtDay(c.date)}, after you cancelled it.`}</p>`).join("");
     const found = s.toConfirm.length ? `<h3 class="card-label">${L("To confirm")}</h3>` + s.toConfirm.map(c => `<div class="sub-row">
-        <span class="sensitive"><strong>${escapeHtml(c.merchant)}</strong><small>${perPeriod(c.cents, "month")}</small></span>
-        <div>${button("data-confirm-sub", Situation.chargeKey(c.merchant, c.cents), L("Confirm"))}
-        ${button("data-dismiss-sub", Situation.chargeKey(c.merchant, c.cents), L("Not a subscription"))}</div>
+        <span class="sensitive"><strong>${escapeHtml(c.merchant)}</strong><small>${c.variable ? L`varies, about ${fmtEUR(c.cents / 100)}` : perPeriod(c.cents, "month")}</small></span>
+        <div>${button("data-confirm-sub", Situation.candidateKey(c), L("Confirm"))}
+        ${button("data-dismiss-sub", Situation.candidateKey(c), L("Not a subscription"))}</div>
       </div>`).join("") : "";
     const active = s.active.map(({ sub, nextDate, newCents }) => `<div class="sub-row">
         <span class="sensitive"><strong>${escapeHtml(sub.name)}</strong>
-          <small>${perPeriod(sub.cents, sub.period)}${nextDate ? " · " + L`around ${fmtDay(nextDate)}` : ""}</small></span>
+          <small>${perPeriod(sub.cents, sub.period, sub.variable)}${nextDate ? " · " + L`around ${fmtDay(nextDate)}` : ""}</small></span>
         <div>${newCents ? button("data-reprice-sub", sub.id, L`Update to ${fmtEUR(newCents / 100)}`, "sensitive") : ""}
         ${button("data-sub", sub.id, L("Edit"))}
         ${button("data-cancel-sub", sub.id, L("I cancelled it"))}</div>
@@ -1329,6 +1333,89 @@
     });
   }
 
+  // ---------- CALENDAR ----------
+  const fmtDate = date => new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(date + "T00:00:00Z"));
+  const PERIOD_LABELS = { exams: L("Exams"), semester: L("Semester"), season: L("Season") };
+
+  // This month's version of a suggested limit, or null when the calendar leaves it alone.
+  function periodLimit(category, limit) {
+    if (activeScope !== "personal" || ESSENTIAL_CATS.has(category)) return null;
+    const { limitsPct } = Situation.periodEffect(state.budget.periods, thisMonth());
+    if (limitsPct === 100) return null;
+    const { names } = Situation.periodEffect(state.budget.periods.filter(p => p.limitsPct !== 100), thisMonth());
+    // Zero would remove the limit.
+    return { amount: Math.max(1, Math.round(limit * limitsPct / 100)), pct: limitsPct, names: names.join(", ") };
+  }
+
+  function periodLineText(periods, today) {
+    const format = options => date => new Intl.DateTimeFormat(LOCALE, { ...options, timeZone: "UTC" }).format(new Date(date + "T00:00:00Z"));
+    const long = format({ day: "numeric", month: "long" }), day = format({ day: "numeric" });
+    return Situation.nearPeriods(periods, today).map(p =>
+      L`${p.name} from ${p.from.slice(0, 7) === p.to.slice(0, 7) ? day(p.from) : long(p.from)} to ${long(p.to)}`).join(" · ");
+  }
+
+  function periodListHtml(periods) {
+    const today = belgianDate(), sorted = [...periods].sort((a, b) => a.from.localeCompare(b.from));
+    const row = p => `<div class="sub-row">
+        <span><strong>${escapeHtml(p.name)}</strong>
+          <small>${PERIOD_LABELS[p.kind]} · ${fmtDate(p.from)} – ${fmtDate(p.to)}</small>
+          <small>${L`Hours ${p.hoursPct}% · flexible spending ${p.limitsPct}%`}</small></span>
+        <div><button class="btn btn-sm" type="button" data-period="${escapeHtml(p.id)}">${L("Edit")}</button></div>
+      </div>`;
+    const past = sorted.filter(p => p.to < today);
+    return (sorted.filter(p => p.to >= today).map(row).join("") ||
+        `<p class="muted">${L("Add exams, semesters or busy seasons to see how they affect a month.")}</p>`) +
+      (past.length ? `<details class="shift-month"><summary>${L`Past (${past.length})`}</summary>${past.map(row).join("")}</details>` : "");
+  }
+
+  function bindCalendar() {
+    const el = id => document.getElementById(id);
+    let editing = null;
+    const fields = { name: "pName", from: "pFrom", to: "pTo", hours: "pHours", limits: "pLimits" };
+    const errors = { name: L("Enter a name."), from: L("Enter a start date."), to: L("Enter an end date on or after the start, at most 366 days later."),
+      hours: L("Enter a whole percentage from 0 to 200."), limits: L("Enter a whole percentage from 0 to 200.") };
+    const changed = message => { el("periodModal").close(); saveState(); renderAll(); showToast(message); };
+
+    el("periodForm").addEventListener("submit", event => {
+      event.preventDefault();
+      const { period, error } = Situation.readPeriod({
+        name: el("pName").value, kind: el("pKind").value, from: el("pFrom").value, to: el("pTo").value,
+        hoursPct: el("pHours").value, limitsPct: el("pLimits").value
+      });
+      if (error) {
+        el("periodNotice").textContent = errors[error];
+        el("periodNotice").hidden = false;
+        return el(fields[error]).focus();
+      }
+      const existing = state.budget.periods.find(p => p.id === editing);
+      if (existing) Object.assign(existing, period);
+      else state.budget.periods.push({ id: crypto.randomUUID(), ...period });
+      changed(L("Period saved."));
+    });
+    el("removePeriod").addEventListener("click", () => {
+      if (!window.confirm(L("Remove this period?"))) return;
+      state.budget.periods = state.budget.periods.filter(p => p.id !== editing);
+      changed(L("Period removed."));
+    });
+    document.addEventListener("click", event => {
+      const button = event.target.closest?.("[data-period]");
+      if (!button) return;
+      const period = state.budget.periods.find(p => p.id === button.dataset.period);
+      editing = period?.id || null;
+      el("periodModalTitle").textContent = period ? L("Edit period") : L("Add period");
+      el("pName").value = period?.name || "";
+      el("pKind").value = period?.kind || "exams";
+      el("pFrom").value = period?.from || "";
+      el("pTo").value = period?.to || "";
+      el("pHours").value = period?.hoursPct ?? 100;
+      el("pLimits").value = period?.limitsPct ?? 100;
+      el("removePeriod").hidden = !period;
+      el("periodNotice").hidden = true;
+      el("periodModal").showModal();
+      el("pName").focus();
+    });
+  }
+
   // ---------- SUBSCRIPTIONS ----------
   function bindSubscriptions() {
     const el = id => document.getElementById(id);
@@ -1344,6 +1431,7 @@
       el("uAmount").value = sub ? (sub.cents / 100).toFixed(2).replace(".", LANG === "fr" ? "," : ".") : "";
       el("uPeriod").value = sub?.period || "month";
       el("uNext").value = sub?.nextDate || "";
+      el("uVariable").checked = sub?.variable === true;
       el("subNotice").hidden = true;
       el("subModal").showModal();
       el("uName").focus();
@@ -1352,7 +1440,8 @@
     el("subForm").addEventListener("submit", event => {
       event.preventDefault();
       const { subscription, error } = Situation.readSubscription({
-        name: el("uName").value, amount: el("uAmount").value, period: el("uPeriod").value, nextDate: el("uNext").value
+        name: el("uName").value, amount: el("uAmount").value, period: el("uPeriod").value, nextDate: el("uNext").value,
+        variable: el("uVariable").checked
       });
       if (error) {
         el("subNotice").textContent = error === "name" ? L("Enter a name.") : L("Enter an amount above zero.");
@@ -1360,7 +1449,10 @@
         return el(error === "name" ? "uName" : "uAmount").focus();
       }
       const existing = find(editing);
-      if (existing) Object.assign(existing, subscription);
+      if (existing) {
+        delete existing.variable;
+        Object.assign(existing, subscription);
+      }
       else state.budget.subscriptions.push(Situation.cleanSubscription({ id: crypto.randomUUID(), ...subscription }));
       el("subModal").close();
       changed(L("Subscription saved."));
@@ -1372,10 +1464,11 @@
       const { sub, confirmSub, dismissSub, repriceSub, cancelSub, restoreSub, delSub } = button.dataset;
       if (sub) return openSubscription(sub);
       if (confirmSub) {
-        const found = subscriptionState().toConfirm.find(c => Situation.chargeKey(c.merchant, c.cents) === confirmSub);
+        const found = subscriptionState().toConfirm.find(c => Situation.candidateKey(c) === confirmSub);
         if (!found) return;
         state.budget.subscriptions.push(Situation.cleanSubscription({
-          id: crypto.randomUUID(), name: found.merchant, merchant: found.merchant, cents: found.cents, period: "month"
+          id: crypto.randomUUID(), name: found.merchant, merchant: found.merchant, cents: found.cents, period: "month",
+          variable: found.variable
         }));
         return changed(L("Subscription saved."));
       }
@@ -1477,7 +1570,7 @@
     if (Object.hasOwn(SPLITS, answers.split || "")) [next.sweepBufferPct, next.sweepInvestPct] = SPLITS[answers.split];
     if (answers.goal) {
       const { name, target, saved, monthly } = answers.goal, plan = monthlyPlan(next);
-      next.goal = { name: String(name || "").trim(), target: amount(target), saved: amount(saved) };
+      next.goal = { ...next.goal, name: String(name || "").trim(), target: amount(target), saved: amount(saved) };
       if (plan.surplus > 0 && amount(monthly) !== plan.toAside) {
         next.sweepAsidePct = Math.min(100 - plan.bufPct - plan.invPct, Math.round(amount(monthly) / plan.surplus * 1e6) / 1e4);
       }
@@ -1535,7 +1628,7 @@
         if (priority) add("selfEmployed", priority, 0, L("Student self-employment"), detail, L("View estimate"), "selfEmployedCard");
       }
       if (plan.baseline > 0 && gap <= 0) {
-        const scenario = flexibleScenario(plan, history, stats, limitsFor(scope), b.variableSources || {}, 50);
+        const scenario = flexibleScenario(leanPlan(plan), history, stats, limitsFor(scope), b.variableSources || {}, 50);
         if (scenario.variableCents && scenario.balance < 0 && scenario.balance + Math.floor(scenario.variableCents / 2) >= 0) {
           add("variable", 3, -scenario.balance / 100, L("What if variable pay halves?"),
             L`A ${fmtEUR(-scenario.balance / 100)} gap would remain with current savings commitments and spending so far.`,
@@ -1676,6 +1769,9 @@
 
   function renderOverview(historyData = spendingHistory()) {
     renderFirstSteps();
+    const line = activeScope === "personal" ? periodLineText(state.budget.periods, belgianDate()) : "";
+    document.getElementById("ovPeriod").textContent = line;
+    document.getElementById("ovPeriod").hidden = !line;
     const nw = calcNetWorth();
     const cash = calcCashTotal();
     const wf = monthlyPlan();
@@ -2042,7 +2138,7 @@
       new Date(Date.UTC(year, month - 2 - index, 1)).toISOString().slice(0, 7));
     const windows = [30, 90, 365].map(days => ({ days, income: 0, spent: 0, dates: new Set() }));
     const categories = new Map(Object.keys(state.budget.envelopes).map(cat => [cat, Array(6).fill(0)]));
-    const repeats = new Map(), paid = new Set();
+    const repeats = new Map(), paid = new Set(), bills = new Map();
     for (const tx of state.transactions) {
       if (!tx.date || isExcluded(tx)) continue;
       const age = (end - Date.parse(tx.date + "T00:00:00Z")) / 86400000;
@@ -2056,7 +2152,8 @@
         else w.spent += cents;
       }
       const index = periods.indexOf(tx.date.slice(0, 7));
-      if (tx.amount >= 0) continue;
+      // A one-off purchase is spending, but says nothing about usual months.
+      if (tx.amount >= 0 || tx.oneOff === true) continue;
       const current = tx.date.slice(0, 7) === today.slice(0, 7);
       if (index < 0 && !current) continue;
       const totals = categories.get(tx.category);
@@ -2064,8 +2161,12 @@
       const merchant = String(tx.merchant || "").trim().replace(/\s+/g, " ");
       const account = tx.accountId || tx.account;
       if (index >= 3 || !account || !merchant || merchant === "Imported Transaction") continue;
-      const key = JSON.stringify([account, getTxOwnership(tx), merchant.toLowerCase(), cents]);
-      if (current) { paid.add(key); continue; }
+      const group = [account, getTxOwnership(tx), merchant.toLowerCase()];
+      const billKey = JSON.stringify(group), key = JSON.stringify([...group, cents]);
+      if (!bills.has(billKey)) bills.set(billKey, { merchant, payments: [], now: [] });
+      const bill = bills.get(billKey);
+      if (current) { paid.add(key); bill.now.push(cents); continue; }
+      bill.payments.push({ date: tx.date, cents, category: tx.category });
       if (!repeats.has(key)) repeats.set(key, { merchant, cents, counts: [0, 0, 0], dates: [] });
       repeats.get(key).counts[index]++;
       repeats.get(key).dates.push(tx.date);
@@ -2082,7 +2183,12 @@
     const recurring = [...repeats].filter(([, r]) => r.counts.every(n => n === 1))
       .map(([key, r]) => ({ ...r, paid: paid.has(key) }))
       .sort((a, b) => b.cents - a.cents);
-    return { windows, suggestions, recurring };
+    const varying = [...bills.values()].flatMap(({ merchant, payments, now }) => {
+      const cents = Situation.variableCharge(payments, periods.slice(0, 3));
+      return cents ? [{ merchant, cents, variable: true, dates: payments.map(p => p.date),
+        paid: now.some(amount => Situation.nearVariable(amount, cents)) }] : [];
+    });
+    return { windows, suggestions, recurring, varying };
   }
 
   function renderHistorySummary(history) {
@@ -2145,10 +2251,23 @@
 
   // Slider values not saved yet, on top of the saved ones.
   let leanPreview = {};
-  const leanShares = () => ({ ...state.budget.leanShares, ...leanPreview });
+  const thisMonth = () => belgianDate().slice(0, 7);
+  // The calendar only gives the hourly slider its starting point. The slider stops at 100%.
+  function periodShare() {
+    const { hoursPct } = Situation.periodEffect(state.budget.periods, thisMonth());
+    return hoursPct < 100 ? { hourlyRate: hoursPct } : {};
+  }
+  const leanShares = () => ({ ...periodShare(), ...state.budget.leanShares, ...leanPreview });
+
+  // A kept goal is protected like a planned contribution when the deadline asks for more.
+  function leanPlan(plan) {
+    const goal = state.budget.goal;
+    const need = goal.hold === true ? Situation.monthlyNeed(goalProgress(goal, 0).left, goal.by, belgianDate()) : null;
+    return need > Math.round(plan.toAside * 100) ? { ...plan, toAside: need / 100, goalCents: need } : plan;
+  }
 
   function currentScenario(history = spendingHistory(), stats = getCurrentMonthStats()) {
-    return flexibleScenario(monthlyPlan(), history, stats, limitsFor(), state.budget.variableSources || {}, leanShares());
+    return flexibleScenario(leanPlan(monthlyPlan()), history, stats, limitsFor(), state.budget.variableSources || {}, leanShares());
   }
 
   function renderScenario(history, stats) {
@@ -2157,7 +2276,8 @@
     if (box.hidden) return;
     const scenario = currentScenario(history, stats);
     const { variableCents, income, essential, protectedCents, spent, balance, rows, applicable } = scenario;
-    const shares = leanShares(), variable = state.budget.variableSources || {}, sources = monthlyPlan().sources;
+    const plan = leanPlan(monthlyPlan());
+    const shares = leanShares(), variable = state.budget.variableSources || {}, sources = plan.sources;
     document.getElementById("variableControls").hidden = !variableCents;
     for (const key of Situation.SOURCE_KEYS) {
       const percent = shares[key] ?? 100;
@@ -2169,6 +2289,12 @@
     document.getElementById("variableNote").textContent = variableCents
       ? (hourly ? L`${fmtEUR(variableCents / 100)} variable · ${Number((state.budget.hoursMonth * (shares.hourlyRate ?? 100) / 100).toFixed(2))} projected hours` : L`${fmtEUR(variableCents / 100)} variable`)
       : L("All income is counted. Mark variable sources in Edit profile to test a lean month.");
+    const fromCalendar = periodShare().hourlyRate;
+    if (variable.hourlyRate === true && fromCalendar !== undefined && sources.some(([, , id]) => id === "hourlyRate") &&
+        (state.budget.leanShares.hourlyRate ?? leanPreview.hourlyRate) === undefined) {
+      const { names } = Situation.periodEffect(state.budget.periods.filter(p => p.hoursPct < 100), thisMonth());
+      document.getElementById("variableNote").textContent += " " + L`Hourly work starts at ${fromCalendar}% because of ${names.join(", ")}.`;
+    }
     const money = n => fmtEUR(n / 100);
     document.getElementById("scenarioTotals").innerHTML = [
       [L("Income counted"), income], [L("Essentials"), essential], [L("Planned contributions"), protectedCents],
@@ -2183,7 +2309,8 @@
       : !applicable ? L("Current limits fit this scenario. No changes needed.")
       : L("Monthly caps include spending so far. Existing caps never increase. Categories without a limit or history stay uncapped.");
     const show = state.budget.survivalBaseline > 0 && applicable;
-    document.getElementById("scenarioNote").textContent = message;
+    document.getElementById("scenarioNote").textContent = plan.goalCents
+      ? message + " " + L`Planned contributions include ${money(plan.goalCents)} for your goal.` : message;
     document.getElementById("scenarioRows").innerHTML = show ? rows.map(r =>
       `<div class="history-window"><span>${escapeHtml(L(r.category))}</span><strong>${r.current ? money(r.current) : L("No limit")} → ${money(r.proposed)}</strong></div>`
     ).join("") : "";
@@ -2287,18 +2414,39 @@
 
   function renderGoal(plan) {
     const goal = state.budget.goal;
-    for (const [id, key] of [["goalName", "name"], ["goalTarget", "target"], ["goalSaved", "saved"]]) {
+    for (const [id, key] of [["goalName", "name"], ["goalTarget", "target"], ["goalSaved", "saved"], ["goalBy", "by"]]) {
       const field = document.getElementById(id);
-      if (document.activeElement !== field) field.value = goal[key];
+      if (document.activeElement !== field) field.value = goal[key] ?? "";
     }
+    document.getElementById("goalHold").checked = goal.hold === true;
     const { target, saved, left, percent, months } = goalProgress(goal, Math.round(plan.toAside * 100));
     document.getElementById("goalProgress").hidden = !target;
     document.getElementById("goalAmounts").textContent = `${fmtEUR(saved / 100)} / ${fmtEUR(target / 100)}`;
     document.getElementById("goalBar").style.width = `${percent}%`;
     document.getElementById("goalNote").textContent = !target ? L("Enter a goal amount to follow your progress.")
       : !left ? L("Goal reached.")
+      : goal.by ? deadlineNote(goal.by, left, plan)
       : months === null ? L`${fmtEUR(left / 100)} left. Choose the Goal plan above to set money aside each month.`
       : L`${fmtEUR(left / 100)} left. About ${months} ${months === 1 ? L("month") : L("months")} with the ${fmtEUR(plan.toAside)} you set aside monthly.`;
+  }
+
+  function deadlineNote(by, left, plan) {
+    const need = Situation.monthlyNeed(left, by, belgianDate()), money = n => fmtEUR(n / 100);
+    if (need === null) return L`${money(left)} left. The date you needed it by, ${fmtDate(by)}, has passed.`;
+    return Math.round(plan.toAside * 100) >= need
+      ? L`${money(left)} left. The ${fmtEUR(plan.toAside)} you set aside monthly is enough to have it by ${fmtDate(by)}.`
+      : L`${money(left)} left. It takes ${money(need)} a month to have it by ${fmtDate(by)}.`;
+  }
+
+  let planHoursEdited = false;
+  // Hours an exam period takes from next month, or null without one.
+  function examHours() {
+    const [year, month] = thisMonth().split("-").map(Number);
+    const next = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7);
+    const exams = Situation.periodEffect(state.budget.periods.filter(p => p.kind === "exams"), next);
+    if (!exams.names.length || !(state.budget.hoursMonth > 0)) return null;
+    const { hoursPct } = Situation.periodEffect(state.budget.periods, next);
+    return { hours: Math.max(0, Math.round(state.budget.hoursMonth * (100 - hoursPct)) / 100), hoursPct, names: exams.names.join(", ") };
   }
 
   let planKind = "safety";
@@ -2325,7 +2473,11 @@
     const hoursField = document.getElementById("planHours");
     document.getElementById("planMonthlyField").hidden = exams;
     document.getElementById("planHoursField").hidden = !exams;
-    document.getElementById("planNote").textContent = PLAN_NOTES[kind];
+    const calendar = examHours();
+    if (!planHoursEdited) hoursField.value = calendar ? String(calendar.hours) : hoursField.defaultValue;
+    document.getElementById("planNote").textContent = exams && calendar && !planHoursEdited
+      ? PLAN_NOTES[kind] + " " + L`Hours filled in from your calendar: ${calendar.names}, ${calendar.hoursPct}% of usual hours next month.`
+      : PLAN_NOTES[kind];
 
     const fields = exams ? [hoursField] : [monthlyField];
     const message = !(plan.baseline > 0) || !plan.sources.length ? L("Add your income and monthly essentials in Budget to compare plans.")
@@ -2426,6 +2578,8 @@
       setVal("bSelfCosts", fmtHours(own.costsCents / 100));
     }
     const subscriptions = subscriptionState();
+    document.getElementById("periodsCard").hidden = activeScope !== "personal";
+    document.getElementById("periodList").innerHTML = periodListHtml(state.budget.periods);
     document.getElementById("billsCard").hidden = activeScope !== "personal";
     document.getElementById("billList").innerHTML = billListHtml(Situation.billForecast(subscriptions.active,
       subscriptions.toConfirm.map(c => ({ ...c, name: c.merchant })), belgianDate()));
@@ -2494,6 +2648,7 @@
       const spent = stats.byCat[cat] || 0;
       const pct = cap > 0 ? Math.min(100, (spent / cap) * 100) : 0;
       const cls = cap > 0 && spent > cap ? "over" : cap > 0 && pct > pacePct + 12 ? "warn" : "";
+      const adjusted = proposal && periodLimit(cat, proposal.limit);
       return `
         <div class="envelope">
           <div class="envelope-head">
@@ -2508,8 +2663,9 @@
             <div class="pace-marker" style="left:${pacePct}%" title="${L`Today's expected pace (${pacePct}%)`}"></div>
           </div>
           ${proposal ? `<div class="limit-proposal">
-            <span class="sensitive">${L("Suggested")} <strong>${fmtEUR(proposal.limit)}</strong>${L` · ${proposal.count} months`}</span>
-            <button type="button" class="btn btn-sm" data-proposal="${escapeHtml(cat)}" data-amount="${proposal.limit}"
+            <span class="sensitive">${L("Suggested")} <strong>${fmtEUR(proposal.limit)}</strong>${adjusted
+              ? ` · ${L`<strong>${fmtEUR(adjusted.amount)}</strong> during ${escapeHtml(adjusted.names)}`}` : ""}${L` · ${proposal.count} months`}</span>
+            <button type="button" class="btn btn-sm" data-proposal="${escapeHtml(cat)}" data-amount="${adjusted?.amount ?? proposal.limit}"
               aria-label="${L`Review suggested limit for ${escapeHtml(L(cat))}`}">${L("Review")}</button>
           </div>` : ""}
         </div>
@@ -2749,9 +2905,12 @@
               <td><strong>${escapeHtml(t.merchant)}</strong>${renderSourceBadge(t.catSource)}</td>
               <td><select aria-label="${L("Category")}" data-tx-cat="${escapeHtml(t.id)}">${optionsHtml(t.category)}</select></td>
               <td>
-                <button class="btn btn-sm ${isExcluded(t) ? "btn-primary" : ""}" data-tx-transfer="${escapeHtml(t.id)}">
-                  ${isExcluded(t) ? L("Excluded") : L("Counted")}
-                </button>
+                <div class="tx-actions">
+                  <button class="btn btn-sm ${isExcluded(t) ? "btn-primary" : ""}" data-tx-transfer="${escapeHtml(t.id)}">
+                    ${isExcluded(t) ? L("Excluded") : L("Counted")}
+                  </button>
+                  ${Number(t.amount) < 0 && (t.oneOff === true || !isExcluded(t)) ? `<button class="btn btn-sm ${t.oneOff === true ? "btn-primary" : ""}" data-tx-oneoff="${escapeHtml(t.id)}" aria-pressed="${t.oneOff === true}" title="${L("Leave this purchase out of suggested limits and recurring bills")}">${L("One-off")}</button>` : ""}
+                </div>
               </td>
               <td class="num mono sensitive" style="font-weight:700;color:${shownAmt >= 0 ? "var(--sage)" : "var(--text)"};">${fmtEUR(shownAmt)}${shareNote}</td>
               <td class="num"><button class="btn btn-sm btn-danger" aria-label="${L("Remove transaction")}" data-del-tx="${escapeHtml(t.id)}">×</button></td>
@@ -3894,6 +4053,7 @@
     });
     bindShifts();
     bindSubscriptions();
+    bindCalendar();
     const budgetFieldMap = {
       bSalary: "salary",
       bIndependent: "independent",
@@ -3978,6 +4138,7 @@
     });
     document.getElementById("planForm").addEventListener("input", event => {
       if (event.target.name === "planKind") planKind = event.target.value;
+      if (event.target.id === "planHours") planHoursEdited = true;
       renderPlans();
     });
     for (const [id, key] of [["goalName", "name"], ["goalTarget", "target"], ["goalSaved", "saved"]]) {
@@ -3987,12 +4148,23 @@
         state.budget.goal[key] = key === "name" ? field.value : Number(field.value) || 0;
         saveState();
         renderPlans();
+        renderScenario();
       });
       field.addEventListener("blur", () => {
         if (!field.validity.valid) showToast(L("Outside the allowed range. Previous value restored."));
         field.value = state.budget.goal[key];
       });
     }
+    const goalChanged = (key, value) => {
+      if (value) state.budget.goal[key] = value;
+      else delete state.budget.goal[key];
+      saveState();
+      renderPlans();
+      renderScenario();
+    };
+    const goalBy = document.getElementById("goalBy"), goalHold = document.getElementById("goalHold");
+    goalBy.addEventListener("change", () => goalChanged("by", Situation.isDate(goalBy.value) && goalBy.value));
+    goalHold.addEventListener("change", () => goalChanged("hold", goalHold.checked));
     document.getElementById("planForm").addEventListener("submit", event => event.preventDefault());
     const planDialog = document.getElementById("planReview");
     let pendingPlan = null;
@@ -4050,34 +4222,38 @@
       if (!button) return;
       const category = button.dataset.proposal;
       const proposal = spendingHistory().suggestions.get(category);
-      if (!proposal || proposal.limit !== Number(button.dataset.amount)) {
+      const adjusted = proposal && periodLimit(category, proposal.limit);
+      const amount = adjusted?.amount ?? proposal?.limit;
+      if (!proposal || amount !== Number(button.dataset.amount)) {
         renderBudget();
         showToast(L("Your history changed. Review the updated figures."));
         return;
       }
       const current = Number(limitsFor()[category]) || 0;
       const names = { personal: L("Personal"), shared: L("Shared"), my_share: L("My share"), all: L("All") };
-      pendingLimit = { category, amount: proposal.limit, scope: activeScope, revision: editNumber, snapshot: state };
+      pendingLimit = { category, amount, scope: activeScope, revision: editNumber, snapshot: state };
       document.getElementById("limitTitle").textContent = L(category);
       document.getElementById("limitScope").textContent = L`Monthly limit · ${names[activeScope]}`;
       document.getElementById("limitCurrent").textContent = current > 0 ? fmtEUR(current) : L("No limit");
-      document.getElementById("limitSuggested").textContent = fmtEUR(proposal.limit);
+      document.getElementById("limitSuggested").textContent = fmtEUR(amount);
       document.getElementById("limitReason").textContent =
-        L`Median spending in ${proposal.count} of the last 6 closed months, rounded up to the next euro. Months without spending are omitted. Missing statements can affect this estimate.`;
+        L`Median spending in ${proposal.count} of the last 6 closed months, rounded up to the next euro. Months without spending are omitted. Missing statements can affect this estimate.` +
+        (adjusted ? " " + L`Your calendar sets ${adjusted.pct}% of usual flexible spending this month (${adjusted.names}): ${fmtEUR(proposal.limit)} becomes ${fmtEUR(amount)}. An applied limit stays until you change it.` : "");
       const monthFormat = new Intl.DateTimeFormat(LOCALE, { month: "short", year: "numeric", timeZone: "UTC" });
       document.getElementById("limitEvidence").innerHTML = proposal.observations.map(({ month, cents }) =>
         `<div><span>${monthFormat.format(new Date(month + "-01T00:00:00Z"))}</span><strong>${fmtEUR(cents / 100)}</strong></div>`
       ).join("");
-      document.getElementById("applyLimit").disabled = current === proposal.limit;
-      document.getElementById("applyLimit").textContent = current === proposal.limit ? L("Already set") : L("Apply limit");
+      document.getElementById("applyLimit").disabled = current === amount;
+      document.getElementById("applyLimit").textContent = current === amount ? L("Already set") : L("Apply limit");
       limitDialog.showModal();
     });
     limitDialog.addEventListener("close", () => { pendingLimit = null; });
     document.getElementById("applyLimit").addEventListener("click", () => {
       const item = pendingLimit;
       limitDialog.close();
-      if (!item || item.scope !== activeScope || item.snapshot !== state || item.revision !== editNumber ||
-          spendingHistory().suggestions.get(item.category)?.limit !== item.amount) {
+      const limit = item && spendingHistory().suggestions.get(item.category)?.limit;
+      if (!item || item.scope !== activeScope || item.snapshot !== state || item.revision !== editNumber || !limit ||
+          (periodLimit(item.category, limit)?.amount ?? limit) !== item.amount) {
         renderBudget();
         showToast(L("Your data changed. Review the limit again."));
         return;
@@ -4462,6 +4638,17 @@
         if (tx) {
           tx.isTransfer = !isExcluded(tx);
           tx.manualInclusion = true;
+          saveState();
+          renderAll();
+        }
+        return;
+      }
+      const oneOffBtn = e.target.closest("[data-tx-oneoff]");
+      if (oneOffBtn) {
+        const tx = state.transactions.find((t) => t.id === oneOffBtn.dataset.txOneoff);
+        if (tx) {
+          if (tx.oneOff) delete tx.oneOff;
+          else tx.oneOff = true;
           saveState();
           renderAll();
         }

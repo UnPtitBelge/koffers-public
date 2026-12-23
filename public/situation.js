@@ -28,8 +28,24 @@ window.KoffersSituation = (function () {
     return {
       id: String(raw.id), name: text(raw.name), cents: raw.cents, period: raw.period,
       nextDate: isDate(raw.nextDate) ? raw.nextDate : "", merchant: text(raw.merchant),
-      accountId: raw.accountId ? String(raw.accountId) : "", cancelledOn: isDate(raw.cancelledOn) ? raw.cancelledOn : ""
+      accountId: raw.accountId ? String(raw.accountId) : "", cancelledOn: isDate(raw.cancelledOn) ? raw.cancelledOn : "",
+      ...(raw.variable === true && { variable: true })
     };
+  }
+
+  const PERIOD_KINDS = ["exams", "semester", "season"];
+  const isPercentage = value => Number.isInteger(value) && value >= 0 && value <= 200;
+
+  function cleanPeriod(raw) {
+    if (!raw || !raw.id || !text(raw.name) || !PERIOD_KINDS.includes(raw.kind) || !isDate(raw.from) || !isDate(raw.to) ||
+        raw.from > raw.to || daysBetween(raw.from, raw.to) > 365) return null;
+    const { hoursPct = 100, limitsPct = 100 } = raw;
+    if (!isPercentage(hoursPct) || !isPercentage(limitsPct)) return null;
+    return { id: String(raw.id), name: text(raw.name), kind: raw.kind, from: raw.from, to: raw.to, hoursPct, limitsPct };
+  }
+
+  function cleanGoal({ by, hold, ...goal }) {
+    return { ...goal, ...(isDate(by) && { by }), ...(hold === true && { hold }) };
   }
 
   const SOURCE_KEYS = ["salary", "independent", "hourlyRate", "fixedSupport"];
@@ -49,7 +65,9 @@ window.KoffersSituation = (function () {
         ? { year: costs.year, cents: costs.cents } : null,
       confirmedMonths: [...new Set(list(b.confirmedMonths).filter(m => typeof m === "string" && isDate(m + "-01")))].sort(),
       leanShares: Object.fromEntries(SOURCE_KEYS.filter(key => Number.isInteger(shares[key]) && shares[key] >= 0 && shares[key] <= 100)
-        .map(key => [key, shares[key]]))
+        .map(key => [key, shares[key]])),
+      periods: list(b.periods).map(cleanPeriod).filter(Boolean),
+      ...(b.goal && typeof b.goal === "object" && { goal: cleanGoal(b.goal) })
     };
   }
 
@@ -143,6 +161,19 @@ window.KoffersSituation = (function () {
   const same = value => text(value).toLowerCase();
   const chargeKey = (merchant, cents) => `${same(merchant)}|${cents}`;
   const nearAmount = (cents, reference) => Math.abs(cents - reference) <= reference * PRICE_TOLERANCE;
+  const nearVariable = (cents, reference) => Math.abs(cents - reference) * 2 <= reference;
+  // The amount of a variable bill changes, so its dismissal cannot depend on it.
+  const candidateKey = c => chargeKey(c.merchant, c.variable ? "variable" : c.cents);
+  const VARIABLE_CATEGORIES = ["Utilities & Telecom", "Kot / Housing", "Healthcare", "Subscriptions"];
+
+  // payments: one merchant's, as { date, cents, category }. months: the last three closed ones.
+  // Returns the median of a bill that varies, or null.
+  function variableCharge(payments, months) {
+    if (payments.length !== 3 || !months.every(month => payments.some(p => p.date.startsWith(month))) ||
+        !payments.every(p => VARIABLE_CATEGORIES.includes(p.category))) return null;
+    const [low, median, high] = payments.map(p => p.cents).sort((a, b) => a - b);
+    return low !== high && nearVariable(low, median) && nearVariable(high, median) ? median : null;
+  }
 
   // Confirmed charges know their merchant. A manual entry matches its name inside the bank label.
   const words = value => same(value).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -163,9 +194,9 @@ window.KoffersSituation = (function () {
     for (const payment of rest) {
       const near = byStatus.find(sub => {
         const period = payment.date.slice(0, sub.period === "year" ? 4 : 7);
-        return nearAmount(payment.cents, sub.cents) && sameCompany(sub, payment.merchant) &&
+        return !sub.variable && nearAmount(payment.cents, sub.cents) && sameCompany(sub, payment.merchant) &&
           !paid.get(sub).some(p => p.cents === sub.cents && p.date.startsWith(period));
-      });
+      }) || byStatus.find(sub => sub.variable && nearVariable(payment.cents, sub.cents) && sameCompany(sub, payment.merchant));
       if (near) paid.get(near).push(payment);
     }
     return paid;
@@ -200,15 +231,17 @@ window.KoffersSituation = (function () {
     const known = new Set([...assigned.values()].flat().map(p => chargeKey(p.merchant, p.cents)));
     const active = all.filter(s => !s.cancelledOn).map(sub => {
       const own = paid(sub), latest = [...own].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
-      return { sub, nextDate: nextDate(sub, own, today), newCents: latest && latest.cents !== sub.cents ? latest.cents : null, payments: own };
+      const newCents = !sub.variable && latest && latest.cents !== sub.cents ? latest.cents : null;
+      return { sub, nextDate: nextDate(sub, own, today), newCents, payments: own };
     });
     const yearlyCents = active.reduce((sum, { sub }) => sum + sub.cents * (sub.period === "year" ? 1 : 12), 0);
     const upcoming = active.filter(a => a.nextDate).sort((a, b) => a.nextDate.localeCompare(b.nextDate))[0];
     return {
       monthlyCents: Math.round(yearlyCents / 12), yearlyCents, active,
       next: upcoming ? { name: upcoming.sub.name, date: upcoming.nextDate } : null,
-      toConfirm: candidates.filter(c => !dismissed.has(chargeKey(c.merchant, c.cents)) &&
-        !known.has(chargeKey(c.merchant, c.cents)) && !all.some(sub => sub.cents === c.cents && sameCompany(sub, c.merchant))),
+      toConfirm: candidates.filter(c => !dismissed.has(candidateKey(c)) && (c.variable
+        ? !all.some(sub => sameCompany(sub, c.merchant))
+        : !known.has(candidateKey(c)) && !all.some(sub => sub.cents === c.cents && sameCompany(sub, c.merchant)))),
       changed: active.filter(a => a.newCents).map(a => ({ id: a.sub.id, cents: a.newCents })),
       chargedAfterCancel: all.filter(s => s.cancelledOn).flatMap(sub => {
         const late = paid(sub).filter(p => p.date > sub.cancelledOn && daysBetween(p.date, today) <= CANCELLED_WATCH_DAYS)
@@ -222,7 +255,50 @@ window.KoffersSituation = (function () {
     const name = text(form.name), amount = decimal(form.amount), cents = Math.round((amount || 0) * 100);
     if (!name) return { error: "name" };
     if (cents <= 0 || !Number.isSafeInteger(cents)) return { error: "amount" };
-    return { subscription: { name, cents, period: form.period === "year" ? "year" : "month", nextDate: isDate(form.nextDate) ? form.nextDate : "" } };
+    return { subscription: { name, cents, period: form.period === "year" ? "year" : "month", nextDate: isDate(form.nextDate) ? form.nextDate : "",
+      ...(form.variable && { variable: true }) } };
+  }
+
+  // ---------- Calendar ----------
+  function readPeriod(form) {
+    if (!text(form.name)) return { error: "name" };
+    if (!isDate(form.from)) return { error: "from" };
+    if (!isDate(form.to) || form.to < form.from || daysBetween(form.from, form.to) > 365) return { error: "to" };
+    const percent = value => String(value ?? "").trim() === "" ? 100 : decimal(value);
+    const hoursPct = percent(form.hoursPct), limitsPct = percent(form.limitsPct);
+    if (!isPercentage(hoursPct)) return { error: "hours" };
+    if (!isPercentage(limitsPct)) return { error: "limits" };
+    return { period: { name: text(form.name), kind: PERIOD_KINDS.includes(form.kind) ? form.kind : "exams",
+      from: form.from, to: form.to, hoursPct, limitsPct } };
+  }
+
+  // Each day takes the fewest hours and the spending change furthest from usual, then the month is averaged.
+  function periodEffect(periods, month) {
+    const sorted = [...list(periods)].sort((a, b) => a.from.localeCompare(b.from)), names = new Set();
+    const [year, number] = month.split("-").map(Number);
+    const days = new Date(Date.UTC(year, number, 0)).getUTCDate();
+    let hours = 0, limits = 0;
+    for (let day = 1; day <= days; day++) {
+      const date = `${month}-${String(day).padStart(2, "0")}`;
+      const on = sorted.filter(p => p.from <= date && date <= p.to);
+      for (const p of on) names.add(p.name);
+      hours += on.length ? Math.min(...on.map(p => p.hoursPct)) : 100;
+      // Equally far above and below: keep the lower one.
+      limits += on.map(p => p.limitsPct).sort((a, b) => Math.abs(b - 100) - Math.abs(a - 100) || a - b)[0] ?? 100;
+    }
+    return { hoursPct: Math.round(hours / days), limitsPct: Math.round(limits / days), names: [...names] };
+  }
+
+  // In progress, or starting within 14 days.
+  const nearPeriods = (periods, today) => list(periods).filter(p => p.to >= today && daysBetween(today, p.from) <= 14)
+    .sort((a, b) => a.from.localeCompare(b.from));
+
+  // ---------- Goal deadline ----------
+  // Months run from next month through the deadline month, at least one. Null without a deadline or once it passed.
+  function monthlyNeed(leftCents, by, today) {
+    if (!isDate(by) || by < today) return null;
+    const index = date => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
+    return Math.ceil(leftCents / Math.max(1, index(by) - index(today)));
   }
 
   // ---------- Bill forecast ----------
@@ -236,26 +312,26 @@ window.KoffersSituation = (function () {
   function billForecast(subscriptions, charges, today) {
     const month = today.slice(0, 7), following = addMonths(today, 1, 1).slice(0, 7), items = [];
     let unreliable = 0;
-    const add = (name, cents, date, late = false) => {
-      if (date && date.slice(0, 7) <= following) items.push({ name, cents, date, late });
+    const add = (name, cents, about, date, late = false) => {
+      if (date && date.slice(0, 7) <= following) items.push({ name, cents, date, late, ...(about && { about }) });
     };
     for (const { sub, nextDate: first, payments } of subscriptions) {
       const monthly = sub.period === "month", period = today.slice(0, monthly ? 7 : 4);
       const paid = payments.some(p => p.date.startsWith(period));
       const expected = nextDate(sub, payments, month + "-01");
       const late = !paid && expected.startsWith(month) && expected < today && payments.some(p => p.date < period);
-      if (late) add(sub.name, sub.cents, expected, true);
+      if (late) add(sub.name, sub.cents, sub.variable, expected, true);
       let date = first;
       if (late || (paid && first.startsWith(month))) date = monthly ? nextDate(sub, payments, following + "-01") : "";
-      add(sub.name, sub.cents, date);
-      if (monthly && date.startsWith(month)) add(sub.name, sub.cents, nextDate(sub, payments, following + "-01"));
+      add(sub.name, sub.cents, sub.variable, date);
+      if (monthly && date.startsWith(month)) add(sub.name, sub.cents, sub.variable, nextDate(sub, payments, following + "-01"));
     }
-    for (const { name, cents, dates, paid } of charges) {
+    for (const { name, cents, dates, paid, variable } of charges) {
       const day = usualDay(dates);
       if (day === null) { unreliable++; continue; }
       const current = addMonths(today, 0, day);
-      if (!paid) add(name, cents, current, current < today);
-      add(name, cents, addMonths(today, 1, day));
+      if (!paid) add(name, cents, variable, current, current < today);
+      add(name, cents, variable, addMonths(today, 1, day));
     }
     items.sort((a, b) => a.date.localeCompare(b.date));
     const months = [month, following].map(key => {
@@ -320,5 +396,5 @@ window.KoffersSituation = (function () {
   // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
   const asksOpening = budget => !list(budget.shifts).length;
 
-  return { SOURCE_KEYS, billForecast, workedHours, leanMonths, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  return { candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, SOURCE_KEYS, billForecast, workedHours, leanMonths, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();
