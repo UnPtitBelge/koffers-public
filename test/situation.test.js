@@ -2963,6 +2963,9 @@ test("a fund already paid is no longer asked for", () => {
   assert.match(withPaid([fromEveryday({ accountId: "s" })]), /780,00[\s\S]*990,25 € already set aside<[\s\S]*paid on 10 November/);
   const unfollowed = withPaid([fromEveryday()], { vat: 21, share: 30, accountId: "" });
   assert.match(unfollowed, /<p class="sensitive">890,00 € already paid<\/p>[\s\S]*Choose an account/);
+  // VAT lands in Taxes & Fines on its own. A fine there is not a payment to the ministry.
+  const taxes = [["v", -300, "SPF Finances TVA"], ["a", -100, "SPF Justice"]].map(([id, amount, merchant]) => move(id, "2026-11-12", amount, "Taxes & Fines", { merchant }));
+  assert.match(withPaid(taxes), /480,00[\s\S]*990,25 € already set aside · 300,00 € already paid/);
 });
 
 test("the amount a day leaves out what is still to set aside, only when an account is chosen", () => {
