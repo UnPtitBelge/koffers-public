@@ -75,11 +75,13 @@ test("a backup with years of transactions can be saved and restored", async () =
   assert.equal(b.state.transactions[7999].merchant, "Café fictif 7999");
 });
 
-test("an encrypted backup restores shifts, the official balance and subscriptions", async () => {
+test("an encrypted backup restores shifts, the official balance, subscriptions and goals", async () => {
   const a = app(), kept = {
     shifts: [{ id: "s1", date: "2026-03-10", minutes: 330, employer: "Café Test", rate: 13.5, student: true }],
     officialHours: { date: "2026-03-12", remaining: 400 },
-    subscriptions: [{ id: "a", name: "Music", cents: 1099, period: "month", nextDate: "", merchant: "", accountId: "", cancelledOn: "" }]
+    subscriptions: [{ id: "a", name: "Music", cents: 1099, period: "month", nextDate: "", merchant: "", accountId: "", cancelledOn: "" }],
+    goals: [{ id: "goal", name: "Trip", target: 900, saved: 100, by: "2027-05-01", hold: true },
+      { id: "g2", name: "Laptop", target: 800, saved: 0, accountId: "acc", since: "2026-03-01" }]
   };
   Object.assign(a.state.budget, kept);
   const saved = await a.save(), b = app();

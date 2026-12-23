@@ -44,8 +44,27 @@ window.KoffersSituation = (function () {
     return { id: String(raw.id), name: text(raw.name), kind: raw.kind, from: raw.from, to: raw.to, hoursPct, limitsPct };
   }
 
-  function cleanGoal({ by, hold, ...goal }) {
-    return { ...goal, ...(isDate(by) && { by }), ...(hold === true && { hold }) };
+  const MAX_GOALS = 12;
+
+  // In priority order. The single goal of older vaults gets a fixed id, so two browsers agree on it.
+  function cleanGoals(budget) {
+    const b = budget || {}, old = b.goal;
+    const raw = Array.isArray(b.goals) ? b.goals
+      : old && (old.name || Number(old.target) > 0 || Number(old.saved) > 0) ? [{ ...old, id: "goal" }] : [];
+    const amount = value => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : 0;
+    const ids = new Set(), followed = new Set(), goals = [];
+    for (const goal of raw) {
+      if (!goal || !goal.id || ids.has(String(goal.id))) continue;
+      const id = String(goal.id), name = text(goal.name).slice(0, 60), target = amount(goal.target), saved = amount(goal.saved);
+      // A migrated goal holding only a saved amount stays, or the next load would lose that amount.
+      if (!name && !target && !(id === "goal" && saved)) continue;
+      const { by, hold, since } = goal;
+      const accountId = goal.accountId && isDate(since) && !followed.has(String(goal.accountId)) ? String(goal.accountId) : "";
+      ids.add(id);
+      if (accountId) followed.add(accountId);
+      goals.push({ id, name, target, saved, ...(isDate(by) && { by }), ...(hold === true && { hold }), ...(accountId && { accountId, since }) });
+    }
+    return goals.slice(0, MAX_GOALS);
   }
 
   const SOURCE_KEYS = ["salary", "independent", "hourlyRate", "fixedSupport"];
@@ -88,7 +107,7 @@ window.KoffersSituation = (function () {
         .map(key => [key, shares[key]])),
       periods: list(b.periods).map(cleanPeriod).filter(Boolean),
       household: cleanHousehold(b.household),
-      ...(b.goal && typeof b.goal === "object" && { goal: cleanGoal(b.goal) })
+      goals: cleanGoals(b)
     };
   }
 
@@ -314,12 +333,46 @@ window.KoffersSituation = (function () {
   const nearPeriods = (periods, today) => list(periods).filter(p => p.to >= today && daysBetween(today, p.from) <= 14)
     .sort((a, b) => a.from.localeCompare(b.from));
 
-  // ---------- Goal deadline ----------
-  // Months run from next month through the deadline month, at least one. Null without a deadline or once it passed.
+  // ---------- Goals ----------
+  // Months run from next month through the deadline month, at least one.
+  function monthsUntil(by, today) {
+    const index = date => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
+    return Math.max(1, index(by) - index(today));
+  }
+
+  // Null without a deadline or once it passed.
   function monthlyNeed(leftCents, by, today) {
     if (!isDate(by) || by < today) return null;
-    const index = date => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
-    return Math.ceil(leftCents / Math.max(1, index(by) - index(today)));
+    return Math.ceil(leftCents / monthsUntil(by, today));
+  }
+
+  // Saved cents of a goal that follows an account. ownTransfers holds every record of that account,
+  // with zero cents when it is not a transfer: any record after `since` means the account speaks for itself.
+  // mirrorTransfers are the other accounts' transfers to it, as recorded there, so their sign is reversed.
+  function goalSaved({ saved, since }, ownTransfers, mirrorTransfers, today) {
+    const cents = Math.round(saved * 100);
+    if (!since) return cents;
+    const recorded = tx => tx.date > since && tx.date <= today;
+    const sum = items => items.reduce((all, tx) => all + tx.cents, 0);
+    const own = ownTransfers.filter(recorded);
+    return Math.max(0, cents + (own.length ? sum(own) : -sum(mirrorTransfers.filter(recorded))));
+  }
+
+  // The monthly amount serves the goals in order, and what is left of a month goes to the next goal.
+  // Amounts go in as euros and come out as cents.
+  function goalsOutlook(goals, monthlyCents, today) {
+    let queued = 0;
+    return goals.map(goal => {
+      const target = Math.round(goal.target * 100), saved = Math.round(goal.saved * 100);
+      const left = Math.max(0, target - saved);
+      queued += left;
+      const months = !target ? null : !left ? 0 : monthlyCents > 0 ? Math.ceil(queued / monthlyCents) : null;
+      const need = target ? monthlyNeed(left, goal.by, today) : null;
+      const met = !target || !isDate(goal.by) ? null
+        : !left || (need !== null && months !== null && months <= monthsUntil(goal.by, today));
+      const percent = target ? Math.min(100, Math.round(saved / target * 1000) / 10) : 0;
+      return { target, saved, left, percent, months, need, met };
+    });
   }
 
   // ---------- Bill forecast ----------
@@ -417,5 +470,5 @@ window.KoffersSituation = (function () {
   // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
   const asksOpening = budget => !list(budget.shifts).length;
 
-  return { householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, SOURCE_KEYS, billForecast, workedHours, leanMonths, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  return { householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();

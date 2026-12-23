@@ -112,7 +112,6 @@
         sweepInvestPct: 30,
         sweepAsidePct: 0,
         bufferBalance: 0,
-        goal: { name: "", target: 0, saved: 0 },
         targetRunwayMonths: 3,
         hoursYtdPrior: 0,
         hoursQuota: 650,
@@ -171,7 +170,7 @@
   function migrateState(raw) {
     const base = createEmptyState();
     if (!raw || typeof raw !== "object") return base;
-    return {
+    const migrated = {
       ...base,
       ...raw,
       version: 2,
@@ -185,7 +184,6 @@
         tracking: raw.budget?.hoursMonth || raw.budget?.hoursYtdPrior ? "hourly" : "off",
         ...(raw.budget || {}),
         ...Situation.cleanSituation(raw.budget),
-        goal: { ...base.budget.goal, ...Situation.cleanSituation(raw.budget).goal },
         envelopes: { ...base.budget.envelopes, ...((raw.budget && raw.budget.envelopes) || {}) }
       },
       accounts: Array.isArray(raw.accounts) ? raw.accounts.map((a) => ({
@@ -201,6 +199,9 @@
       transactions: Array.isArray(raw.transactions) ? raw.transactions : [],
       netWorthHistory: Array.isArray(raw.netWorthHistory) ? raw.netWorthHistory : []
     };
+    // Now held in budget.goals.
+    delete migrated.budget.goal;
+    return migrated;
   }
 
   function loadState() {
@@ -222,10 +223,10 @@
     const keys = ["salary", "independent", "studentHours", "hourlyRate", "hoursMonth", "fixedSupport", "survivalBaseline", "bufferBalance", "hoursYtdPrior"];
     if (keys.some((k) => Number(b[k]) > 0)) return true;
     if (b.shifts?.length || b.subscriptions?.length || b.officialHours || b.hoursOpening || b.selfEmployedCosts) return true;
-    if (b.periods?.length || b.goal?.by || b.goal?.hold) return true;
+    // cleanGoals also sees the single goal of a vault not yet migrated.
+    if (b.periods?.length || Situation.cleanGoals(b).length) return true;
     if (b.household?.members?.length || b.household?.essentialsCents > 0 || b.household?.reserveCents > 0) return true;
     if (Object.keys(b.leanShares || {}).length) return true;
-    if (b.goal?.name || Number(b.goal?.target) > 0 || Number(b.goal?.saved) > 0) return true;
     return Object.values(b.envelopes || {}).some(v => Number(v) > 0) ||
       Object.values(b.limitsByScope || {}).some(limits => Object.values(limits).some(v => Number(v) > 0));
   }
@@ -1600,7 +1601,7 @@
       { title: L("Describe your month"), detail: L("Income and essentials"), target: "income", done: b.survivalBaseline > 0 && incomeSources(b).length > 0 },
       { title: L("Add an account"), detail: L("Name and current balance"), target: "accounts", done: state.accounts.length > 0 },
       { title: L("Add transactions"), detail: L("Statement or first expense"), target: "banks", done: state.transactions.length > 0 },
-      { title: L("Set a goal or a limit"), detail: L("Compare plans or cap a category"), target: "goal", done: Number(b.goal?.target) > 0 || limits }
+      { title: L("Set a goal or a limit"), detail: L("Compare plans or cap a category"), target: "goal", done: b.goals.some(g => g.target > 0) || limits }
     ];
   }
 
@@ -1657,7 +1658,14 @@
     if (Object.hasOwn(SPLITS, answers.split || "")) [next.sweepBufferPct, next.sweepInvestPct] = SPLITS[answers.split];
     if (answers.goal) {
       const { name, target, saved, monthly } = answers.goal, plan = monthlyPlan(next);
-      next.goal = { ...next.goal, name: String(name || "").trim(), target: amount(target), saved: amount(saved) };
+      const [first, ...others] = next.goals || [];
+      // Only the first goal is asked for. Empty fields remove nothing.
+      if (String(name || "").trim() || amount(target)) {
+        next.goals = Situation.cleanGoals({ goals: [{
+          ...(first || { id: crypto.randomUUID() }), name, target: amount(target),
+          ...typedSaved(first, amount(saved), first?.accountId, first && goalProgressCents(first))
+        }, ...others] });
+      }
       if (plan.surplus > 0 && amount(monthly) !== plan.toAside) {
         next.sweepAsidePct = Math.min(100 - plan.bufPct - plan.invPct, Math.round(amount(monthly) / plan.surplus * 1e6) / 1e4);
       }
@@ -2354,10 +2362,9 @@
   }
   const leanShares = () => ({ ...periodShare(), ...state.budget.leanShares, ...leanPreview });
 
-  // A kept goal is protected like a planned contribution when the deadline asks for more.
+  // Kept goals are protected like a planned contribution when their deadlines ask for more.
   function leanPlan(plan) {
-    const goal = state.budget.goal;
-    const need = goal.hold === true ? Situation.monthlyNeed(goalProgress(goal, 0).left, goal.by, belgianDate()) : null;
+    const need = goalOutlooks(state.budget.goals, 0).reduce((sum, o) => sum + (o.goal.hold ? o.need || 0 : 0), 0);
     return need > Math.round(plan.toAside * 100) ? { ...plan, toAside: need / 100, goalCents: need } : plan;
   }
 
@@ -2441,7 +2448,7 @@
       : L("Monthly caps include spending so far. Existing caps never increase. Categories without a limit or history stay uncapped.");
     const show = plan.baseline > 0 && applicable;
     document.getElementById("scenarioNote").textContent = plan.goalCents
-      ? message + " " + L`Planned contributions include ${money(plan.goalCents)} for your goal.` : message;
+      ? message + " " + L`Planned contributions include ${money(plan.goalCents)} for your goals.` : message;
     document.getElementById("scenarioRows").innerHTML = show ? rows.map(r =>
       `<div class="history-window"><span>${escapeHtml(L(r.category))}</span><strong>${r.current ? money(r.current) : L("No limit")} → ${money(r.proposed)}</strong></div>`
     ).join("") : "";
@@ -2534,38 +2541,152 @@
     return after.toFun === before.toFun ? null : { shares, before, after };
   }
 
-  // Saved so far is entered by the user. Null months means nothing is set aside yet.
-  function goalProgress(goal, monthlyCents) {
-    const cents = n => Math.round(Math.max(0, Number(n) || 0) * 100);
-    const target = cents(goal?.target), saved = cents(goal?.saved);
-    const left = Math.max(0, target - saved);
-    const percent = target ? Math.min(100, Math.round(saved / target * 1000) / 10) : 0;
-    return { target, saved, left, percent, months: !left ? 0 : monthlyCents > 0 ? Math.ceil(left / monthlyCents) : null };
-  }
+  // ---------- GOALS ----------
+  // The savings account a goal follows, or null once it is removed or shared.
+  const followedAccount = goal => state.accounts.find(a => a.id === goal.accountId && a.ownership !== "shared") || null;
 
-  function renderGoal(plan) {
-    const goal = state.budget.goal;
-    for (const [id, key] of [["goalName", "name"], ["goalTarget", "target"], ["goalSaved", "saved"], ["goalBy", "by"]]) {
-      const field = document.getElementById(id);
-      if (document.activeElement !== field) field.value = goal[key] ?? "";
+  // The typed amount, or what the followed account's transfers make of it.
+  function goalProgressCents(goal) {
+    const account = goal.accountId && followedAccount(goal);
+    if (!account) return Math.round(goal.saved * 100);
+    const iban = normalizeIban(account.rawIban || account.iban), own = [], mirror = [];
+    for (const tx of state.transactions) {
+      if (getTxWeight(tx, "personal") <= 0) continue;
+      const cents = Math.round(Number(tx.amount) * 100) || 0;
+      if (tx.accountId === account.id) own.push({ date: tx.date, cents: isExcluded(tx) ? cents : 0 });
+      else if (iban && isExcluded(tx) && normalizeIban(tx.counterpartyIban) === iban) mirror.push({ date: tx.date, cents });
     }
-    document.getElementById("goalHold").checked = goal.hold === true;
-    const { target, saved, left, percent, months } = goalProgress(goal, Math.round(plan.toAside * 100));
-    document.getElementById("goalProgress").hidden = !target;
-    document.getElementById("goalAmounts").textContent = `${fmtEUR(saved / 100)} / ${fmtEUR(target / 100)}`;
-    document.getElementById("goalBar").style.width = `${percent}%`;
-    document.getElementById("goalNote").textContent = !target ? L("Enter a goal amount to follow your progress.")
-      : !left ? L("Goal reached.")
-      : goal.by ? deadlineNote(goal.by, left, plan)
-      : months === null ? L`${fmtEUR(left / 100)} left. Choose the Goal plan above to set money aside each month.`
-      : L`${fmtEUR(left / 100)} left. About ${months} ${months === 1 ? L("month") : L("months")} with the ${fmtEUR(plan.toAside)} you set aside monthly.`;
+    return Situation.goalSaved(goal, own, mirror, belgianDate());
   }
 
-  function deadlineNote(by, left, plan) {
-    const need = Situation.monthlyNeed(left, by, belgianDate()), money = n => fmtEUR(n / 100);
+  // A new amount or account replaces what transfers added up to, so counting restarts today.
+  function typedSaved(goal, saved, accountId = "", shownCents) {
+    return goal && (goal.accountId || "") === accountId && Math.round(saved * 100) === shownCents
+      ? { saved: goal.saved, since: goal.since } : { saved, since: belgianDate() };
+  }
+
+  const goalOutlooks = (goals, monthlyCents) => Situation.goalsOutlook(
+    goals.map(goal => ({ ...goal, saved: goalProgressCents(goal) / 100 })), monthlyCents, belgianDate()
+  ).map((outlook, i) => ({ ...outlook, goal: goals[i] }));
+
+  function goalNote(outlook, plan, waiting) {
+    const { goal, target, left, months, need, met } = outlook;
+    const money = n => fmtEUR(n / 100);
+    if (!target) return L("Enter a goal amount to follow your progress.");
+    if (!left) return L("Goal reached.");
+    if (goal.by) return deadlineNote(goal.by, { left, need, met }, plan, waiting);
+    return months === null ? L`${money(left)} left. Choose the Goal plan above to set money aside each month.`
+      : L`${money(left)} left. About ${months} ${months === 1 ? L("month") : L("months")} with the ${fmtEUR(plan.toAside)} you set aside monthly.`;
+  }
+
+  function renderGoals(plan) {
+    const rows = goalOutlooks(state.budget.goals, Math.round(plan.toAside * 100));
+    const button = (action, id, label, visible) => `<button class="btn btn-sm${action === "remove" ? " btn-danger" : ""}" type="button"
+      data-goal-action="${action}" data-id="${escapeHtml(id)}" aria-label="${escapeHtml(label)}">${visible}</button>`;
+    let waiting = false;
+    document.getElementById("goalList").innerHTML = rows.map((outlook, i) => {
+      const { goal, target, saved, percent } = outlook;
+      const name = goal.name || L("Goal"), account = goal.accountId && followedAccount(goal);
+      const note = goalNote(outlook, plan, waiting);
+      waiting ||= outlook.left > 0;
+      const source = account ? L`From transfers to ${formatAccountLabel(account)}, since ${fmtDate(goal.since)}`
+        : !goal.accountId ? ""
+          : state.accounts.some(a => a.id === goal.accountId) ? L("The followed account is shared now, so its transfers are not counted.")
+            : L("The followed account is no longer there.");
+      return `<div class="goal-row">
+        <div class="envelope-head"><strong class="sensitive">${escapeHtml(name)}</strong>
+          <span class="mono sensitive">${target ? `${fmtEUR(saved / 100)} / ${fmtEUR(target / 100)}` : saved ? fmtEUR(saved / 100) : ""}</span></div>
+        ${target ? `<div class="bar-track sensitive"><div class="bar-fill good" style="width:${percent}%"></div></div>` : ""}
+        <p class="muted sensitive">${escapeHtml(note)}</p>
+        ${source ? `<p class="muted sensitive">${escapeHtml(source)}</p>` : ""}
+        <div class="goal-actions">${button("edit", goal.id, L`Edit ${name}`, L("Edit"))}${
+          i ? button("up", goal.id, L`Move ${name} up`, L("Move up")) : ""}${
+          i < rows.length - 1 ? button("down", goal.id, L`Move ${name} down`, L("Move down")) : ""}${
+          button("remove", goal.id, L`Remove ${name}`, L("Remove"))}</div>
+      </div>`;
+    }).join("") || `<p class="muted">${L("No goal yet.")}</p>`;
+    document.getElementById("addGoal").hidden = rows.length >= Situation.MAX_GOALS;
+  }
+
+  function bindGoals() {
+    const el = id => document.getElementById(id);
+    let editing = null, shown = 0;
+    const changed = () => { saveState(); renderAll(); };
+    const find = id => state.budget.goals.find(g => g.id === id);
+
+    function open(id) {
+      const goal = find(id);
+      editing = goal?.id || null;
+      shown = goal ? goalProgressCents(goal) : 0;
+      el("goalModalTitle").textContent = goal ? L("Edit goal") : L("Add goal");
+      el("goalName").value = goal?.name || "";
+      el("goalTarget").value = goal?.target || "";
+      el("goalSaved").value = shown ? shown / 100 : "";
+      el("goalBy").value = goal?.by || "";
+      el("goalHold").checked = goal?.hold === true;
+      const taken = new Set(state.budget.goals.filter(g => g !== goal).map(g => g.accountId));
+      el("goalAccount").innerHTML = `<option value="">${L("None, I update it myself")}</option>` + state.accounts
+        .filter(a => a.ownership !== "shared" && !taken.has(a.id))
+        .map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(formatAccountLabel(a))}</option>`).join("");
+      el("goalAccount").value = (goal && followedAccount(goal)?.id) || "";
+      el("goalNotice").hidden = true;
+      el("goalModal").showModal();
+      el("goalName").focus();
+    }
+
+    el("addGoal").addEventListener("click", () => open());
+    el("goalForm").addEventListener("submit", event => {
+      event.preventDefault();
+      const fail = (message, field) => {
+        el("goalNotice").textContent = message;
+        el("goalNotice").hidden = false;
+        el(field).focus();
+      };
+      const name = el("goalName").value.trim(), target = Number(el("goalTarget").value);
+      const invalid = ["goalTarget", "goalSaved"].find(id => !el(id).validity.valid);
+      if (invalid) return fail(L("Enter amounts of zero or more."), invalid);
+      if (!name && !target) return fail(L("Enter a name or a goal amount."), "goalName");
+      const goal = find(editing), accountId = el("goalAccount").value;
+      const [next] = Situation.cleanGoals({ goals: [{
+        id: goal?.id || crypto.randomUUID(), name, target, accountId, by: el("goalBy").value, hold: el("goalHold").checked,
+        ...typedSaved(goal, Number(el("goalSaved").value), accountId, shown)
+      }] });
+      if (goal) state.budget.goals[state.budget.goals.indexOf(goal)] = next;
+      else if (state.budget.goals.length < Situation.MAX_GOALS) state.budget.goals.push(next);
+      el("goalModal").close();
+      changed();
+      showToast(L("Goal saved."));
+    });
+
+    el("goalList").addEventListener("click", event => {
+      const button = event.target.closest("[data-goal-action]");
+      if (!button) return;
+      const { goalAction: action, id } = button.dataset, goals = state.budget.goals, at = goals.indexOf(find(id));
+      if (at < 0) return;
+      if (action === "edit") return open(id);
+      if (action === "remove") {
+        if (!window.confirm(L("Remove this goal?"))) return;
+        goals.splice(at, 1);
+        changed();
+        return el("addGoal").focus();
+      }
+      const to = at + (action === "up" ? -1 : 1);
+      if (!goals[to]) return;
+      [goals[at], goals[to]] = [goals[to], goals[at]];
+      changed();
+      // The list was rebuilt. At either end only the opposite move is left.
+      const mine = [...el("goalList").querySelectorAll("button")].filter(b => b.dataset.id === id);
+      (mine.find(b => b.dataset.goalAction === action) || mine.find(b => b.dataset.goalAction === (action === "up" ? "down" : "up")))?.focus();
+    });
+  }
+
+  // waiting: an unfinished goal above takes the money first.
+  function deadlineNote(by, { left, need, met }, plan, waiting) {
+    const money = n => fmtEUR(n / 100);
     if (need === null) return L`${money(left)} left. The date you needed it by, ${fmtDate(by)}, has passed.`;
-    return Math.round(plan.toAside * 100) >= need
-      ? L`${money(left)} left. The ${fmtEUR(plan.toAside)} you set aside monthly is enough to have it by ${fmtDate(by)}.`
+    if (met) return L`${money(left)} left. The ${fmtEUR(plan.toAside)} you set aside monthly is enough to have it by ${fmtDate(by)}.`;
+    return waiting && Math.round(plan.toAside * 100) >= need
+      ? L`${money(left)} left. The goals above come first, so it is not reached by ${fmtDate(by)}.`
       : L`${money(left)} left. It takes ${money(need)} a month to have it by ${fmtDate(by)}.`;
   }
 
@@ -2596,7 +2717,7 @@
     if (shared) return;
     const b = state.budget;
     const plan = monthlyPlan();
-    renderGoal(plan);
+    renderGoals(plan);
     const money = n => fmtEUR(n / 100);
     const kind = planKind;
     const exams = kind === "exams";
@@ -2626,13 +2747,13 @@
     const next = planOutlook(plan, b, choice);
     const low = next.variableCents ? planOutlook(plan, b, { ...choice, retained: 50 }) : null;
 
-    const progress = goalProgress(b.goal, next.toSaved);
+    const goal = kind === "goal" && goalOutlooks(b.goals, next.toSaved).find(o => o.left > 0);
     const capped = !exams && next.moved < Math.round(choice.monthly * 100);
     status.textContent = [
       capped ? L`Limited to ${money(next.moved)}, your whole flexible budget.` : "",
       exams ? L`${money(next.loss)} less pay next month, taken from your reserve after its planned deposit.`
         : L`${money(next.flexible)} left for flexible spending each month instead of ${money(now.flexible)}.`,
-      kind === "goal" && progress.months ? L`${money(progress.left)} left to save, reached in ${progress.months} ${progress.months === 1 ? L("month") : L("months")}.` : "",
+      goal?.months ? L`${goal.goal.name || L("Goal")}: ${money(goal.left)} left to save, reached in ${goal.months} ${goal.months === 1 ? L("month") : L("months")}.` : "",
       next.points.at(-1).uncovered ? L("Your reserve runs out in this plan. The uncovered gap needs another source of money.") : ""
     ].filter(Boolean).join(" ");
     status.classList.toggle("warn", next.points.at(-1).uncovered > 0);
@@ -3723,9 +3844,9 @@
       const room = Math.round((plan.toFun + plan.toAside) * 100) / 100;
       el("gGoalMonthly").closest("label").hidden = el("gGoalMonthly").disabled = !room;
       el("gGoalMonthly").max = room;
-      const goal = goalProgress(budget.goal, Math.round(plan.toAside * 100));
-      el("gGoalResult").hidden = !goal.target;
-      el("gGoalResult").textContent = !goal.left ? L("Goal reached.")
+      const [goal] = goalOutlooks(budget.goals.slice(0, 1), Math.round(plan.toAside * 100));
+      el("gGoalResult").hidden = !goal?.target;
+      el("gGoalResult").textContent = !goal?.left ? L("Goal reached.")
         : goal.months === null ? L`${fmtEUR(goal.left / 100)} left. Set something aside each month to see when you will get there.`
         : L`About ${goal.months} ${goal.months === 1 ? L("month") : L("months")} to go. ${fmtEUR(plan.toFun)} stays free each month.`;
 
@@ -3738,12 +3859,12 @@
     const accountName = () => ({ Savings: L("Savings"), shared: L("Shared account") })[el("gKind").value] || L("Everyday");
 
     function renderSummary() {
-      const plan = monthlyPlan(), goal = state.budget.goal;
+      const plan = monthlyPlan(), goal = state.budget.goals.find(g => g.target > 0);
       const limits = Object.values(limitsFor("personal")).filter(v => Number(v) > 0).length;
       const lines = [
         [L("To spend freely"), plan.totalIncome ? L`${fmtEUR(plan.toFun)} per month` : ""],
         [L("Accounts"), state.accounts.length || ""],
-        [L("Goal"), goal.target > 0 ? escapeHtml(goal.name || fmtEUR(goal.target)) : ""],
+        [L("Goal"), goal ? escapeHtml(goal.name || fmtEUR(goal.target)) : ""],
         [L("Spending limits"), limits || ""]
       ];
       el("gSummary").innerHTML = lines.map(([label, value]) => `<li><strong>${label}</strong> ${value || L("Later")}</li>`).join("");
@@ -3793,9 +3914,10 @@
       const preset = Object.keys(SPLITS).find(k => SPLITS[k][0] === plan.bufPct && SPLITS[k][1] === plan.invPct) || "";
       splits.forEach(input => { input.checked = input.value === preset; });
       splits.at(-1).closest("label").hidden = Boolean(preset);
-      el("gGoalName").value = b.goal.name;
-      el("gGoalTarget").value = b.goal.target || "";
-      el("gGoalSaved").value = b.goal.saved || "";
+      const [goal] = b.goals;
+      el("gGoalName").value = goal?.name || "";
+      el("gGoalTarget").value = goal?.target || "";
+      el("gGoalSaved").value = (goal && goalProgressCents(goal) / 100) || "";
       el("gGoalMonthly").value = plan.toAside || "";
       const limits = limitsFor("personal");
       limitFields.forEach(f => { f.value = limits[f.dataset.limit] || ""; });
@@ -4190,6 +4312,7 @@
     bindShifts();
     bindSubscriptions();
     bindCalendar();
+    bindGoals();
     bindHousehold();
     const budgetFieldMap = {
       bSalary: "salary",
@@ -4282,30 +4405,6 @@
       if (event.target.id === "planHours") planHoursEdited = true;
       renderPlans();
     });
-    for (const [id, key] of [["goalName", "name"], ["goalTarget", "target"], ["goalSaved", "saved"]]) {
-      const field = document.getElementById(id);
-      field.addEventListener("input", () => {
-        if (!field.validity.valid) return;
-        state.budget.goal[key] = key === "name" ? field.value : Number(field.value) || 0;
-        saveState();
-        renderPlans();
-        renderScenario();
-      });
-      field.addEventListener("blur", () => {
-        if (!field.validity.valid) showToast(L("Outside the allowed range. Previous value restored."));
-        field.value = state.budget.goal[key];
-      });
-    }
-    const goalChanged = (key, value) => {
-      if (value) state.budget.goal[key] = value;
-      else delete state.budget.goal[key];
-      saveState();
-      renderPlans();
-      renderScenario();
-    };
-    const goalBy = document.getElementById("goalBy"), goalHold = document.getElementById("goalHold");
-    goalBy.addEventListener("change", () => goalChanged("by", Situation.isDate(goalBy.value) && goalBy.value));
-    goalHold.addEventListener("change", () => goalChanged("hold", goalHold.checked));
     document.getElementById("planForm").addEventListener("submit", event => event.preventDefault());
     const planDialog = document.getElementById("planReview");
     let pendingPlan = null;

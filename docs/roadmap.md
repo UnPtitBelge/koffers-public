@@ -58,7 +58,7 @@ For example, €1,155 retained income less €800 essentials, €300 reserved an
 - [x] Display the assumptions, a low estimate with half the variable income, and the flexible money each plan costs. Let users adjust hours, contributions and targets. Simulations are not saved.
 - [x] Show a change preview before applying a monthly plan. Economy and custom goals use a separate set-aside share. An exam month is a one-off simulation and cannot be applied. No automatic money movement.
 - [x] Save one goal with its name, target and the amount saved so far. Estimate the remaining months from the monthly set-aside share. The user updates the saved amount.
-- [ ] Update goal progress from recorded transfers and support several goals.
+- [x] Keep up to 12 goals in priority order, with the monthly set-aside serving them in turn. A goal can follow one personal savings account: its progress then adds the recorded transfers dated after the day it was chosen.
 - [ ] Use Budget for limits, Invest for projections and Plans for comparisons. Preserve the compact mobile dashboard.
 
 ## First launch
