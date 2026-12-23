@@ -2372,12 +2372,10 @@
     }
     const suggestions = new Map();
     for (const [cat, totals] of categories) {
-      const values = totals.filter(n => n > 0).sort((a, b) => a - b);
-      if (values.length < 3 || !(totals[0] || totals[1])) continue;
-      const mid = Math.floor(values.length / 2);
-      const median = values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+      const suggestion = Situation.suggestLimit(totals);
+      if (!suggestion) continue;
       const observations = totals.flatMap((cents, i) => cents ? [{ month: periods[i], cents }] : []);
-      suggestions.set(cat, { limit: Math.ceil(median / 100), count: values.length, observations });
+      suggestions.set(cat, { ...suggestion, observations });
     }
     const recurring = [...repeats].filter(([, r]) => r.counts.every(n => n === 1))
       .map(([key, r]) => ({ ...r, paid: paid.has(key) }))
@@ -2614,11 +2612,75 @@
     openSection("budget", "completeMonths");
   }
 
+  // ---------- CHECK OF THE SUGGESTIONS ----------
+  // One pass over the transactions: personal monthly totals per category, without and with one-off purchases.
+  function predictionCheck(today = belgianDate()) {
+    const current = today.slice(0, 7), usual = {}, all = {};
+    for (const category of Object.keys(state.budget.envelopes)) { usual[category] = {}; all[category] = {}; }
+    for (const tx of state.transactions) {
+      const month = tx.date?.slice(0, 7);
+      if (!(month < current) || !(tx.amount < 0) || !Object.hasOwn(usual, tx.category) || isExcluded(tx)) continue;
+      const cents = Math.round(-tx.amount * getTxWeight(tx, "personal") * 100);
+      if (!Number.isSafeInteger(cents) || !cents) continue;
+      all[tx.category][month] = (all[tx.category][month] || 0) + cents;
+      if (tx.oneOff !== true) usual[tx.category][month] = (usual[tx.category][month] || 0) + cents;
+    }
+    return { ...Situation.checkPredictions(usual, state.budget.confirmedMonths, today), usual, all };
+  }
+
+  // The year is only needed when it is not this one.
+  const monthText = month => month.slice(0, 4) === belgianDate().slice(0, 4) ? fmtMonthName(month) : fmtMonth(month);
+
+  // The latest accepted limit of each category whose following month is over and complete.
+  function limitOutcomes({ all }) {
+    const outcomes = new Map();
+    if (!state.advice.allowed) return outcomes;
+    const current = belgianDate().slice(0, 7), confirmed = new Set(state.budget.confirmedMonths);
+    for (const e of state.advice.entries) {
+      if (e.decision !== "accepted" || e.scope !== "personal" || !["limit", "scenario"].includes(e.kind) || !all[e.subject]) continue;
+      const [year, month] = e.date.split("-").map(Number);
+      const next = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7);
+      if (next >= current || !confirmed.has(next)) continue;
+      outcomes.set(e.subject, { cents: e.cents, accepted: e.date.slice(0, 7), month: next, spent: all[e.subject][next] || 0 });
+    }
+    return outcomes;
+  }
+
+  function renderPredictionCheck(check) {
+    const money = cents => fmtEUR(cents / 100), name = category => escapeHtml(L(category));
+    const outcomes = limitOutcomes(check);
+    const revisions = check.revisions.filter(r => !limitHidden(r.category, periodLimit(r.category, r.after)?.amount ?? r.after));
+    const total = category => check.recent.reduce((sum, month) => sum + (check.usual[category][month] || 0), 0);
+    const shown = [...new Set([...Object.keys(check.categories), ...revisions.map(r => r.category), ...outcomes.keys()])]
+      .sort((a, b) => total(b) - total(a)).slice(0, 6);
+    const row = text => `<div class="history-window"><span class="sensitive">${text}</span></div>`;
+    const section = (title, rows) => rows.length ? `<h3 class="card-label">${title}</h3>${rows.join("")}` : "";
+    const closer = { benchmark: L("The suggestion was closer."), simple: L("Repeating last month’s amount was closer."), same: L("Both were about as close.") };
+    const accuracy = shown.filter(c => check.categories[c]).map(category => {
+      const r = check.categories[category];
+      return row(`${L`${name(category)}: off by ${money(r.benchmarkCents)} on average over ${r.months} months. Repeating last month’s amount: off by ${money(r.simpleCents)}.`} ${closer[r.better]}`);
+    });
+    const side = ({ month, cents }) => `${monthText(month)} (${cents === null ? L("no record") : money(cents)})`;
+    const changed = shown.flatMap(category => revisions.filter(r => r.category === category)).map(r =>
+      row(L`${name(r.category)}: suggested ${fmtEUR(r.before)} → ${fmtEUR(r.after)}: ${side(r.entered)} replaced ${side(r.left)}.`));
+    const accepted = shown.filter(c => outcomes.has(c)).map(category => {
+      const o = outcomes.get(category);
+      return row(L`${name(category)}: limit ${money(o.cents)} accepted in ${monthText(o.accepted)}: ${money(o.spent)} spent in ${monthText(o.month)}.`);
+    });
+    const none = accuracy.length ? "" : check.missingMonths
+      ? `<p class="muted">${L`Complete months still missing for a comparison: ${check.missingMonths}.`}</p>
+        <button class="btn btn-sm" type="button" data-complete-months>${L("Complete months")}</button>`
+      : `<p class="muted">${L("No category has enough past spending to compare yet.")}</p>`;
+    document.getElementById("predictionBody").innerHTML = none + accuracy.join("") +
+      section(L("Changed suggestions"), changed) + section(L("Accepted limits"), accepted);
+  }
+
   // ---------- MONTH BY MONTH ----------
-  function renderMonthly() {
+  function renderMonthly(check) {
     const personal = activeScope === "personal";
     document.getElementById("monthlyCard").hidden = !personal;
     if (!personal) return;
+    renderPredictionCheck(check);
     const today = belgianDate();
     const result = Situation.monthlySummary(closedMonthTotals(today), state.budget.confirmedMonths, today);
     const netWorth = Situation.netWorthByMonth(state.netWorthHistory, "personal");
@@ -2950,6 +3012,50 @@
     ].map(text => `<li>${text}</li>`).join("");
   }
 
+  function renderLimits(history, check, stats = getCurrentMonthStats()) {
+    const { pacePct } = monthPace();
+    document.getElementById("envelopesContainer").innerHTML = Object.entries(limitsFor()).map(([cat, value]) => {
+      const cap = Math.max(0, Number(value) || 0);
+      const suggestion = history.suggestions.get(cat);
+      const adjusted = suggestion && periodLimit(cat, suggestion.limit);
+      const proposal = suggestion && !limitHidden(cat, adjusted?.amount ?? suggestion.limit) ? suggestion : null;
+      const amount = adjusted?.amount ?? proposal?.limit;
+      // Visible again after a refusal means the amount moved by more than 20%.
+      const answer = proposal && state.advice.allowed && Situation.lastAnswer(state.advice.entries, { kind: "limit", subject: cat, scope: activeScope });
+      const notes = !proposal ? [] : [
+        answer?.decision === "refused" && L`You refused ${fmtEUR(answer.cents / 100)} in ${monthText(answer.date.slice(0, 7))}. New amount: ${fmtEUR(amount)}.`,
+        check?.categories[cat]?.better === "simple" && L("Last month’s amount was closer recently")
+      ].filter(Boolean);
+      const spent = stats.byCat[cat] || 0;
+      const pct = cap > 0 ? Math.min(100, (spent / cap) * 100) : 0;
+      const cls = cap > 0 && spent > cap ? "over" : cap > 0 && pct > pacePct + 12 ? "warn" : "";
+      return `
+        <div class="envelope">
+          <div class="envelope-head">
+            <span><strong>${escapeHtml(L(cat))}</strong></span>
+            <span class="mono" style="display:flex;align-items:center;gap:6px;">
+              <span class="sensitive">${L`${fmtEUR(spent)} spent`}</span>
+              <input type="number" class="inline-cap mono sensitive" inputmode="decimal" aria-label="${L`${escapeHtml(L(cat))} monthly limit in euros`}" data-env-cap="${escapeHtml(cat)}" value="${cap}" step="0.01" min="0" />
+            </span>
+          </div>
+          <div class="bar-track sensitive" ${cap > 0 ? "" : "hidden"}>
+            <div class="bar-fill ${cls}" style="width:${pct.toFixed(1)}%"></div>
+            <div class="pace-marker" style="left:${pacePct}%" title="${L`Today's expected pace (${pacePct}%)`}"></div>
+          </div>
+          ${proposal ? `<div class="limit-proposal">
+            <span class="sensitive">${L("Suggested")} <strong>${fmtEUR(proposal.limit)}</strong>${adjusted
+              ? ` · ${L`<strong>${fmtEUR(adjusted.amount)}</strong> during ${escapeHtml(adjusted.names)}`}` : ""}${L` · ${proposal.count} months`}</span>
+            <span style="display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="btn btn-sm" data-proposal="${escapeHtml(cat)}" data-amount="${adjusted?.amount ?? proposal.limit}"
+              aria-label="${L`Review suggested limit for ${escapeHtml(L(cat))}`}">${L("Review")}</button>
+            <button type="button" class="btn btn-sm" data-decline="${escapeHtml(cat)}" data-amount="${adjusted?.amount ?? proposal.limit}"
+              aria-label="${L`Not for me: suggested limit for ${escapeHtml(L(cat))}`}">${L("Not for me")}</button></span>
+            ${notes.map(note => `<small class="sensitive">${note}</small>`).join("")}
+          </div>` : ""}
+        </div>
+      `;
+    }).join("");
+  }
+
   function renderBudget(history = spendingHistory()) {
     const b = state.budget;
     const wf = monthlyPlan();
@@ -3071,45 +3177,15 @@
 
     // Envelopes with inline editable cap
     const stats = getCurrentMonthStats();
-    const { day, days, pacePct } = monthPace();
+    const { day, days } = monthPace();
     document.getElementById("paceLabel").textContent = L`Day ${day} of ${days}`;
 
     renderHistorySummary(history);
     renderScenario(history, stats);
     renderCompleteMonths();
-    renderMonthly();
-    document.getElementById("envelopesContainer").innerHTML = Object.entries(limitsFor()).map(([cat, value]) => {
-      const cap = Math.max(0, Number(value) || 0);
-      const suggestion = history.suggestions.get(cat);
-      const adjusted = suggestion && periodLimit(cat, suggestion.limit);
-      const proposal = suggestion && !limitHidden(cat, adjusted?.amount ?? suggestion.limit) ? suggestion : null;
-      const spent = stats.byCat[cat] || 0;
-      const pct = cap > 0 ? Math.min(100, (spent / cap) * 100) : 0;
-      const cls = cap > 0 && spent > cap ? "over" : cap > 0 && pct > pacePct + 12 ? "warn" : "";
-      return `
-        <div class="envelope">
-          <div class="envelope-head">
-            <span><strong>${escapeHtml(L(cat))}</strong></span>
-            <span class="mono" style="display:flex;align-items:center;gap:6px;">
-              <span class="sensitive">${L`${fmtEUR(spent)} spent`}</span>
-              <input type="number" class="inline-cap mono sensitive" inputmode="decimal" aria-label="${L`${escapeHtml(L(cat))} monthly limit in euros`}" data-env-cap="${escapeHtml(cat)}" value="${cap}" step="0.01" min="0" />
-            </span>
-          </div>
-          <div class="bar-track sensitive" ${cap > 0 ? "" : "hidden"}>
-            <div class="bar-fill ${cls}" style="width:${pct.toFixed(1)}%"></div>
-            <div class="pace-marker" style="left:${pacePct}%" title="${L`Today's expected pace (${pacePct}%)`}"></div>
-          </div>
-          ${proposal ? `<div class="limit-proposal">
-            <span class="sensitive">${L("Suggested")} <strong>${fmtEUR(proposal.limit)}</strong>${adjusted
-              ? ` · ${L`<strong>${fmtEUR(adjusted.amount)}</strong> during ${escapeHtml(adjusted.names)}`}` : ""}${L` · ${proposal.count} months`}</span>
-            <span style="display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="btn btn-sm" data-proposal="${escapeHtml(cat)}" data-amount="${adjusted?.amount ?? proposal.limit}"
-              aria-label="${L`Review suggested limit for ${escapeHtml(L(cat))}`}">${L("Review")}</button>
-            <button type="button" class="btn btn-sm" data-decline="${escapeHtml(cat)}" data-amount="${adjusted?.amount ?? proposal.limit}"
-              aria-label="${L`Not for me: suggested limit for ${escapeHtml(L(cat))}`}">${L("Not for me")}</button></span>
-          </div>` : ""}
-        </div>
-      `;
-    }).join("");
+    const check = activeScope === "personal" ? predictionCheck() : null;
+    renderMonthly(check);
+    renderLimits(history, check, stats);
 
     document.getElementById("merchantLookup").checked = state.merchantLookup === true;
     document.getElementById("merchantLookupChoice").hidden = Boolean(edgeStatus.hosted);
@@ -4616,9 +4692,14 @@
       state.budget.confirmedMonths = [...confirmed].sort();
       saveState();
       renderLeanMonths();
-      renderMonthly();
+      const check = activeScope === "personal" ? predictionCheck() : null;
+      renderMonthly(check);
+      renderLimits(spendingHistory(), check);
     });
     document.getElementById("leanMonths").addEventListener("click", event => {
+      if (event.target.closest("[data-complete-months]")) openCompleteMonths();
+    });
+    document.getElementById("predictionBody").addEventListener("click", event => {
       if (event.target.closest("[data-complete-months]")) openCompleteMonths();
     });
     document.getElementById("monthlyBody").addEventListener("click", event => {

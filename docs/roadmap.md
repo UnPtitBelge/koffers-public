@@ -79,7 +79,7 @@ No conversational assistant is planned.
 ## 5. Learning from outcomes
 
 - [x] With permission (off by default, in My account), keep up to 200 recommendation entries with date, rules version, view, subject, proposed amount and accepted or refused. Refused limits and priorities stay away for a while, and entries can be removed one by one or all at once. No merchant, transaction, balance or typed text, and no training on statements. Outcomes are compared in the next item.
-- [ ] Compare predicted and actual spending over closed months, test against a simple baseline, and explain revisions. Avoid repeatedly suggesting rejected changes.
+- [x] Check the suggested limits against the last six closed months that are complete, recomputed from the months before each one and compared with repeating the previous month. Explain changed suggestions, note a refused amount that moved by more than 20%, and show what was spent after an accepted limit.
 
 ## Release checks
 

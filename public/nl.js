@@ -1074,5 +1074,20 @@ window.KOFFERS_NL = {
   "Hide for 90 days": "90 dagen verbergen",
   "Hide for now: {0}": "Voorlopig verbergen: {0}",
   "Hide for now": "Voorlopig verbergen",
-  "Recording is off. These entries have no effect.": "Het bijhouden staat uit. Deze items hebben geen effect."
+  "Recording is off. These entries have no effect.": "Het bijhouden staat uit. Deze items hebben geen effect.",
+  "How good are the suggestions?": "Hoe goed zijn de voorstellen?",
+  "Each past month is compared with the suggestion from the six months before it. One-off purchases are left out of this comparison.": "Elke voorbije maand wordt vergeleken met het voorstel op basis van de zes maanden ervoor. Eenmalige aankopen tellen niet mee in deze vergelijking.",
+  "The suggestion was closer.": "Het voorstel zat dichterbij.",
+  "Repeating last month’s amount was closer.": "Het bedrag van de vorige maand herhalen zat dichterbij.",
+  "Both were about as close.": "Beide zaten ongeveer even dichtbij.",
+  "{0}: off by {1} on average over {2} months. Repeating last month’s amount: off by {3}.": "{0}: gemiddeld {1} ernaast over {2} maanden. Het bedrag van de vorige maand herhalen: {3} ernaast.",
+  "no record": "geen gegevens",
+  "{0}: suggested {1} → {2}: {3} replaced {4}.": "{0}: voorstel {1} → {2}: {3} verving {4}.",
+  "{0}: limit {1} accepted in {2}: {3} spent in {4}.": "{0}: limiet van {1} aanvaard in {2}: {3} uitgegeven in {4}.",
+  "Complete months still missing for a comparison: {0}.": "Aantal volledige maanden dat nog ontbreekt om te vergelijken: {0}.",
+  "No category has enough past spending to compare yet.": "Nog geen enkele categorie heeft genoeg eerdere uitgaven om te vergelijken.",
+  "Changed suggestions": "Gewijzigde voorstellen",
+  "Accepted limits": "Aanvaarde limieten",
+  "You refused {0} in {1}. New amount: {2}.": "Je wees {0} af in {1}. Nieuw bedrag: {2}.",
+  "Last month’s amount was closer recently": "Het bedrag van de vorige maand zat de laatste tijd dichterbij"
 };

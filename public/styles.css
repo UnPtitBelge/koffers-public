@@ -946,6 +946,7 @@ tbody tr:hover { background: #f4f6ef; }
 .limit-proposal,.history-window { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .limit-proposal { margin-top: 8px; color: var(--text-muted); }
 .limit-proposal strong { color: var(--primary); }
+.limit-proposal small { flex-basis: 100%; }
 .history-window { padding: 12px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .history-window small { width: 100%; color: var(--text-muted); font-size: 12px; }
 .limit-comparison { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin: 18px 0; }
