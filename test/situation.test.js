@@ -3001,3 +3001,29 @@ test("a Checking account chosen to set aside is not an everyday account", () => 
   assert.match(next([bank("c", "Checking", { balance: 1080 }), pot({ balance: 5000 })]), /after these bills: <span class="sensitive">1.?080,00 €/);
   assert.doesNotMatch(next([pot({ balance: 5000 })]), /Everyday accounts after/);
 });
+
+test("the guide explains net self-employment with that field only", () => {
+  const a = page({ guide: "hidden" });
+  const labels = {};
+  for (const id of ["gSalary", "gIndependent", "gRate", "gHours", "gSupport", "gGoalMonthly"]) {
+    labels[id] = {};
+    a.elements[id].closest = () => labels[id];
+  }
+  for (const checked of [false, true]) {
+    a.elements["g-independent"].checked = checked;
+    a.elements.guide.handlers.input({ target: {} });
+    assert.equal(labels.gIndependent.hidden, !checked);
+  }
+  // Inside the field's label, so it hides with it.
+  assert.match(read("index.html"), /id="gIndependent"[^>]*aria-describedby="gIndependentHint"[^>]*><small[^>]*id="gIndependentHint"[^<]*<\/small><\/label>/);
+});
+
+test("the former housing label typed as a new category is the built-in one", async () => {
+  for (const name of ["Kot / Logement", "Kot / Wonen"]) {
+    const a = await suggest({ "Toutou Salon": "Pets" });
+    await a.ask();
+    a.rename(name);
+    a.accept();
+    assert.deepEqual([a.row("1").category, plain(a.state.categories)], ["Kot / Housing", []], name);
+  }
+});

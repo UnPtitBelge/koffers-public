@@ -408,8 +408,8 @@
                     <input type="number" id="bSalary" inputmode="decimal" step="0.01" min="0" />
                   </label>
                   <label class="field">Net self-employment (€)
-                    <input type="number" id="bIndependent" inputmode="decimal" step="0.01" min="0" />
-                    <small class="muted">What you keep after VAT, contributions, tax and costs.</small>
+                    <input type="number" id="bIndependent" inputmode="decimal" step="0.01" min="0" aria-describedby="bIndependentHint" />
+                    <small class="muted" id="bIndependentHint" aria-hidden="true">What you keep after VAT, contributions, tax and costs.</small>
                   </label>
                   <label class="field">Hourly pay (€/h)
                     <input type="number" id="bHourlyRate" step="0.01" min="0" />
@@ -942,7 +942,7 @@
           <label><input type="checkbox" id="g-salary"> Salary</label>
           <label><input type="checkbox" id="g-hourlyRate"> Hourly work</label>
           <label><input type="checkbox" id="g-independent"> Self-employment</label>
-          <label><input type="checkbox" id="g-fixedSupport"> Support or other</label>
+          <label><input type="checkbox" id="g-fixedSupport"> Pension, allowance, scholarship or other support</label>
         </div>
       </fieldset>
     </section>
@@ -953,7 +953,7 @@
         <label class="field">Net salary (€)<input type="number" id="gSalary" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
         <label class="field">Hourly pay (€/h)<input type="number" id="gRate" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
         <label class="field">Hours per month<input type="number" id="gHours" inputmode="decimal" step="any" min="0" /></label>
-        <label class="field">Net self-employment (€)<input type="number" id="gIndependent" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field">Net self-employment (€)<input type="number" id="gIndependent" class="sensitive" inputmode="decimal" step="any" min="0" aria-describedby="gIndependentHint" /><small class="muted" id="gIndependentHint" aria-hidden="true">What you keep after VAT, contributions, tax and costs.</small></label>
         <label class="field">Support or other (€)<input type="number" id="gSupport" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
       </div>
       <label class="field" id="gIncomeDayField" hidden>Usual day of your main income (1-31, optional)<input type="number" id="gIncomeDay" inputmode="numeric" min="1" max="31" step="1" /></label>
