@@ -25,7 +25,7 @@ The dashboard should answer three questions. What can I spend, what changed, and
 - [x] Offer an understandable benchmark next to each category. Compare it with the current limit before applying. Keep manual and accepted limits fixed until the user changes them. Preserve existing limits as defaults and store edits by account view.
 - [x] Flag possible monthly charges using repeat observations. Never label a match as a confirmed subscription.
 - [x] Let users confirm, dismiss or add subscriptions, and warn when a cancelled one is charged again. They inform and never reduce flexible spending twice.
-- [ ] Add variable recurring bills, one-off exclusions, semester and exam calendars, seasonal adjustments, and optional goal constraints.
+- [x] Propose bills that vary, let users leave one-off purchases out of benchmarks and recurring detection, and keep an exam, semester and season calendar that adjusts suggestions and simulations without changing the plan or stored limits. A goal can have a deadline and be kept in limit proposals.
 - [x] Offer an income-aware alternative for personal flexible limits. Keep planned reserve and investing contributions fixed. Check the combined allocation in cents, explain shortfalls and never raise a positive cap.
 - [ ] Add independent household income plans before proposing income-aware limits for shared views.
 
@@ -33,7 +33,7 @@ The dashboard should answer three questions. What can I spend, what changed, and
 
 The current month is excluded from benchmarks. Look at the last six completed calendar months. For each category, take the median of the monthly totals with positive spending. Require at least three observations, including one in the last two months. Round up to the nearest euro. For €39, €42.20 and €310 the proposal is €43. Missing months do not count as zero. A partial import can still bias the result. This is a historical reference, not a forecast of affordability.
 
-A possible monthly charge requires exactly one debit per month for the last three completed months, on the same account with the same normalized merchant and amount. Variable bills, payment date shifts and missing statements can cause missed matches. A regular purchase can be a false positive.
+A possible monthly charge requires exactly one debit per month for the last three completed months, on the same account with the same normalized merchant and amount. Payment date shifts and missing statements can cause missed matches. A variable bill is one debit per month over the same months, for different amounts each within 50% of their median, in Utilities & Telecom, Kot / Housing, Healthcare or Subscriptions. One-off purchases are ignored by both and by the benchmarks. A regular purchase can be a false positive.
 
 ### Lean-month scenario
 

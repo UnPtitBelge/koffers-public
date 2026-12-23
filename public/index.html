@@ -107,6 +107,7 @@
               <h2 class="card-title">This month</h2>
               <span class="pill pill-info" id="ovMonthLabel">This Month</span>
             </div>
+            <p class="muted" id="ovPeriod" hidden></p>
             <div class="month-data">
               <div>
                 <div class="card-label">Flexible spending left</div>
@@ -409,7 +410,7 @@
                   </div>
                   <div id="share-hourlyRate">
                     <label for="leanShare-hourlyRate">Hourly work <output id="leanOutput-hourlyRate" for="leanShare-hourlyRate">100%</output></label>
-                    <input type="range" min="0" max="100" step="5" value="100" id="leanShare-hourlyRate" data-share="hourlyRate">
+                    <input type="range" min="0" max="100" step="1" value="100" id="leanShare-hourlyRate" data-share="hourlyRate">
                   </div>
                   <div id="share-fixedSupport">
                     <label for="leanShare-fixedSupport">Support or other <output id="leanOutput-fixedSupport" for="leanShare-fixedSupport">100%</output></label>
@@ -500,6 +501,15 @@
               <p class="muted">This applies only if your social insurance fund granted you the student self-employed status.</p>
               <p class="muted">Amounts received may include VAT, which is not income. Your planned self-employment income counts for the coming months.</p>
               <p class="muted"><a href="https://www.inasti.be/fr/cotisations-sociales-en-tant-quetudiant-independant" target="_blank" rel="noopener">Read the INASTI page</a></p>
+            </div>
+
+            <div class="card" id="periodsCard">
+              <div class="card-header">
+                <h2 class="card-title">Calendar</h2>
+                <button class="btn btn-sm" type="button" data-period="new">+ Add period</button>
+              </div>
+              <div id="periodList"></div>
+              <p class="muted">Used for suggestions and simulations. Your saved plan and limits stay as they are.</p>
             </div>
 
             <div class="card" id="billsCard">
@@ -618,7 +628,11 @@
               <label class="field">Saved so far (€)
                 <input type="number" id="goalSaved" class="sensitive" inputmode="decimal" step="any" min="0" />
               </label>
+              <label class="field">Needed by (optional)
+                <input type="date" id="goalBy" class="sensitive" />
+              </label>
             </div>
+            <label class="guide-check"><input type="checkbox" id="goalHold"> Keep this amount in limit proposals</label>
             <div class="envelope" id="goalProgress" hidden>
               <div class="envelope-head"><span><strong>Progress</strong></span><span class="mono sensitive" id="goalAmounts"></span></div>
               <div class="bar-track sensitive"><div class="bar-fill good" id="goalBar" style="width:0%"></div></div>
@@ -1133,10 +1147,36 @@
         </label>
         <label class="field entry-wide">Next payment (optional) <input type="date" id="uNext" /></label>
       </div>
+      <label class="guide-check"><input type="checkbox" id="uVariable"> The amount varies</label>
       <p class="insight-item warn" id="subNotice" role="alert" hidden></p>
       <div class="entry-actions">
         <button type="button" class="btn" data-close-modal="subModal">Cancel</button>
         <button class="btn btn-primary" type="submit">Save subscription</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="periodModal" aria-labelledby="periodModalTitle">
+    <form id="periodForm" novalidate>
+      <div class="card-header">
+        <h2 class="card-title" id="periodModalTitle">Add period</h2>
+        <button type="button" class="btn btn-sm" data-close-modal="periodModal" aria-label="Close">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="field entry-wide">Name <input type="text" id="pName" maxlength="80" placeholder="e.g. January exams" /></label>
+        <label class="field entry-wide">Type
+          <select id="pKind"><option value="exams">Exams</option><option value="semester">Semester</option><option value="season">Season</option></select>
+        </label>
+        <label class="field entry-half">From <input type="date" id="pFrom" /></label>
+        <label class="field entry-half">To <input type="date" id="pTo" /></label>
+        <label class="field entry-wide">Usual hours kept (%) <input type="number" id="pHours" inputmode="numeric" min="0" max="200" step="1" /></label>
+        <label class="field entry-wide">Usual flexible spending (%) <input type="number" id="pLimits" inputmode="numeric" min="0" max="200" step="1" /></label>
+      </div>
+      <p class="insight-item warn" id="periodNotice" role="alert" hidden></p>
+      <div class="entry-actions">
+        <button type="button" class="btn btn-danger" id="removePeriod" hidden>Remove</button>
+        <button type="button" class="btn" data-close-modal="periodModal">Cancel</button>
+        <button class="btn btn-primary" type="submit">Save period</button>
       </div>
     </form>
   </dialog>
