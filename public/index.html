@@ -646,28 +646,10 @@
             <button class="btn btn-primary" id="reviewPlan" type="button" hidden>Review plan</button>
           </div>
           <div class="card span-12" id="goalCard">
-            <h2 class="card-title">Your goal</h2>
-            <div class="goal-fields">
-              <label class="field">Name
-                <input type="text" id="goalName" class="sensitive" maxlength="60" placeholder="Trip, laptop, driving licence…" autocomplete="off" />
-              </label>
-              <label class="field">Goal amount (€)
-                <input type="number" id="goalTarget" class="sensitive" inputmode="decimal" step="any" min="0" />
-              </label>
-              <label class="field">Saved so far (€)
-                <input type="number" id="goalSaved" class="sensitive" inputmode="decimal" step="any" min="0" />
-              </label>
-              <label class="field">Needed by (optional)
-                <input type="date" id="goalBy" class="sensitive" />
-              </label>
-            </div>
-            <label class="guide-check"><input type="checkbox" id="goalHold"> Keep this amount in limit proposals</label>
-            <div class="envelope" id="goalProgress" hidden>
-              <div class="envelope-head"><span><strong>Progress</strong></span><span class="mono sensitive" id="goalAmounts"></span></div>
-              <div class="bar-track sensitive"><div class="bar-fill good" id="goalBar" style="width:0%"></div></div>
-            </div>
-            <p class="muted sensitive" id="goalNote" role="status"></p>
-            <p class="muted">Saved with your budget. Update the amount saved yourself after each deposit.</p>
+            <h2 class="card-title">Your goals</h2>
+            <p class="muted">Money set aside each month goes to the first unfinished goal, then to the next. Without a followed account, update the saved amount yourself.</p>
+            <div id="goalList"></div>
+            <button class="btn" type="button" id="addGoal">Add goal</button>
           </div>
         </div>
       </section>
@@ -1206,6 +1188,31 @@
         <button type="button" class="btn btn-danger" id="removePeriod" hidden>Remove</button>
         <button type="button" class="btn" data-close-modal="periodModal">Cancel</button>
         <button class="btn btn-primary" type="submit">Save period</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="goalModal" aria-labelledby="goalModalTitle">
+    <form id="goalForm" novalidate>
+      <div class="card-header">
+        <h2 class="card-title" id="goalModalTitle">Add goal</h2>
+        <button type="button" class="btn btn-sm" data-close-modal="goalModal" aria-label="Close">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="field entry-wide">Name <input type="text" id="goalName" class="sensitive" maxlength="60" placeholder="Trip, laptop, driving licence…" autocomplete="off" /></label>
+        <label class="field entry-half">Goal amount (€) <input type="number" id="goalTarget" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field entry-half">Saved so far (€) <input type="number" id="goalSaved" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field entry-wide">Needed by (optional) <input type="date" id="goalBy" class="sensitive" /></label>
+        <label class="field entry-wide">Follow a savings account
+          <select id="goalAccount" class="sensitive"></select>
+        </label>
+      </div>
+      <p class="muted">With a followed account, this amount follows its recorded transfers. If you change it, only transfers dated after today are added.</p>
+      <label class="guide-check"><input type="checkbox" id="goalHold"> Keep this amount in limit proposals</label>
+      <p class="insight-item warn" id="goalNotice" role="alert" hidden></p>
+      <div class="entry-actions">
+        <button type="button" class="btn" data-close-modal="goalModal">Cancel</button>
+        <button class="btn btn-primary" type="submit">Save goal</button>
       </div>
     </form>
   </dialog>

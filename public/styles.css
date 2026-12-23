@@ -1076,12 +1076,12 @@ tbody tr:hover { background: #f4f6ef; }
 }
 #reviewPlan { width: 100%; margin-top: 6px; }
 #planChanges { margin: 14px 0; }
-.goal-fields { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 12px; margin: 14px 0; }
-.goal-fields input { width: 100%; }
-@media (max-width:650px) {
-  .goal-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .goal-fields > :first-child { grid-column: 1/-1; }
-}
+.goal-row { padding: 12px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.goal-row:first-child { margin-top: 12px; }
+.goal-row p { margin: 8px 0; }
+.goal-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.goal-actions .btn { min-height: 44px; }
+#goalList + .btn { min-height: 44px; }
 
 #firstSteps { margin-bottom: 18px; }
 #setupResume { margin-bottom: 14px; }

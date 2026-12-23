@@ -28,7 +28,7 @@ function app(fetch = async () => ({ ok: false }), saved = null) {
       get dirty() { return syncDirty; },
       get conflict() { return conflict; },
       budgetIdeas, ideaSignals, spendingHistory, limitsFor, setLimit, portfolioReturn, calcPortfolioTotal, ledgerRows, prepareCsv, commitCsv, mergeEnableBankingPayload, getCurrentMonthStats, belgianDate,
-      flexibleScenario, planOutlook, planChange, goalProgress, firstSteps, guideNeeded, setupUnfinished, guideSteps, applyGuideBudget, addAccount, studentHoursUsed, autoCategorize, detectOwnAccountTransfers, monthlyPlan, runSmartCategorizeBatch,
+      flexibleScenario, planOutlook, planChange, firstSteps, guideNeeded, setupUnfinished, guideSteps, applyGuideBudget, addAccount, studentHoursUsed, autoCategorize, detectOwnAccountTransfers, monthlyPlan, runSmartCategorizeBatch,
       logSnapshot, scopedHistory, saveState, reconcileVault, syncVaultToCloud, resetVault
     };
   })();`), context);
@@ -620,25 +620,6 @@ test("Applying a plan keeps the exact amount for uneven incomes", () => {
   }
 });
 
-test("Goal progress counts savings already made and the monthly amount set aside", () => {
-  const a = planningApp();
-  const progress = (goal, monthly) => ({ ...a.goalProgress(goal, monthly) });
-  assert.deepEqual(progress({ target: 500, saved: 120.5 }, 2500), { target: 50000, saved: 12050, left: 37950, percent: 24.1, months: 16 });
-  assert.equal(progress({ target: 500, saved: 0 }, 0).months, null);
-  assert.deepEqual(progress({ target: 500, saved: 600 }, 2500), { target: 50000, saved: 60000, left: 0, percent: 100, months: 0 });
-  assert.equal(progress({ target: 0, saved: 50 }, 2500).percent, 0);
-  assert.equal(progress(undefined, 2500).months, 0);
-});
-
-test("A saved goal survives a reload and older vaults get an empty goal", () => {
-  const a = planningApp();
-  Object.assign(a.state.budget.goal, { name: "Trip", target: 900, saved: 100 });
-  a.saveState();
-  assert.deepEqual({ ...app(undefined, a.saved()).state.budget.goal }, { name: "Trip", target: 900, saved: 100 });
-  const old = app(undefined, JSON.stringify({ version: 2, budget: { salary: 100, goal: { target: 50 } } }));
-  assert.deepEqual({ ...old.state.budget.goal }, { name: "", target: 50, saved: 0 });
-});
-
 test("The guide opens only for a confirmed empty vault", () => {
   const a = app();
   assert.equal(a.guideNeeded(), false, "cloud state is still unknown");
@@ -708,9 +689,9 @@ test("The guide's split and goal always add up and never exceed what is left", (
     const plan = a.monthlyPlan(b);
     assert.equal(Math.round((plan.toBuffer + plan.toInvest + plan.toAside + plan.toFun) * 100), 30000, split);
     assert.equal(plan.toAside, 50, split);
-    assert.equal(b.goal.name, "Trip");
+    assert.equal(b.goals[0].name, "Trip");
     assert.equal(b.salary, 1000, "answers that were not asked stay as they are");
-    assert.equal(a.goalProgress(b.goal, plan.toAside * 100).months, 10);
+    assert.equal(b.goals[0].target - b.goals[0].saved, plan.toAside * 10);
   }
   const greedy = a.monthlyPlan(a.applyGuideBudget(base, { split: "balanced", goal: { name: "", target: 600, saved: 0, monthly: 9999 } }));
   assert.equal(greedy.toFun, 0);

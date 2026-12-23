@@ -875,7 +875,7 @@ test("unusable periods are dropped on load, and a calendar alone is not an empty
     period("2027-01-01", "2027-01-02", { name: " " })];
   const a = app(JSON.stringify({ version: 2, budget: { periods, goal: { by: "2027-13-01", hold: "yes" } } }));
   assert.deepEqual(plain(a.state.budget.periods), [good]);
-  assert.deepEqual(plain(a.state.budget.goal), { name: "", target: 0, saved: 0 });
+  assert.deepEqual(plain(a.state.budget.goals), []);
   assert.equal(a.hasMeaningfulState(a.state), true);
   a.saveState();
   assert.deepEqual(plain(app(a.saved()).state.budget), plain(a.state.budget));
@@ -963,45 +963,181 @@ test("the monthly amount needed counts from next month through the deadline", ()
   assert.equal(S.monthlyNeed(0, "2027-02-10", TODAY), 0);
 });
 
-const saving = goal => {
-  const a = page({ budget: { salary: 1000, survivalBaseline: 500, sweepBufferPct: 0, sweepInvestPct: 0, sweepAsidePct: 10, goal } });
+const goal = (id, more = {}) => ({ id, name: id, target: 1200, saved: 0, ...more });
+const planned = (goals, more = {}) => {
+  const a = page({ budget: { salary: 1000, survivalBaseline: 500, sweepBufferPct: 0, sweepInvestPct: 0, sweepAsidePct: 10, goals }, ...more });
   for (const id of ["planHours", "planMonthly"]) a.elements[id].validity = { valid: true };
+  for (const id of ["goalTarget", "goalSaved"]) a.elements[id].validity = { valid: true };
+  Object.assign(a.elements.goalModal, { showModal() {}, close() {} });
   a.renderPlans();
   a.renderBudget();
-  return [a.elements.goalNote.textContent, a.elements.scenarioTotals.innerHTML.match(/Planned contributions<\/span><strong>([^<]+)/)[1], a];
+  return a;
 };
+const goalText = a => a.elements.goalList.innerHTML;
+const contributions = a => a.elements.scenarioTotals.innerHTML.match(/Planned contributions<\/span><strong>([^<]+)/)[1];
 
-test("a kept goal raises what the lean-month test protects, only until it is met or past", () => {
-  const goal = { name: "Trip", target: 1200, saved: 0, by: "2027-05-01" };
-  const [note, planned] = saving(goal);
-  assert.match(note, /takes [^ ]*200,00[^ ]* a month/);
-  assert.match(planned, /50,00/);
-  const [, held, a] = saving({ ...goal, hold: true });
-  assert.match(held, /200,00/);
-  assert.match(a.elements.scenarioNote.textContent, /for your goal/);
-  assert.match(saving({ ...goal, hold: true, target: 120 })[1], /50,00/);
-  assert.match(saving({ ...goal, target: 200 })[0], /is enough to have it by/);
-  const past = saving({ ...goal, hold: true, by: "2026-11-01" });
-  assert.match(past[0], /has passed/);
-  assert.match(past[1], /50,00/);
-  const reached = saving({ ...goal, hold: true, saved: 1200 });
-  assert.equal(reached[0], "Goal reached.");
-  assert.match(reached[1], /50,00/);
-  assert.match(saving({ name: "Trip", target: 1200, saved: 0 })[0], /About 24 months/);
+test("kept goals raise what the lean-month test protects, only until they are met or past", () => {
+  const trip = goal("Trip", { by: "2027-05-01" });
+  const free = planned([trip]);
+  assert.match(goalText(free), /takes [^ ]*200,00[^ ]* a month/);
+  assert.match(contributions(free), /50,00/);
+  const held = planned([{ ...trip, hold: true }]);
+  assert.match(contributions(held), /200,00/);
+  assert.match(held.elements.scenarioNote.textContent, /for your goals/);
+  assert.match(contributions(planned([{ ...trip, hold: true }, { ...trip, id: "b", target: 600, hold: true }])), /300,00/);
+  assert.match(contributions(planned([{ ...trip, hold: true, target: 120 }])), /50,00/);
+  assert.match(goalText(planned([{ ...trip, target: 200 }])), /is enough to have it by/);
+  const past = planned([{ ...trip, hold: true, by: "2026-11-01" }]);
+  assert.match(goalText(past), /has passed/);
+  assert.match(contributions(past), /50,00/);
+  const reached = planned([{ ...trip, hold: true, saved: 1200 }]);
+  assert.match(goalText(reached), /Goal reached\./);
+  assert.match(contributions(reached), /50,00/);
+  assert.match(goalText(planned([goal("Trip")])), /About 24 months/);
+  assert.match(goalText(planned([goal("A", { target: 100 }), goal("B", { target: 100, by: "2027-01-31" })])), /goals above come first/);
 });
 
-test("the deadline and the keep box are saved, and the guide leaves them in place", () => {
-  const a = page({ budget: { goal: { name: "Trip", target: 100, saved: 0 } } });
-  a.elements.goalBy.value = "2027-05-01";
-  for (const id of ["planHours", "planMonthly"]) a.elements[id].validity = { valid: true };
-  a.elements.goalBy.handlers.change();
-  a.elements.goalHold.checked = true;
-  a.elements.goalHold.handlers.change();
-  assert.deepEqual(plain(app(a.saved()).state.budget.goal), { name: "Trip", target: 100, saved: 0, by: "2027-05-01", hold: true });
-  assert.equal(a.applyGuideBudget(a.state.budget, { goal: { name: "Trip", target: 200, saved: 0 } }).goal.hold, true);
-  a.elements.goalBy.value = "";
-  a.elements.goalBy.handlers.change();
-  assert.equal("by" in a.state.budget.goal, false);
+test("the single goal of an older vault becomes the first goal, once", () => {
+  const load = budget => app(JSON.stringify({ version: 2, budget })).state.budget;
+  assert.deepEqual(plain(load({ goal: { name: "", target: 0, saved: 0 } }).goals), []);
+  assert.deepEqual(plain(load({ salary: 1 }).goals), []);
+  assert.deepEqual(plain(load({ goal: { name: "Trip", target: 0, saved: 0 } }).goals), [{ id: "goal", name: "Trip", target: 0, saved: 0 }]);
+  const old = { name: "Trip", target: 900, saved: 100, by: "2027-05-01", hold: true };
+  const a = app(JSON.stringify({ version: 2, budget: { goal: old } }));
+  assert.deepEqual(plain(a.state.budget.goals), [{ id: "goal", ...old }]);
+  assert.equal("goal" in a.state.budget, false);
+  assert.equal(a.hasMeaningfulState(a.state), true);
+  a.saveState();
+  assert.deepEqual(plain(app(a.saved()).state.budget), plain(a.state.budget));
+  const amountOnly = app(JSON.stringify({ version: 2, budget: { goal: { saved: 40 } } }));
+  amountOnly.saveState();
+  assert.equal(app(amountOnly.saved()).state.budget.goals[0].saved, 40);
+  assert.deepEqual(plain(load({ goals: [], goal: old }).goals), []);
+});
+
+test("unusable goals are cleaned on load", () => {
+  const follow = { accountId: "s", since: "2026-01-01" };
+  const goals = [null, goal("x", { name: " ", target: 0, saved: 50 }),
+    goal("a", { name: "n".repeat(80), target: -1, saved: -5, by: "2027-13-01", hold: "yes", accountId: "s", since: "nope" }),
+    goal("b", follow), goal("c", follow), goal("c"), ...Array.from({ length: 12 }, (_, i) => goal("g" + i))];
+  const kept = S.cleanGoals({ goals });
+  assert.equal(kept.length, 12);
+  assert.deepEqual(plain(kept[0]), { id: "a", name: "n".repeat(60), target: 0, saved: 0 });
+  assert.equal(kept[1].accountId, "s");
+  assert.deepEqual(plain(kept[2]), { id: "c", name: "c", target: 1200, saved: 0 });
+  assert.equal(kept[3].id, "g0");
+});
+
+test("a followed goal adds each transfer once, after its date and up to today", () => {
+  const followed = { saved: 100, since: "2026-11-01" };
+  const at = (date, cents) => ({ date, cents });
+  const saved = (own, mirror) => S.goalSaved(followed, own, mirror, TODAY);
+  assert.equal(saved([at("2026-11-02", 5000)], [at("2026-11-02", -5000)]), 15000, "recorded on both accounts");
+  assert.equal(saved([], [at("2026-11-02", -5000)]), 15000, "only on the paying account");
+  assert.equal(saved([at("2026-11-01", 900), at("2026-10-01", 900)], [at("2026-11-02", -5000)]), 15000, "nothing of its own after the date");
+  assert.equal(saved([at("2026-11-02", -3000)], []), 7000, "withdrawal");
+  assert.equal(saved([at("2026-11-02", -30000)], []), 0);
+  assert.equal(saved([at("2026-11-01", 5000), at("2026-12-01", 5000)], [at("2026-11-01", -1), at("2026-12-01", -1)]), 10000);
+});
+
+test("only the followed account's transfers count, on a personal account that still exists", () => {
+  const accounts = [{ id: "s", name: "Saving", bank: "Test", iban: "BE68 5390 0754 7034" }, { id: "c", name: "Daily", bank: "Test" }];
+  const tx = (id, accountId, amount, more = {}) => ({ id, accountId, amount, date: "2026-11-10", category: "Internal Transfer", ...more });
+  const paid = tx("p", "c", -50, { counterpartyIban: "BE68539007547034" });
+  const trip = goal("Trip", { saved: 100, accountId: "s", since: "2026-11-01" });
+  const row = (transactions, list = accounts) => goalText(planned([trip], { accounts: list, transactions }));
+  assert.match(row([paid]), /150,00[\s\S]*From transfers to Test — Saving/);
+  assert.match(row([paid, tx("o", "s", 50)]), /150,00/);
+  assert.match(row([tx("o", "s", 50), tx("i", "s", 3, { category: "Salary" }), tx("f", "s", -1, { category: "Other" })]), /150,00/);
+  assert.match(row([paid, tx("i", "s", 3, { category: "Salary" })]), /100,00/, "the account speaks for itself, and interest is no transfer");
+  const shared = row([paid], [{ ...accounts[0], ownership: "shared" }, accounts[1]]);
+  assert.match(shared, /100,00[\s\S]*is shared now/);
+  assert.match(row([paid], [accounts[1]]), /100,00[\s\S]*no longer there/);
+  const a = planned([], { accounts: [{ ...accounts[0], ownership: "shared" }, accounts[1]] });
+  a.elements.addGoal.handlers.click();
+  assert.doesNotMatch(a.elements.goalAccount.innerHTML, /value="s"/);
+  assert.match(a.elements.goalAccount.innerHTML, /None, I update it myself[\s\S]*value="c"/);
+});
+
+test("the monthly amount serves goals in order and passes its remainder on", () => {
+  const outlook = (goals, monthly = 10000) => plain(S.goalsOutlook(goals, monthly, TODAY));
+  const goals = [{ target: 150, saved: 0 }, { target: 80, saved: 80 }, { target: 100, saved: 50, by: "2027-01-31" }];
+  const [first, reached, last] = outlook(goals);
+  // 150 takes a month and a half, so the last 50 are complete within month 2.
+  assert.deepEqual([first.months, reached.months, last.months], [2, 0, 2]);
+  assert.deepEqual([last.saved, last.left, last.percent, last.need, last.met], [5000, 5000, 50, 2500, true]);
+  assert.equal(outlook([goals[0], goals[1], { ...goals[2], target: 200 }])[2].months, 3);
+  assert.equal(outlook([goals[0], goals[1], { ...goals[2], target: 200 }])[2].met, false);
+  assert.deepEqual(outlook(goals, 0).map(o => o.months), [null, 0, null]);
+  assert.deepEqual(outlook([{ target: 0, saved: 20 }, goals[0]]).map(o => [o.months, o.left, o.met]), [[null, 0, null], [2, 15000, null]]);
+  assert.deepEqual(outlook([goals[2], goals[0]]).map(o => o.months), [1, 2]);
+  assert.equal(outlook([goals[0]])[0].months, 2, "without the goals before it");
+});
+
+test("goals are moved and removed with focus kept, and nothing else changes", () => {
+  const a = planned([goal("a"), goal("b", { target: 100 }), goal("c")], { transactions: [received("2026-10", 1000)] });
+  const stored = () => plain([a.monthlyPlan(), a.limitsFor("personal"), a.state.transactions]);
+  const before = stored();
+  const rows = () => [...goalText(a).matchAll(/<strong class="sensitive">([^<]+)/g)].map(m => m[1]);
+  const moves = id => [...goalText(a).matchAll(/data-goal-action="(up|down)" data-id="([^"]+)"/g)].filter(m => m[2] === id).map(m => m[1]);
+  assert.deepEqual([moves("a"), moves("b"), moves("c")], [["down"], ["up", "down"], ["up"]]);
+  const focused = [];
+  // The buttons that exist after the move: the one now first has no "up".
+  a.elements.goalList.querySelectorAll = () => ["edit", "down", "remove"].map(goalAction =>
+    ({ dataset: { goalAction, id: "b" }, focus: () => focused.push(goalAction) }));
+  a.fire("goalList", "click", { goalAction: "up", id: "b" });
+  a.renderPlans();
+  assert.deepEqual(rows(), ["b", "a", "c"]);
+  assert.deepEqual(focused, ["down"]);
+  assert.match(goalText(a), /About 2 months[\s\S]*About 26 months/);
+  a.fire("goalList", "click", { goalAction: "remove", id: "b" });
+  a.renderPlans();
+  assert.deepEqual(rows(), ["a", "c"]);
+  assert.equal(a.confirms.length, 1);
+  assert.match(goalText(a), /About 24 months/);
+  assert.deepEqual(plain(app(a.saved()).state.budget.goals.map(g => g.id)), ["a", "c"]);
+  assert.deepEqual(stored(), before);
+});
+
+test("the dialog adds and edits a goal, and a changed amount restarts the count", () => {
+  const accounts = [{ id: "s", name: "Saving", bank: "Test" }];
+  const a = planned([goal("Old", { saved: 100, accountId: "s", since: "2026-11-01" })],
+    { accounts, transactions: [{ id: "t", accountId: "s", amount: 20, date: "2026-11-10", category: "Internal Transfer" }] });
+  const el = a.elements, submit = () => el.goalForm.handlers.submit({ preventDefault() {} });
+  a.fire("goalList", "click", { goalAction: "edit", id: "Old" });
+  assert.equal(el.goalSaved.value, 120);
+  el.goalName.value = "Renamed";
+  submit();
+  assert.deepEqual([a.state.budget.goals[0].saved, a.state.budget.goals[0].since], [100, "2026-11-01"]);
+  a.fire("goalList", "click", { goalAction: "edit", id: "Old" });
+  el.goalSaved.value = "300";
+  submit();
+  assert.deepEqual([a.state.budget.goals[0].saved, a.state.budget.goals[0].since], [300, TODAY]);
+  el.addGoal.handlers.click();
+  assert.doesNotMatch(el.goalAccount.innerHTML, /value="s"/, "one goal per account");
+  submit();
+  assert.match(el.goalNotice.textContent, /name or a goal amount/);
+  el.goalName.value = "Laptop";
+  el.goalTarget.value = "800";
+  el.goalBy.value = "2027-05-01";
+  el.goalHold.checked = true;
+  submit();
+  const added = app(a.saved()).state.budget.goals[1];
+  assert.deepEqual(plain(added), { id: added.id, name: "Laptop", target: 800, saved: 0, by: "2027-05-01", hold: true });
+});
+
+test("the Goal plan names the first unfinished goal", () => {
+  const a = planned([goal("Done", { saved: 1200 }), goal("Next")]);
+  a.fire("planForm", "input", {}, { name: "planKind", value: "goal" });
+  assert.match(a.elements.planStatus.textContent, /Next: [^:]*left to save, reached in 24 months/);
+});
+
+test("answering the guide again edits the first goal and keeps the second", () => {
+  const a = planned([goal("a", { by: "2027-05-01", hold: true }), goal("b")]);
+  const answer = values => plain(a.applyGuideBudget(a.state.budget, { goal: values }).goals);
+  const [first, second] = answer({ name: "Trip", target: 200, saved: 10 });
+  assert.deepEqual([first.name, first.target, first.saved, first.hold, second.id], ["Trip", 200, 10, true, "b"]);
+  assert.deepEqual(answer({ name: "", target: "", saved: "" }), plain(a.state.budget.goals));
 });
 
 // ---------- Household plan ----------
