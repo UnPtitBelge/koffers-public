@@ -84,7 +84,7 @@ test("the development bypass only works on this computer", async () => {
 });
 
 test("an online lookup leaves no merchant name in storage", async t => {
-  const calls = upstream(t, () => Response.json([{ category: "shop", type: "bakery", extratags: { shop: "bakery" } }]));
+  const calls = upstream(t, () => Response.json([{ name: "Zzyzx Fictional", type: "bakery" }]));
   const { env, kv } = setup();
   const res = await post(env, "/api/categorize", { items: [{ id: 1, merchant: "Zzyzx Fictional", amount: -4 }], allowExternal: true });
   assert.equal((await res.json()).results[0].category, "Groceries");

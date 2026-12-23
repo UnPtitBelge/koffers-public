@@ -103,6 +103,8 @@
       merchantLookup: false,
       // Category names the user accepted, next to the built-in ones.
       categories: [],
+      // Categories refused for a merchant in the suggestions.
+      refusals: [],
       // Recommendation history, kept only with permission.
       advice: Situation.cleanAdvice(),
       accounts: [],
@@ -195,6 +197,7 @@
       guideStep: GUIDE_STEPS.includes(raw.guideStep) ? raw.guideStep : "",
       categories,
       advice: Situation.cleanAdvice(raw.advice, [...CATEGORIES, ...categories]),
+      refusals: Situation.cleanRefusals(raw.refusals),
       portfolioMeta: { ...base.portfolioMeta, ...(raw.portfolioMeta || {}) },
       budget: {
         ...base.budget,
@@ -258,6 +261,7 @@
       (s.holdings && s.holdings.length > 0) ||
       (s.transactions && s.transactions.length > 0) ||
       s.categories?.length > 0 ||
+      s.refusals?.length > 0 ||
       hasMeaningfulBudget(s.budget)
     );
   }
@@ -3380,14 +3384,16 @@
   // ---------- CATEGORY SUGGESTIONS ----------
   const isUnsorted = (t) => t.category === "Other" && Number(t.amount) < 0 && !isExcluded(t);
   // What the dialog shows is what leaves the browser. Keep in step with dropNumbers in src/categorizer.js.
-  function dropNumbers(text) {
-    return text
+  function dropNumbers(text, keepShort = false) {
+    const kept = text
       .replace(/\b[A-Z]{2}\d{2}(?:[A-Z0-9]{10,28}|(?:\s?[A-Z]{4})?(?:\s?\d{2,4}){3,})\b/gi, " ")
       .replace(/(?:€|(?<!\p{L})eur(?:os?)?)?\s*(?:(?<![\p{L}\p{N}])\d{1,3}(?:[.'\s]\d{3})+|\d+)[.,]\d{2}(?!\d)\s*(?:€|eur(?:os?)?(?!\p{L}))?/giu, " ")
       .replace(/(?:€|(?<!\p{L})eur(?:os?)?)\s*\d[\d.,']*|(?<![\p{L}\p{N}])\d[\d.,']*\s*(?:€|eur(?:os?)?(?!\p{L}))|\d+(?:€|eur(?:os?)?(?!\p{L}))/giu, " ")
       .replace(/(\p{L}{4,})\d{4,}(?![\p{L}\p{N}])/gu, "$1 ")
-      .replace(/[\p{L}\p{N}]*\d{4,}[\p{L}\p{N}]*/gu, " ")
-      .replace(/(?<![\p{L}\p{N}])\d[\d\s.,:/'-]*(?![\p{L}\p{N}])/gu, " ")
+      .replace(/[\p{L}\p{N}]*\d{4,}[\p{L}\p{N}]*/gu, " ");
+    // A date or time goes first when short numbers stay, or "Auto 5 12/12" would lose its 5 with it.
+    return (keepShort ? kept.replace(/(?<![\p{L}\p{N}])\d{1,2}[/:-]\d{1,2}(?:[/:-]\d{0,4})?(?![\p{L}\p{N}])/gu, " ") : kept)
+      .replace(/(?<![\p{L}\p{N}])\d[\d\s.,:/'-]*(?![\p{L}\p{N}])/gu, (run) => keepShort && /^\d{1,3}\s*$/.test(run) ? run : " ")
       .replace(/(?:^|\s)[-.,:+]+(?=\s|$)/g, " ").replace(/^[\s\-.,:+]+/, "");
   }
   const nameToSend = (merchant) => cleanMerchantLocal(dropNumbers(String(merchant || ""))).slice(0, 80);
@@ -3404,8 +3410,15 @@
     return [...found.values()].sort((a, b) => b.count - a.count).slice(0, 60);
   }
 
+  // Answers already received, by merchant key, until the page is reloaded.
+  const suggestedAnswers = new Map();
+  const isRefused = (key, category) => state.refusals.some((r) => r.key === key && r.category.toLowerCase() === category.toLowerCase());
+  function rememberRefusals(keys, ...categories) {
+    state.refusals = Situation.cleanRefusals([...state.refusals, ...keys.flatMap((key) => categories.map((category) => ({ key, category })))]);
+  }
+
   // Applies one accepted group. Returns why not, or an empty string.
-  function acceptCategory(typed, keys) {
+  function acceptCategory(typed, keys, proposed = typed, unticked = []) {
     const name = Situation.cleanCategoryName(typed);
     if (!name) return L("Give the category a name of 2 to 30 characters.");
     const lower = name.toLowerCase();
@@ -3417,17 +3430,16 @@
       state.categories.push(name);
       state.budget.envelopes[name] ??= 0;
     }
-    const sorted = new Set();
     let moved = 0;
     for (const t of state.transactions) {
       const key = isUnsorted(t) && merchantKey(t);
       if (!key || !keys.has(key)) continue;
       Object.assign(t, { category, catSource: "learned", isTransfer: false });
-      sorted.add(key);
+      // From the bank label: the name sent online has lost the numbers that tell "Auto 5" from "Autogrill".
+      learnRuleFromEdit(t.merchant, category);
       moved++;
     }
-    // Learned from the name alone: a rule holding this payment's amount would never match the next one.
-    for (const name of sorted) learnRuleFromEdit(name, category);
+    rememberRefusals(unticked, proposed, category);
     saveState();
     renderAll();
     showToast(L`${moved} transaction(s) moved to ${L(category)}.`);
@@ -3442,6 +3454,8 @@
     }
     state.rules = state.rules.filter((r) => r.category !== name);
     delete state.budget.envelopes[name];
+    state.refusals = state.refusals.filter((r) => r.category.toLowerCase() !== name.toLowerCase());
+    for (const [key, answer] of suggestedAnswers) if (answer.category.toLowerCase() === name.toLowerCase()) suggestedAnswers.delete(key);
     for (const limits of Object.values(state.budget.limitsByScope || {})) delete limits[name];
     state.advice = Situation.cleanAdvice(state.advice, allCategories());
     saveState();
@@ -3451,7 +3465,7 @@
   function bindCategorySuggestions() {
     const el = (id) => document.getElementById(id);
     const dialog = el("categoryReview"), ask = el("askCategories"), status = el("categoryStatus"), list = el("categoryGroups");
-    let merchants = [], ticked = new Set(), groups = [], request;
+    let merchants = [], ticked = new Set(), groups = [], request, run = 0, missed = "";
 
     const times = (count) => `${count} ${count === 1 ? L("transaction") : L("transactions")}`;
     function step(asking) {
@@ -3463,16 +3477,33 @@
         <div class="history-window" role="group" aria-label="${escapeHtml(g.existing ? L(g.name) : g.name)}">
           ${g.existing ? `<strong>${escapeHtml(L(g.name))}</strong>`
             : `<label class="field">${L("Category")}<input type="text" maxlength="30" data-category-name="${i}" value="${escapeHtml(g.name)}" /></label>`}
-          <span>${times(g.count)}</span>
-          <small class="sensitive">${g.merchants.map((m) => escapeHtml(m.name)).join(", ")}</small>
-          <button type="button" class="btn btn-sm btn-primary" data-accept-category="${i}">${L("Accept")}</button>
+          ${g.merchants.map((m, j) => `<label class="guide-check"><input type="checkbox" data-row="${i}:${j}"${m.ticked ? " checked" : ""}> <span><span class="sensitive">${escapeHtml(m.name)}</span> · ${times(m.count)} <small>${m.confirmed ? L("Confirmed on OpenStreetMap") : L("To check")}</small></span></label>`).join("")}
+          <button type="button" class="btn btn-sm btn-primary" data-accept-category="${i}"${g.merchants.some((m) => m.ticked) ? "" : " disabled"}>${L("Accept")}</button>
           <button type="button" class="btn btn-sm" data-refuse-category="${i}">${L("Refuse")}</button>
-        </div>`).join("");
+        </div>`).join("") + (groups.length ? `<p class="muted"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">${L("Map data © OpenStreetMap contributors")}</a></p>` : "");
     }
     // Focus stays in the dialog: on the block that took the place of the handled one.
     function focusBlock(index) {
-      const buttons = list.querySelectorAll("[data-accept-category]");
-      (buttons[Math.min(index, buttons.length - 1)] || el("closeCategories")).focus();
+      const accept = list.querySelectorAll("[data-accept-category]");
+      const at = Math.min(index, accept.length - 1);
+      const button = accept[at]?.disabled ? list.querySelectorAll("[data-refuse-category]")[at] : accept[at];
+      (button || el("closeCategories")).focus();
+    }
+    // One block per category over all requests, confirmed merchants first.
+    function groupAnswers(sent) {
+      const found = new Map();
+      for (const m of sent) {
+        const answer = suggestedAnswers.get(m.key);
+        if (!answer || isRefused(m.key, answer.category)) continue;
+        const lower = answer.category.toLowerCase();
+        const existing = allCategories().find((c) => c.toLowerCase() === lower);
+        const name = existing || Situation.cleanCategoryName(answer.category);
+        if (!name || name === "Other" || NOT_SPENDING.includes(name)) continue;
+        if (!found.has(lower)) found.set(lower, { existing: Boolean(existing), name, proposed: name, merchants: [] });
+        found.get(lower).merchants.push({ ...m, confirmed: answer.confirmed, ticked: true });
+      }
+      for (const g of found.values()) g.merchants.sort((a, b) => b.confirmed - a.confirmed);
+      return [...found.values()];
     }
 
     el("btnSuggestCategories").addEventListener("click", () => {
@@ -3492,43 +3523,70 @@
       else ticked.delete(index);
       ask.disabled = !ticked.size;
     });
-    dialog.addEventListener("close", () => request?.abort());
+    dialog.addEventListener("close", () => { run++; request?.abort(); });
     ask.addEventListener("click", async () => {
       const sent = merchants.filter((_, i) => ticked.has(i));
       if (!sent.length) return;
-      const current = request = new AbortController();
-      const timer = setTimeout(() => current.abort(), 20000);
+      const mine = ++run;
+      const pending = sent.filter((m) => !suggestedAnswers.has(m.key) || isRefused(m.key, suggestedAnswers.get(m.key).category));
+      let failed = 0, batches = 0;
       ask.disabled = true;
-      status.textContent = L("Asking for suggestions…");
-      try {
-        const response = await fetch("/api/suggest-categories", {
-          method: "POST", headers: { "Content-Type": "application/json" }, signal: current.signal,
-          body: JSON.stringify({ names: sent.map((m) => m.name), categories: state.categories, lang: LANG, consent: true })
-        });
-        if (!response.ok) throw new Error();
-        const data = await response.json();
-        if (current.signal.aborted || current !== request) return;
-        groups = data.groups.map(({ category, items }) => {
-          const found = items.map((i) => sent[i]).filter(Boolean);
-          const existing = allCategories().includes(category) && category !== "Other" && !NOT_SPENDING.includes(category);
-          return { existing, name: existing ? category : Situation.cleanCategoryName(category), merchants: found,
-            count: found.reduce((sum, m) => sum + m.count, 0) };
-        }).filter((g) => g.name && g.merchants.length);
-        status.textContent = groups.length ? "" : L("No new category found.");
-        step(false);
-        renderGroups();
-        focusBlock(0);
-      } catch {
-        if (current !== request) return;
-        status.textContent = L("No suggestion available right now. Nothing changed.");
-        ask.disabled = false;
-      } finally {
-        clearTimeout(timer);
+      // On a phone the progress would sit under the names, off screen.
+      el("categoryNamesStep").hidden = true;
+      el("closeCategories").focus();
+      for (let i = 0; i < pending.length; i += 5) {
+        const batch = pending.slice(i, i + 5);
+        status.textContent = L`Checked ${sent.length - pending.length + i} of ${sent.length} names…`;
+        // New names received so far go along, so that the same theme keeps one spelling.
+        const known = sent.map((m) => Situation.cleanCategoryName(suggestedAnswers.get(m.key)?.category))
+          .filter((name) => name && !CATEGORIES.includes(name));
+        const current = request = new AbortController();
+        const timer = setTimeout(() => current.abort(), 45000);
+        batches++;
+        try {
+          const response = await fetch("/api/suggest-categories", {
+            method: "POST", headers: { "Content-Type": "application/json" }, signal: current.signal,
+            body: JSON.stringify({
+              names: batch.map((m) => ({ name: m.name, not: state.refusals.filter((r) => r.key === m.key).slice(-10).map((r) => r.category) })),
+              categories: [...new Set([...state.categories, ...known])].slice(0, 20), lang: LANG, consent: true
+            })
+          });
+          if (!response.ok) throw new Error();
+          const { results } = await response.json();
+          if (mine !== run) return;
+          for (const { item, category, confirmed } of results) {
+            if (batch[item] && typeof category === "string") suggestedAnswers.set(batch[item].key, { category, confirmed: confirmed === true });
+          }
+        } catch {
+          if (mine !== run) return;
+          failed++;
+        } finally {
+          clearTimeout(timer);
+        }
       }
+      groups = groupAnswers(sent);
+      if (!groups.length && batches && failed === batches) {
+        status.textContent = L("No suggestion available right now. Nothing changed.");
+        step(true);
+        ask.disabled = false;
+        return;
+      }
+      const unknown = sent.length - groups.reduce((sum, g) => sum + g.merchants.length, 0);
+      missed = !unknown ? "" : unknown === 1 ? L("1 name without a suggestion. It stays in Other.") : L`${unknown} names without a suggestion. They stay in Other.`;
+      status.textContent = missed;
+      step(false);
+      renderGroups();
+      focusBlock(0);
     });
     list.addEventListener("input", (event) => {
       const index = event.target.dataset.categoryName;
       if (index !== undefined) groups[Number(index)].name = event.target.value;
+    });
+    list.addEventListener("change", (event) => {
+      if (event.target.dataset.row === undefined) return;
+      const [i, j] = event.target.dataset.row.split(":").map(Number);
+      groups[i].merchants[j].ticked = event.target.checked;
+      list.querySelector(`[data-accept-category="${i}"]`).disabled = !groups[i].merchants.some((m) => m.ticked);
     });
     list.addEventListener("click", (event) => {
       const button = event.target.closest("[data-accept-category],[data-refuse-category]");
@@ -3537,11 +3595,18 @@
       const index = Number(accepted ? button.dataset.acceptCategory : button.dataset.refuseCategory);
       const group = groups[index];
       if (!group) return;
-      const problem = accepted ? acceptCategory(group.name, new Set(group.merchants.map((m) => m.key))) : "";
+      const keys = (ticked) => group.merchants.filter((m) => m.ticked === ticked).map((m) => m.key);
+      let problem = "";
+      if (!accepted) {
+        rememberRefusals(group.merchants.map((m) => m.key), group.proposed);
+        saveState();
+      } else if (keys(true).length) {
+        problem = acceptCategory(group.name, new Set(keys(true)), group.proposed, keys(false));
+      } else return;
       status.textContent = problem;
       if (problem) return;
       groups.splice(index, 1);
-      if (!groups.length) status.textContent = L("All suggestions are handled.");
+      status.textContent = groups.length ? missed : L("All suggestions are handled.");
       renderGroups();
       focusBlock(index);
     });
@@ -3735,10 +3800,15 @@
     return Number.isFinite(+instant) && instant.toISOString().startsWith(date) ? date : null;
   }
 
+  // Keep in step with hasWords in src/categorizer.js.
+  const hasWords = (text, keyword) => new RegExp(`(?<![\\p{L}\\p{N}])${keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")}(?![\\p{L}\\p{N}])`, "u").test(text);
+
   function autoCategorize(merchant, amount) {
     const lower = String(merchant || "").toLowerCase();
+    const cleaned = nameToSend(merchant).toLowerCase();
     for (const r of state.rules) {
-      if (lower.includes(r.keyword.toLowerCase())) return r.category;
+      const keyword = r.keyword.toLowerCase();
+      if (r.learned ? [lower, cleaned].some((text) => hasWords(text, keyword)) : lower.includes(keyword)) return r.category;
     }
     return amount > 0 ? "Income" : "Other";
   }
@@ -3958,19 +4028,23 @@
   }
 
   function learnRuleFromEdit(merchant, category) {
-    const cleaned = cleanMerchantLocal(merchant).toLowerCase();
+    const cleaned = cleanMerchantLocal(dropNumbers(String(merchant || ""), true)).toLowerCase();
     // Pick up to first 2 meaningful words (min 3 chars) as a clean reusable keyword
     const tokens = cleaned.split(/\s+/).filter((w) => w.length >= 3);
     if (!tokens.length) return;
     // Taken as written, so the keyword is found again in the merchant even with short words in between.
-    const start = cleaned.indexOf(tokens[0]);
-    const last = tokens[1] ?? tokens[0];
-    const kw = cleaned.slice(start, cleaned.indexOf(last, tokens[1] ? start + tokens[0].length : start) + last.length);
+    // One such word alone is too broad: "shop" from "Shop & Go" would catch "Night Shop".
+    // A trailing country code goes: the label has a postcode before it, and the Worker drops the code.
+    let kw = cleaned.replace(/ be$/, "");
+    if (tokens[1]) {
+      const start = cleaned.indexOf(tokens[0]);
+      kw = cleaned.slice(start, cleaned.indexOf(tokens[1], start + tokens[0].length) + tokens[1].length);
+    }
     const existing = state.rules.find((r) => r.keyword.toLowerCase() === kw);
     if (existing) {
       existing.category = category;
     } else {
-      state.rules.unshift({ keyword: kw, category });
+      state.rules.unshift({ keyword: kw, category, learned: true });
     }
   }
 

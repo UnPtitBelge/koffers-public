@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { classifyLocal } from "../src/categorizer.js";
 
 const read = f => readFileSync(new URL("../public/" + f, import.meta.url), "utf8");
 const context = vm.createContext({ window: {} });
@@ -2047,33 +2048,50 @@ test("category names keep letters and lose anything that could become markup", (
 
 const unsorted = (id, merchant, more) => ({ id, date: "2026-11-02", merchant, amount: -20, category: "Other", ownership: "personal", ...more });
 
-// Activity with the suggestion dialog, answering with the given groups.
-async function suggest(groups, state = {}, respond) {
+// Activity with the suggestion dialog. `answers` gives the server's answer for each name it knows.
+async function suggest(answers, state = {}, respond) {
   const bodies = [];
   const a = page({ transactions: [unsorted("1", "Toutou Salon"), unsorted("2", "TOUTOU SALON"),
     unsorted("3", "Virement instantané Maison du Chien"), unsorted("4", "Moved away", { isTransfer: true })], ...state },
     async (url, init) => {
       if (url !== "/api/suggest-categories") return Response.json({ ok: true });
-      bodies.push(JSON.parse(init.body));
-      return respond ? respond() : Response.json({ groups });
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      const given = respond?.(body, bodies.length, init);
+      if (given) return given;
+      return Response.json({ results: body.names.flatMap(({ name }, item) => {
+        const [category, confirmed = false] = [answers[name] ?? []].flat();
+        return category ? [{ item, category, confirmed }] : [];
+      }) });
     });
   const dialog = a.elements.categoryReview;
   dialog.showModal = () => {};
-  a.fire("btnSuggestCategories", "click", {});
-  const press = (dataset, id = "categoryGroups") => a.elements[id].handlers.click({ target: { closest: () => ({ dataset }) } });
+  const open = () => a.fire("btnSuggestCategories", "click", {});
+  open();
+  const groups = a.elements.categoryGroups;
+  const accepts = new Map();
+  groups.querySelector = selector => accepts.get(selector) ?? accepts.set(selector, { disabled: false }).get(selector);
+  const press = dataset => groups.handlers.click({ target: { closest: () => ({ dataset }) } });
   const ask = () => a.elements.askCategories.handlers.click({});
   return Object.assign(a, {
-    bodies, ask, press,
+    bodies, ask, open,
     accept: (i = 0) => press({ acceptCategory: String(i) }), refuse: (i = 0) => press({ refuseCategory: String(i) }),
-    rename: (value, i = 0) => a.elements.categoryGroups.handlers.input({ target: { dataset: { categoryName: String(i) }, value } }),
+    tick: (row, checked) => groups.handlers.change({ target: { dataset: { row }, checked } }),
+    acceptButton: (i = 0) => groups.querySelector(`[data-accept-category="${i}"]`),
+    rename: (value, i = 0) => groups.handlers.input({ target: { dataset: { categoryName: String(i) }, value } }),
     status: () => a.elements.categoryStatus.textContent,
+    blocks: () => [...groups.innerHTML.matchAll(/role="group" aria-label="([^"]*)"/g)].map(m => m[1]),
     row: id => a.state.transactions.find(t => t.id === id)
   });
 }
 const spendTotals = a => plain([a.getCurrentMonthStats().spend, a.getCurrentMonthStats().discretionarySpend, a.getCurrentMonthStats().excluded]);
+const both = { "Toutou Salon": "Pets", "Maison du Chien": "Pets" };
+const unknownShops = (count, name = i => "Zz " + String.fromCharCode(97 + i).repeat(4)) =>
+  Array.from({ length: count }, (_, i) => unsorted(String(i), name(i)));
+const sentNames = body => body.names.map(n => n.name);
 
 test("only ticked merchant names and category names are sent, after the button", async () => {
-  const a = await suggest([]);
+  const a = await suggest({});
   assert.deepEqual(a.bodies, []);
   assert.match(a.elements.categoryNames.innerHTML, /Toutou Salon[\s\S]*2 transactions[\s\S]*Maison du Chien[\s\S]*1 transaction/);
   assert.doesNotMatch(a.elements.categoryNames.innerHTML, /Moved away|Virement/);
@@ -2083,23 +2101,32 @@ test("only ticked merchant names and category names are sent, after the button",
   assert.equal(a.elements.askCategories.disabled, true);
   tick("1", true);
   await a.ask();
-  assert.deepEqual(a.bodies, [{ names: ["Maison du Chien"], categories: [], lang: "en", consent: true }]);
-  assert.equal(a.status(), "No new category found.");
+  assert.deepEqual(a.bodies, [{ names: [{ name: "Maison du Chien", not: [] }], categories: [], lang: "en", consent: true }]);
+  assert.equal(a.status(), "1 name without a suggestion. It stays in Other.");
 });
 
 test("amounts written inside a merchant name are neither shown, sent nor learned", async () => {
   const labels = ["Toutou 12,50 EUR", "Toutou 1 234,56 €", "TOUTOU 45 euros 05/12/2026", "Toutou BE68 5390 0754 7034", "Virement Toutou 539-0075470-34"];
-  const a = await suggest([{ category: "Pets", items: [0] }], { transactions: labels.map((merchant, i) => unsorted(String(i), merchant)) });
+  const a = await suggest({ Toutou: "Pets" }, { transactions: labels.map((merchant, i) => unsorted(String(i), merchant)) });
   await a.ask();
-  assert.deepEqual(a.bodies[0].names, ["Toutou"]);
+  assert.deepEqual(sentNames(a.bodies[0]), ["Toutou"]);
   assert.match(a.elements.categoryNames.innerHTML, /Toutou<\/span> · 5 transactions/);
   a.accept();
   assert.ok(a.state.transactions.every(t => t.category === "Pets"));
   assert.deepEqual(plain(a.state.rules.filter(r => r.category === "Pets").map(r => r.keyword)), ["toutou"]);
 });
 
+test("confirmed rows come first, each with its mark, under the map credit", async () => {
+  const a = await suggest({ "Toutou Salon": "Pets", "Maison du Chien": ["pets", true] });
+  await a.ask();
+  const html = a.elements.categoryGroups.innerHTML;
+  assert.deepEqual(a.blocks(), ["Pets"]);
+  assert.match(html, /Maison du Chien[\s\S]*1 transaction <small>Confirmed on OpenStreetMap[\s\S]*Toutou Salon[\s\S]*2 transactions <small>To check/);
+  assert.match(html, /href="https:\/\/www\.openstreetmap\.org\/copyright"[^>]*>Map data © OpenStreetMap contributors/);
+});
+
 test("nothing changes before Accept, which keeps the totals and teaches one rule per merchant", async () => {
-  const a = await suggest([{ category: "Pets", items: [0, 1] }]);
+  const a = await suggest(both);
   await a.ask();
   assert.deepEqual(plain(a.state.categories), []);
   assert.equal(a.row("1").category, "Other");
@@ -2129,9 +2156,91 @@ test("nothing changes before Accept, which keeps the totals and teaches one rule
   assert.deepEqual([b.state.transactions.find(t => t.id === "1").category, b.state.transactions.find(t => t.id === "1").catSource], ["Other", "fallback"]);
 });
 
+test("one wrong merchant of five is unticked, stays in Other and is asked again with the refusal", async () => {
+  const names = ["Zz aaaa", "Zz bbbb", "Zz cccc", "Zz dddd", "Zz eeee"];
+  const a = await suggest(Object.fromEntries(names.map(n => [n, "Pets"])), { transactions: unknownShops(5) });
+  await a.ask();
+  const before = spendTotals(a);
+  a.tick("0:4", false);
+  assert.equal(a.acceptButton().disabled, false);
+  a.accept();
+  assert.deepEqual(plain(a.state.transactions.map(t => t.category)), ["Pets", "Pets", "Pets", "Pets", "Other"]);
+  assert.equal(a.state.rules.filter(r => r.category === "Pets").length, 4);
+  assert.equal(a.state.rules.some(r => r.keyword === "zz eeee"), false);
+  assert.deepEqual(spendTotals(a), before);
+  assert.deepEqual(plain(a.state.refusals), [{ key: "zz eeee", category: "Pets" }]);
+  a.open();
+  await a.ask();
+  assert.deepEqual(a.bodies.at(-1).names, [{ name: "Zz eeee", not: ["Pets"] }]);
+  assert.equal(a.bodies.length, 2);
+});
+
+test("nothing can be accepted with every row unticked", async () => {
+  const a = await suggest(both);
+  await a.ask();
+  a.tick("0:0", false);
+  a.tick("0:1", false);
+  assert.equal(a.acceptButton().disabled, true);
+  a.accept();
+  assert.deepEqual([plain(a.state.categories), a.row("1").category, plain(a.state.refusals)], [[], "Other", []]);
+});
+
+test("answers are kept: a name is only sent again after its answer was refused", async () => {
+  const a = await suggest(both);
+  await a.ask();
+  a.open();
+  await a.ask();
+  assert.equal(a.bodies.length, 1);
+  assert.deepEqual(a.blocks(), ["Pets"]);
+  a.refuse();
+  assert.deepEqual(plain(a.state.refusals.map(r => [r.key, r.category])), [["toutou salon", "Pets"], ["maison du chien", "Pets"]]);
+  a.open();
+  await a.ask();
+  assert.deepEqual(a.bodies[1].names.map(n => n.not), [["Pets"], ["Pets"]]);
+});
+
+test("names go five at a time, and the same new category from two requests makes one block", async () => {
+  const transactions = unknownShops(7);
+  const answers = Object.fromEntries(transactions.map((t, i) => [t.merchant, i === 6 ? "pets" : "Pets"]));
+  const progress = [];
+  const a = await suggest(answers, { transactions }, () => { progress.push(a.status()); });
+  await a.ask();
+  assert.deepEqual(a.bodies.map(b => [b.names.length, plain(b.categories)]), [[5, []], [2, ["Pets"]]]);
+  assert.deepEqual(progress, ["Checked 0 of 7 names…", "Checked 5 of 7 names…"]);
+  assert.deepEqual(a.blocks(), ["Pets"]);
+  assert.equal(a.status(), "");
+});
+
+test("one failed request keeps the other answers", async () => {
+  const transactions = unknownShops(11);
+  const a = await suggest(Object.fromEntries(transactions.map(t => [t.merchant, "Pets"])), { transactions },
+    (body, count) => count === 2 ? new Response(null, { status: 503 }) : null);
+  await a.ask();
+  assert.equal(a.bodies.length, 3);
+  assert.equal(a.elements.categoryGroups.innerHTML.match(/data-row=/g).length, 6);
+  assert.equal(a.status(), "5 names without a suggestion. They stay in Other.");
+});
+
+test("closing half way sends nothing more and changes nothing", async () => {
+  let release, signal;
+  const a = await suggest({}, { transactions: unknownShops(11) }, (body, count, init) => {
+    signal = init.signal;
+    return new Promise(resolve => { release = () => resolve(Response.json({ results: [{ item: 0, category: "Pets", confirmed: true }] })); });
+  });
+  const before = a.saved();
+  const asking = a.ask();
+  a.elements.categoryReview.handlers.close();
+  assert.equal(signal.aborted, true);
+  release();
+  await asking;
+  assert.equal(a.bodies.length, 1);
+  assert.equal(a.elements.categoryGroups.innerHTML ?? "", "");
+  assert.equal(a.saved(), before);
+});
+
 test("a proposal can be renamed, matched to a translated name, refused or blocked", async () => {
-  const groups = [{ category: "Pets", items: [0] }, { category: "Dons", items: [1] }];
-  const renamed = await suggest(groups);
+  const answers = { "Toutou Salon": "Pets", "Maison du Chien": "Dons" };
+  const renamed = await suggest(answers);
   await renamed.ask();
   renamed.rename("  Animals ");
   renamed.accept();
@@ -2140,7 +2249,15 @@ test("a proposal can be renamed, matched to a translated name, refused or blocke
   assert.deepEqual([renamed.row("1").category, renamed.row("3").category], ["Animals", "Other"]);
   assert.equal(renamed.status(), "All suggestions are handled.");
 
-  const a = await suggest(groups);
+  // Unticked after a rename: neither name is proposed to that merchant again.
+  const partly = await suggest(both);
+  await partly.ask();
+  partly.tick("0:1", false);
+  partly.rename("Animals");
+  partly.accept();
+  assert.deepEqual(plain(partly.state.refusals), [{ key: "maison du chien", category: "Pets" }, { key: "maison du chien", category: "Animals" }]);
+
+  const a = await suggest(answers);
   await a.ask();
   for (const [typed, message] of [["<>", /2 to 30/], ["income", /cannot be used/], ["Other", /cannot be used/]]) {
     a.rename(typed);
@@ -2152,7 +2269,7 @@ test("a proposal can be renamed, matched to a translated name, refused or blocke
   a.accept();
   assert.deepEqual([a.row("1").category, plain(a.state.categories)], ["Healthcare", []]);
 
-  const full = await suggest(groups, { categories: Array.from({ length: 20 }, (_, i) => "Cat " + i) });
+  const full = await suggest(answers, { categories: Array.from({ length: 20 }, (_, i) => "Cat " + i) });
   await full.ask();
   full.accept();
   assert.match(full.status(), /20 categories/);
@@ -2175,7 +2292,7 @@ test("a name already existing in French is used instead of a copy", async () => 
 });
 
 test("a malicious name from the AI never reaches the page as markup", async () => {
-  const a = await suggest([{ category: "<img src=x onerror=alert(1)>", items: [0] }]);
+  const a = await suggest({ "Toutou Salon": "<img src=x onerror=alert(1)>" });
   await a.ask();
   assert.doesNotMatch(a.elements.categoryGroups.innerHTML, /<img/);
   a.rename('<img src=x onerror=alert(1)>');
@@ -2186,11 +2303,101 @@ test("a malicious name from the AI never reaches the page as markup", async () =
   assert.doesNotMatch(a.elements.ownCategoryList.innerHTML + a.elements.rulesBody.innerHTML, /<img/);
 });
 
-test("a failed request says that nothing changed", async () => {
-  const a = await suggest([], {}, () => new Response(null, { status: 503 }));
-  await a.ask();
+test("when every request fails it says that nothing changed", async () => {
+  const a = await suggest({}, {}, () => new Response(null, { status: 503 }));
+  let focused = 0;
+  a.elements.closeCategories.focus = () => { focused++; };
+  const asking = a.ask();
+  assert.deepEqual([a.elements.categoryNamesStep.hidden, focused, a.status()], [true, 1, "Checked 0 of 2 names…"]);
+  await asking;
+  assert.equal(a.elements.categoryNamesStep.hidden, false);
   assert.equal(a.status(), "No suggestion available right now. Nothing changed.");
   assert.equal(a.elements.askCategories.disabled, false);
+});
+
+const learned = a => plain(a.state.rules.filter(r => r.learned));
+
+// Imports labels and returns the category each one gets from the rules.
+const imported = (a, labels) => {
+  a.commitCsv(a.prepareCsv("Date,Merchant,Amount\n" + labels.map((label, i) => `0${i + 1}/11/2026,${label},-7`).join("\n")));
+  return Object.fromEntries(a.state.transactions.filter(t => labels.includes(t.merchant)).map(t => [t.merchant, t.category]));
+};
+
+test("accepting a name with a number learns it with the number, as whole words", async () => {
+  const a = await suggest({ Auto: "Transportation" }, { transactions: [unsorted("1", "Auto 5")] });
+  await a.ask();
+  assert.deepEqual(sentNames(a.bodies[0]), ["Auto"]);
+  a.accept();
+  assert.deepEqual(learned(a), [{ keyword: "auto 5", category: "Transportation", learned: true }]);
+  const others = ["Autogrill Wavre", "Auto 55", "Autoveiligheid", "Carauto 5"];
+  const got = imported(a, ["AUTO 5 IXELLES 12/12", ...others]);
+  assert.equal(got["AUTO 5 IXELLES 12/12"], "Transportation");
+  assert.deepEqual(others.map(label => got[label]), others.map(() => "Other"));
+  const rules = plain(a.state.rules);
+  assert.equal(classifyLocal({ merchant: "AUTO 5 IXELLES 12/12", amount: -7, userRules: rules }).matchedKeyword, "auto 5");
+  for (const merchant of others) assert.notEqual(classifyLocal({ merchant, amount: -7, userRules: rules })?.source, "user_rule", merchant);
+});
+
+test("a manual change learns the number too, also when a date follows it", () => {
+  for (const label of ["Auto 5", "Auto 5 12/12/2026"]) {
+    const a = page({ transactions: [unsorted("1", label)] });
+    a.fire("txLedgerBody", "change", {}, { closest: () => ({ dataset: { txCat: "1" }, value: "Transportation" }) });
+    assert.deepEqual(learned(a), [{ keyword: "auto 5", category: "Transportation", learned: true }], label);
+  }
+});
+
+test("amounts and dates stay out of a learned rule, which matches whole words", async () => {
+  const a = await suggest({ Toutou: "Pets" }, { transactions: [unsorted("1", "Toutou 12,50 EUR"), unsorted("2", "Toutou 45 euros 05/12/2026")] });
+  await a.ask();
+  a.accept();
+  assert.deepEqual(learned(a), [{ keyword: "toutou", category: "Pets", learned: true }]);
+  const got = imported(a, ["Toutou 99.00 EUR", "Toutou Salon", "Toutoune"]);
+  assert.deepEqual([got["Toutou 99.00 EUR"], got["Toutou Salon"], got.Toutoune], ["Pets", "Pets", "Other"]);
+  const rules = plain(a.state.rules);
+  assert.equal(classifyLocal({ merchant: "Toutoune", amount: -7, userRules: rules }), null);
+  assert.equal(app(a.saved()).state.rules.find(r => r.keyword === "toutou").learned, true);
+});
+
+test("a name with one long word is learned whole", () => {
+  const a = page({ transactions: [unsorted("1", "Shop & Go")] });
+  a.fire("txLedgerBody", "change", {}, { closest: () => ({ dataset: { txCat: "1" }, value: "Transportation" }) });
+  assert.deepEqual(learned(a), [{ keyword: "shop & go", category: "Transportation", learned: true }]);
+  const got = imported(a, ["SHOP & GO 7.20 EUR 03/02/2027", "Night Shop"]);
+  assert.deepEqual([got["SHOP & GO 7.20 EUR 03/02/2027"], got["Night Shop"]], ["Transportation", "Other"]);
+  const rules = plain(a.state.rules);
+  assert.equal(classifyLocal({ merchant: "SHOP & GO 7,20 EUR 03/02/2027", amount: -7, userRules: rules }).matchedKeyword, "shop & go");
+  assert.notEqual(classifyLocal({ merchant: "Night Shop", amount: -7, userRules: rules })?.source, "user_rule");
+});
+
+test("a learned name leaves out the trailing country code", () => {
+  const label = "BCMC * ZYXWV 1040 BE";
+  const a = page({ transactions: [unsorted("1", label)] });
+  a.fire("txLedgerBody", "change", {}, { closest: () => ({ dataset: { txCat: "1" }, value: "Transportation" }) });
+  assert.deepEqual(learned(a), [{ keyword: "zyxwv", category: "Transportation", learned: true }]);
+  const later = [label, "ZYXWV 99.00 EUR 14/01", "Achat Zyxwv 03/02/2027"];
+  const got = imported(a, later);
+  assert.deepEqual(later.map(l => got[l]), later.map(() => "Transportation"));
+  const rules = plain(a.state.rules);
+  for (const merchant of later) assert.equal(classifyLocal({ merchant, amount: -7, userRules: rules }).matchedKeyword, "zyxwv", merchant);
+});
+
+test("a rule typed by the user still matches inside a longer word", () => {
+  const a = page({ transactions: [], rules: [{ keyword: "bakkerij", category: "Groceries" }] });
+  assert.equal(imported(a, ["Dorpsbakkerij"]).Dorpsbakkerij, "Groceries");
+  assert.equal(classifyLocal({ merchant: "Dorpsbakkerij", amount: -7, userRules: plain(a.state.rules) }).source, "user_rule");
+});
+
+test("refusals survive a reload, malformed ones are dropped and removing the category removes them", () => {
+  const good = { key: "toutou", category: "Pets" };
+  const a = page({ categories: ["Pets"], refusals: [good, { ...good }, null, "x", { key: "", category: "Pets" }, { key: "k".repeat(81), category: "Pets" },
+    { key: "a", category: "x" }, { key: "a", category: "c".repeat(31) }, { key: 1, category: "Pets" }, { key: "b", category: "Groceries", extra: 1 }] });
+  assert.deepEqual(plain(a.state.refusals), [good, { key: "b", category: "Groceries" }]);
+  a.saveState();
+  assert.deepEqual(plain(app(a.saved()).state.refusals), [good, { key: "b", category: "Groceries" }]);
+  const many = S.cleanRefusals(Array.from({ length: 205 }, (_, i) => ({ key: "m" + i, category: "Pets" })));
+  assert.deepEqual([many.length, many[0].key, many.at(-1).key], [200, "m5", "m204"]);
+  a.elements.ownCategoryList.handlers.click({ target: { closest: () => ({ dataset: { delCategory: "Pets" } }) } });
+  assert.deepEqual(plain(a.state.refusals), [{ key: "b", category: "Groceries" }]);
 });
 
 test("a vault holding only own categories is not empty", () => {

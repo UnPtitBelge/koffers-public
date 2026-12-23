@@ -114,6 +114,20 @@ window.KoffersSituation = (function () {
       .slice(0, MAX_CATEGORIES);
   }
 
+  // Categories the user refused for a merchant, the latest 200.
+  function cleanRefusals(raw) {
+    const latest = new Map();
+    for (const r of list(raw)) {
+      const key = r?.key, category = r?.category;
+      if (typeof key !== "string" || typeof category !== "string" || !key || key.length > 80 ||
+          category.length < 2 || category.length > 30) continue;
+      const id = JSON.stringify([key, category.toLowerCase()]);
+      latest.delete(id);
+      latest.set(id, { key, category });
+    }
+    return [...latest.values()].slice(-200);
+  }
+
   function cleanAdviceEntry(raw, categories) {
     if (!raw || typeof raw.id !== "string" || !raw.id || !isDate(raw.date) || !Number.isInteger(raw.version) || raw.version < 1 ||
         !SCOPES.includes(raw.scope) || !["accepted", "refused"].includes(raw.decision)) return null;
@@ -636,5 +650,5 @@ window.KoffersSituation = (function () {
   // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
   const asksOpening = budget => !list(budget.shifts).length;
 
-  return { MAX_CATEGORIES, cleanCategoryName, cleanCategories, ADVICE_VERSION, cleanAdvice, adviceHides, lastAnswer, suggestLimit, checkPredictions, householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, monthlySummary, netWorthByMonth, unusualPurchases, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  return { MAX_CATEGORIES, cleanCategoryName, cleanCategories, cleanRefusals, ADVICE_VERSION, cleanAdvice, adviceHides, lastAnswer, suggestLimit, checkPredictions, householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, monthlySummary, netWorthByMonth, unusualPurchases, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();
