@@ -69,6 +69,12 @@ This mode is for a small private beta. Use a Worker, a KV namespace and an Acces
 
 Removing a member closes access and keeps the encrypted vault. Hosted mode requires a passphrase before the first upload and refuses readable vaults. Bank connections, online merchant lookup and Workers AI are off.
 
+## Presentation site
+
+`npm run deploy:site` publishes the pages of `site/` as a separate Worker named `koffers-site`. It holds static files only: no secret, binding or vault. The demo at `/demo` is the app itself with invented people. It answers every server request in the page, so nothing leaves the browser, and it starts again from the same data at each load.
+
+Use `npm run site` to view it locally. After a visible change in the app, take the screens in `site/img` again from the demo.
+
 ## Storage and recovery
 
 - The browser stores a local copy. The first production vault request for a user imports any previous KV snapshot into that user's SQLite Durable Object. New writes go to SQLite. KV still stores banking sessions and may retain the legacy snapshot until a confirmed reset. Rolling back to a KV-only release can expose stale balances.

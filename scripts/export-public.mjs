@@ -15,8 +15,10 @@ const files = [
   "public/fonts/jetbrains-mono-latin-wght-normal.woff2", "public/fonts/jetbrains-mono-latin-ext-wght-normal.woff2",
   "public/fonts/plus-jakarta-sans-latin-wght-normal.woff2", "public/fonts/plus-jakarta-sans-latin-ext-wght-normal.woff2",
   "src/budgetFocus.js", "src/categorizer.js", "src/categorySuggestions.js", "src/enableBanking.js", "src/index.js", "src/security.js", "src/vault.js",
-  "test/app.test.js", "test/vault.test.js", "test/config.test.js", "test/privacy.test.js", "test/language.test.js", "test/backup.test.js", "test/encrypted-vault.test.js", "test/security.test.js", "test/banking.test.js", "test/account.test.js", "test/hosted.test.js", "test/situation.test.js",
-  "scripts/configure.mjs", "scripts/members.mjs", "scripts/export-public.mjs"
+  "test/app.test.js", "test/vault.test.js", "test/config.test.js", "test/privacy.test.js", "test/language.test.js", "test/backup.test.js", "test/encrypted-vault.test.js", "test/security.test.js", "test/banking.test.js", "test/account.test.js", "test/hosted.test.js", "test/situation.test.js", "test/site.test.js",
+  "scripts/configure.mjs", "scripts/members.mjs", "scripts/export-public.mjs", "scripts/build-site.mjs",
+  "site/index.html", "site/404.html", "site/site.css", "site/demo.css", "site/demo.js", "site/wrangler.jsonc",
+  "site/img/lina.webp", "site/img/nadia.webp", "site/img/claire.webp", "site/img/sami.webp", "site/img/activity.webp", "site/img/activity-wide.webp"
 ];
 const destination = resolve(process.argv[2] || "../koffers-public");
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });

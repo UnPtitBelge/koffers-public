@@ -1,0 +1,143 @@
+/* Colours and typeface of the app (public/styles.css); the hills come from public/valley.svg. */
+@font-face {
+  font-family: "Plus Jakarta Sans"; font-weight: 200 800; font-display: swap;
+  src: url("/fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2");
+}
+:root {
+  --ink: #182f29; --muted: #48594f; --sky: #dfebe4; --light: #fffefa;
+  --forest: #184b40; --ground: #103b35; --sun: #f3b277; --glow: #f7b478;
+  --edge: max(clamp(20px, 5vw, 56px), (100vw - 1328px) / 2);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--light); color: var(--ink); font: 400 17px/1.6 "Plus Jakarta Sans", system-ui, sans-serif; }
+h1, h2, h3, p, dl, dd, ol, ul, figure, fieldset { margin: 0; padding: 0; }
+fieldset { border: 0; min-width: 0; }
+img, picture { display: block; max-width: 100%; height: auto; }
+h1, h2 { font-weight: 800; letter-spacing: -.035em; line-height: 1.05; text-wrap: balance; }
+h1 { font-size: clamp(2.6rem, 6vw, 5.2rem); max-width: 20ch; }
+h2 { font-size: clamp(2rem, 4.2vw, 3.2rem); max-width: 18ch; }
+h3 { font-size: 1.25rem; font-weight: 700; letter-spacing: -.015em; line-height: 1.3; }
+a { color: inherit; text-underline-offset: 4px; }
+:focus-visible { outline: 3px solid var(--forest); outline-offset: 3px; border-radius: 6px; }
+.wrap { padding: 0 var(--edge); }
+.lead { max-width: 54ch; margin-top: 16px; font-size: 1.12rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: absolute; left: 12px; top: -80px; z-index: 5; padding: 12px 18px; background: var(--light); }
+.skip:focus { top: 12px; }
+
+.button {
+  display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border-radius: 24px;
+  background: var(--forest); color: var(--light); font-weight: 700; text-decoration: none; white-space: nowrap;
+}
+.button:hover { background: var(--ground); }
+.button.light { background: var(--glow); color: var(--ground); }
+.button.light:hover { background: #ffc894; }
+.link { display: inline-flex; align-items: center; min-height: 48px; font-weight: 700; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; margin-top: 28px; }
+
+.top {
+  position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 28px;
+  padding: 10px var(--edge); background: var(--sky);
+}
+.brand { display: flex; align-items: center; gap: 12px; margin-right: auto; min-height: 44px; font: 500 1.6rem/1 Georgia, "Times New Roman", serif; letter-spacing: -.035em; text-decoration: none; }
+.top nav { display: none; gap: 26px; }
+.top nav a { display: flex; align-items: center; min-height: 44px; font-size: .95rem; font-weight: 600; text-decoration: none; }
+.top nav a:hover { text-decoration: underline; }
+.top .button { min-height: 44px; padding: 0 18px; font-size: .95rem; }
+
+/* The month as a landscape: its ridge is Lina's balance, day by day. */
+.hero { display: flex; flex-direction: column; min-height: min(calc(100svh - 64px), 900px); overflow: hidden; background: linear-gradient(var(--sky), #fff1d2 82%); }
+.hero-copy { padding: clamp(28px, 6vh, 72px) var(--edge) 32px; }
+.hero-copy p { max-width: 50ch; font-size: 1.12rem; }
+.hero-copy h1 + p { margin-top: 20px; }
+.month { margin-top: auto; }
+.land { position: relative; height: clamp(290px, 42vh, 420px); }
+.land > svg:first-of-type { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sun { position: absolute; right: 2%; bottom: 66%; width: clamp(84px, 11vw, 150px); aspect-ratio: 1; border-radius: 50%; background: var(--sun); animation: rise 1.6s cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes rise { from { transform: translateY(130%); } }
+.house { position: absolute; left: 27%; bottom: 28.5%; width: clamp(38px, 5vw, 66px); transform: translateX(-50%); }
+.birds { position: absolute; right: 24%; bottom: 104%; width: clamp(48px, 7vw, 90px); }
+.land ul { list-style: none; }
+.land li { position: absolute; font-size: .95rem; line-height: 1.3; }
+.land li span, .land li b { display: block; }
+.land .in { padding-left: 10px; border-left: 2px solid var(--forest); }
+.land .out { color: #fbf4df; }
+.parents { left: 7.9%; bottom: 74.5%; height: 80px; }
+.kot { left: 24.8%; bottom: 13%; }
+.job { left: 35.3%; bottom: 73%; height: 80px; }
+.daily { left: 55%; bottom: 34%; }
+.now { left: 64.7%; bottom: 65%; padding: 10px 16px; white-space: nowrap; border-radius: 14px; background: var(--light); transform: translateX(-50%); }
+.now::after { content: ""; position: absolute; left: 50%; top: 100%; height: 12px; border-left: 2px solid var(--light); }
+.now b { font-size: 1.35rem; letter-spacing: -.03em; }
+.land .next { right: 1.8%; left: auto; bottom: 78%; height: 150px; padding: 0 10px 0 0; border-left: 0; border-right: 2px solid var(--forest); text-align: right; font-weight: 700; }
+figcaption { padding: 0 var(--edge) 8px; background: var(--ground); color: #cfe0d4; font-size: .9rem; }
+
+.people { padding: clamp(56px, 9vw, 120px) 0; background: var(--ground); color: #fbf4df; }
+.people :focus-visible, .access :focus-visible, footer :focus-visible { outline-color: var(--glow); }
+.cast { display: grid; gap: 28px; margin-top: 36px; }
+.cast fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cast label { display: flex; align-items: center; min-height: 64px; padding: 10px 16px; border-radius: 16px; cursor: pointer; font-size: .92rem; line-height: 1.3; }
+.cast label b { display: block; font-size: 1.15rem; }
+.cast input { position: absolute; opacity: 0; }
+.cast label:hover { background: #184b40; }
+.cast label:has(:checked) { background: var(--glow); color: var(--ground); }
+.cast label:has(:focus-visible) { outline: 3px solid var(--light); outline-offset: 2px; }
+.person { display: grid; gap: 24px; }
+.person p { margin: 10px 0 6px; max-width: 42ch; }
+.person .link { color: var(--glow); }
+.person img { width: 100%; max-width: 390px; margin: 0 auto; border-radius: 28px; }
+/* Without :has(), every person stays visible. */
+@supports selector(:has(*)) {
+  .person { display: none; }
+  .cast:has(#p-lina:checked) .lina, .cast:has(#p-nadia:checked) .nadia,
+  .cast:has(#p-claire:checked) .claire, .cast:has(#p-sami:checked) .sami { display: grid; }
+}
+
+.start { padding: clamp(56px, 9vw, 120px) 0; overflow: hidden; }
+.start .wrap { display: grid; gap: 40px; }
+.start ol { display: grid; gap: 28px; margin-top: 36px; list-style: none; counter-reset: step; }
+.start li { display: grid; grid-template-columns: 40px 1fr; column-gap: 12px; counter-increment: step; }
+.start li::before { content: counter(step); grid-row: span 2; font-size: 2.2rem; font-weight: 800; line-height: 1; color: var(--forest); }
+.start li p { max-width: 44ch; color: var(--muted); }
+.start picture img { width: 100%; border: 1px solid #d5dccf; border-radius: 22px; }
+
+.data { padding: clamp(56px, 9vw, 120px) 0; background: var(--sky); }
+.data dl { display: grid; gap: 28px 56px; margin: 40px 0 24px; }
+.data dt { font-size: 1.15rem; font-weight: 700; }
+.data dd { max-width: 52ch; margin-top: 6px; }
+
+.access { padding: clamp(56px, 9vw, 110px) 0; background: var(--forest); color: #fbf4df; }
+.access .note { margin-top: 28px; max-width: 60ch; }
+footer { padding: 36px 0 48px; background: var(--ground); color: #cfe0d4; font-size: .92rem; }
+footer .wrap { display: grid; gap: 14px; }
+footer p { max-width: 82ch; }
+.missing { min-height: 70vh; padding: 18vh var(--edge); background: var(--sky); }
+.missing p { margin-top: 28px; }
+
+@media (min-width: 980px) {
+  .top nav { display: flex; }
+  .cast { grid-template-columns: 300px 1fr; gap: 64px; }
+  .cast fieldset { grid-template-columns: 1fr; align-content: start; }
+  .person { grid-template-columns: 1fr 360px; gap: 48px; }
+  .person h3 { font-size: 1.9rem; letter-spacing: -.03em; line-height: 1.15; }
+  .start .wrap { grid-template-columns: 420px 1fr; gap: 72px; align-items: center; }
+  /* The wide screen runs off the page: it is a glimpse, not something to read. */
+  .start picture img { width: 900px; max-width: none; }
+  .data dl { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 640px) {
+  .land li { font-size: .82rem; }
+  .parents { height: 64px; }
+  .kot { left: 18%; bottom: 12%; }
+  .job { height: 112px; }
+  .daily { left: 46%; bottom: 20%; max-width: 130px; }
+  .now { left: 66%; padding: 8px 12px; }
+  .now b { font-size: 1.05rem; }
+  .land .next { height: 128px; max-width: 92px; }
+  .birds { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .sun { animation: none; }
+}

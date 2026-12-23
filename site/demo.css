@@ -1,0 +1,11 @@
+.demo-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px;
+  padding: 8px 16px; background: #103b35; color: #fffefa; font-size: 13px;
+}
+.demo-bar p { margin: 0; flex: 1 1 320px; }
+.demo-bar label { display: flex; align-items: center; gap: 8px; }
+.demo-bar select { min-height: 44px; padding: 0 10px; border: 1px solid #8eb8aa; border-radius: 10px; background: #fffefa; color: #182f29; font: inherit; font-size: 16px; }
+.demo-bar a { display: inline-flex; align-items: center; min-height: 44px; color: #f7b478; font-weight: 700; }
+.demo-bar :focus-visible { outline: 3px solid #f7b478; outline-offset: 2px; }
+/* Both lead to the sign-in service of a real instance. */
+#btnSignOut, #btnErase { display: none !important; }
