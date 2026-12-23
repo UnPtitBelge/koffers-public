@@ -18,7 +18,7 @@ The dashboard should answer three questions. What can I spend, what changed, and
 - [x] Log one entry per shift with its duration, employer and pay. Show the balance copied from Student@work first, and the user's own count next to it. Estimated pay never changes the income plan.
 - [x] Order Overview from the person's situation, students first. Other profiles and shared views keep their order.
 - [x] Follow the yearly thresholds of students who are also self-employed. Budget estimates this year's income from received payments minus entered professional costs, projects it with planned income, and Overview warns near or past a threshold. Only 2026 amounts are known and contributions are not computed.
-- [ ] Identify seasonal lean months from confirmed statements and let the user set separate assumptions per source.
+- [x] Point out possible seasonal lean months from the months the user ticks as complete, at least six of the last 24, and let the user keep a separate share of each variable source in the lean-month test.
 
 ## 2. Adaptive limits
 
@@ -37,7 +37,9 @@ A possible monthly charge requires exactly one debit per month for the last thre
 
 ### Lean-month scenario
 
-In **Budget → Edit profile**, tick each variable source. The checkboxes persist with the profile. **Personal → Budget → Spending limits → Test a lean month** uses a temporary slider from 0% to 100% in five-point increments. At 100% the full income plan is counted. Only marked sources scale down. Hourly projections assume an unchanged rate. No actual income transactions are added to the plan.
+In **Budget → Edit profile**, tick each variable source. The checkboxes persist with the profile. **Personal → Budget → Spending limits → Test a lean month** has one slider per variable source, from 0% to 100% in five-point increments. The share is saved with the budget and starts at 100%. Only marked sources scale down. Hourly projections assume an unchanged rate. No actual income transactions are added to the plan.
+
+In **Spending history → Complete months**, tick the closed months whose statements are all imported. With at least six, a calendar month is a possible lean month when its average income over those months is at most 70% of their median income. Income is every positive personal payment that is not excluded. Two years of data at most means each month is seen once or twice, so this is a hint, not a forecast.
 
 Subtract the higher of planned and recorded essentials, planned reserve and investment contributions, then all recorded flexible spending. Existing positive caps set upper bounds. Uncapped categories use a historical benchmark when available. Divide remaining funds in proportion to unused room with cumulative cent rounding. Never allocate more than the remaining room. Existing overspent caps stay unchanged. Categories without a cap or benchmark remain open, so future spending there can still exceed the plan.
 

@@ -917,5 +917,15 @@ window.KOFFERS_FR = {
   "Professional costs this year (€)": "Frais professionnels de cette année (€)",
   "This applies only if your social insurance fund granted you the student self-employed status.": "Ceci ne s’applique que si ta caisse d’assurances sociales t’a accordé le statut d’étudiant-indépendant.",
   "Amounts received may include VAT, which is not income. Your planned self-employment income counts for the coming months.": "Les montants reçus peuvent inclure la TVA, qui n’est pas un revenu. Tes revenus d’indépendant prévus comptent pour les prochains mois.",
-  "Read the INASTI page": "Lire la page de l’INASTI"
+  "Read the INASTI page": "Lire la page de l’INASTI",
+  "Complete months": "Mois complets",
+  "Tick a month when all its statements are imported. Koffers uses only these months to spot lean ones.": "Coche un mois quand tous ses relevés sont importés. Koffers n’utilise que ces mois pour repérer les mois creux.",
+  "No closed month with transactions yet.": "Aucun mois terminé avec des opérations pour l’instant.",
+  "Confirm at least 6 complete months to spot lean ones ({0} so far).": "Confirme au moins 6 mois complets pour repérer les mois creux ({0} pour l’instant).",
+  "No possible lean month in your complete months.": "Aucun mois creux possible dans tes mois complets.",
+  "Possible lean months": "Mois creux possibles",
+  "{0} on average": "{0} en moyenne",
+  "{0}% below usual": "{0} % sous ton revenu habituel",
+  "seen once, in {0}": "vu une fois, en {0}",
+  "seen in {0} and {1}": "vu en {0} et {1}"
 };

@@ -10,11 +10,15 @@ const S = context.window.KoffersSituation;
 const plain = value => JSON.parse(JSON.stringify(value));
 
 // The real app closure, with browser storage stubbed.
-function app(saved = null, fetch = async () => ({ ok: false }), now = null) {
+function app(saved = null, fetch = async () => ({ ok: false }), now = null, elements = null) {
+  let start;
   const context = vm.createContext({
-    crypto, fetch,
-    document: { getElementById: () => null, addEventListener() {} },
-    window: { addEventListener() {}, confirm: () => true },
+    crypto, fetch, URLSearchParams, Option: class {},
+    document: {
+      getElementById: id => elements && elements[id], querySelectorAll: () => [], querySelector: () => ({}),
+      addEventListener(name, fn) { if (name === "DOMContentLoaded") start = fn; }
+    },
+    window: { addEventListener() {}, confirm: () => true, scrollTo() {}, location: { search: "" } },
     localStorage: {
       getItem: key => key === "koffers_state_v2" ? saved : null,
       setItem: (_, value) => { saved = value; }, removeItem() {}
@@ -27,9 +31,10 @@ function app(saved = null, fetch = async () => ({ ok: false }), now = null) {
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
+      hasMeaningfulState, flexibleScenario, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
     };
   })();`), context);
+  if (elements) start();
   return Object.assign(context.api, { saved: () => saved });
 }
 
@@ -500,4 +505,147 @@ test("the card says what is left, when the second threshold is passed and when a
   assert.match(html(900000), /left before 17/);
   assert.match(html(1800000), /is passed/);
   assert.doesNotMatch(html(1800000, "2027-01-05"), /bar-track|passed|threshold/);
+});
+
+// ---------- Lean months ----------
+const TODAY = "2026-11-15";
+const year2025 = ["01", "02", "03", "04", "05", "06"].map(m => "2025-" + m);
+const incomes = (cents, more = {}) => ({ ...Object.fromEntries(year2025.map(m => [m, cents])), ...more });
+const lean = (income, confirmed, today = TODAY) => plain(S.leanMonths(income, confirmed, today));
+
+test("six confirmed months are needed, and an unconfirmed low month is never reported", () => {
+  const income = incomes(100000, { "2025-07": 0 });
+  assert.deepEqual(lean(income, year2025.slice(1)), { enough: false, confirmed: 5, months: [] });
+  assert.deepEqual(lean(income, year2025), { enough: true, confirmed: 6, usualCents: 100000, months: [] });
+});
+
+test("a confirmed month without income counts as zero", () => {
+  assert.deepEqual(lean(incomes(100000), [...year2025, "2025-07"]).months, [{ month: 7, cents: 0, years: [2025], dropPct: 100 }]);
+});
+
+test("two years of one calendar month are judged on their average", () => {
+  const confirmed = [...year2025, "2024-08", "2025-08"];
+  assert.deepEqual(lean(incomes(100000, { "2024-08": 20000, "2025-08": 100000 }), confirmed).months,
+    [{ month: 8, cents: 60000, years: [2024, 2025], dropPct: 40 }]);
+  assert.deepEqual(lean(incomes(100000, { "2024-08": 50000, "2025-08": 100000 }), confirmed).months, []);
+});
+
+test("70% of usual income is lean, 71% is not, and a usual income of zero reports nothing", () => {
+  const confirmed = [...year2025, "2025-07"];
+  assert.equal(lean(incomes(100000, { "2025-07": 70000 }), confirmed).months[0].dropPct, 30);
+  assert.deepEqual(lean(incomes(100000, { "2025-07": 71000 }), confirmed).months, []);
+  assert.deepEqual(lean({ "2025-07": 5000 }, confirmed).months, []);
+});
+
+test("lean months come in the order they return, starting with this month", () => {
+  const usual = ["2025-03", "2025-04", "2025-05", "2025-06", "2025-07", "2025-08"];
+  const low = ["2025-02", "2025-11", "2025-12"];
+  const income = Object.fromEntries(usual.map(m => [m, 100000]));
+  assert.deepEqual(lean(income, [...usual, ...low]).months.map(m => m.month), [11, 12, 2]);
+});
+
+test("the current month and later ones are ignored", () => {
+  const confirmed = [...year2025.slice(1), "2026-11", "2027-01"];
+  assert.deepEqual(lean(incomes(100000), confirmed), { enough: false, confirmed: 5, months: [] });
+});
+
+const shares = () => {
+  const a = app();
+  Object.assign(a.state.budget, { salary: 1000.01, independent: 300.01, hourlyRate: 10, hoursMonth: 20 });
+  const run = (percent, variable = { salary: true, independent: true }) =>
+    a.flexibleScenario(a.monthlyPlan(), { suggestions: new Map() }, { spend: 0, discretionarySpend: 0, byCat: {} }, {}, variable, percent).income;
+  return run;
+};
+
+test("one share for all and the same share per source give the same cents", () => {
+  const run = shares();
+  for (const percent of [0, 5, 50, 95, 100]) {
+    assert.equal(run(percent), run({ salary: percent, independent: percent }), String(percent));
+  }
+  assert.equal(run(50), 85001); // 200.00 untouched + half of 1300.02
+});
+
+test("each variable source keeps its own share, and others are counted in full", () => {
+  const run = shares();
+  assert.equal(run({ salary: 0, independent: 100 }), 50001);
+  assert.equal(run({ salary: 0 }), 50001);
+  assert.equal(run({ salary: 100, independent: 100, hourlyRate: 0 }), 150002);
+});
+
+test("bad months and shares are dropped on load and valid ones survive a reload", () => {
+  const budget = {
+    confirmedMonths: ["2025-03", "2025-01", "2025-03", "2025-13", "2025-00", "2025-1", 202501, null],
+    leanShares: { salary: 0, independent: 101, hourlyRate: 12.5, fixedSupport: "50", rent: 40 }
+  };
+  const first = app(JSON.stringify({ version: 2, budget }));
+  assert.deepEqual(plain(first.state.budget.confirmedMonths), ["2025-01", "2025-03"]);
+  assert.deepEqual(plain(first.state.budget.leanShares), { salary: 0 });
+  assert.equal(first.hasMeaningfulState(first.state), true);
+  first.saveState();
+  assert.deepEqual(plain(app(first.saved()).state.budget), plain(first.state.budget));
+  const months = app(JSON.stringify({ version: 2, budget: { confirmedMonths: ["2025-01"] } }));
+  assert.equal(months.hasMeaningfulState(months.state), false);
+});
+
+// The whole page with its listeners, on stand-in elements for every id.
+function page(state) {
+  const elements = {};
+  for (const [, id] of read("index.html").matchAll(/\bid="([^"]+)"/g)) {
+    elements[id] = {
+      style: {}, value: "", options: [], children: [], handlers: {}, dataset: {}, classList: { toggle() {}, add() {} },
+      setAttribute() {}, add() {}, append() {}, focus() {}, scrollIntoView() {}, querySelectorAll: () => [],
+      querySelector: () => ({ focus() {} }), addEventListener(event, fn) { this.handlers[event] = fn; }
+    };
+  }
+  const a = app(JSON.stringify({ version: 2, ...state }), async () => Response.json({ ok: true }), TODAY, elements);
+  const fire = (id, event, dataset, more = {}) =>
+    elements[id].handlers[event]({ target: { dataset, closest: () => ({ dataset }), ...more } });
+  return Object.assign(a, { elements, fire });
+}
+
+const received = (month, amount, more = {}) => ({ id: month + amount, date: month + "-05", amount, category: "Salary", merchant: "Employer", ownership: "personal", ...more });
+
+test("Complete months offers closed personal months and spots a lean one once six are ticked", () => {
+  const months = ["2025-07", "2025-08", "2025-09", "2025-10", "2025-11", "2025-12"];
+  const a = page({ transactions: [
+    ...months.slice(1).map(m => received(m, 1000)), received("2025-07", -20),
+    received("2025-07", 900, { id: "moved", isTransfer: true }), received("2025-06", 5, { ownership: "shared" }),
+    received("2024-10", 1000), received("2026-11", 1000)
+  ], budget: { confirmedMonths: months.slice(1) } });
+  a.renderBudget();
+  const offered = [...a.elements.monthList.innerHTML.matchAll(/data-month="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(offered, [...months].reverse());
+  assert.match(a.elements.leanMonths.innerHTML, /\(5 so far\)/);
+  a.fire("monthList", "change", { month: "2025-07" }, { checked: true });
+  assert.match(a.elements.leanMonths.innerHTML, /Possible lean months[\s\S]*July[\s\S]*100% below usual[\s\S]*seen once, in 2025/);
+  assert.deepEqual(plain(app(a.saved()).state.budget.confirmedMonths), months);
+  a.setScope("shared");
+  a.renderBudget();
+  assert.equal(a.elements.completeMonths.hidden, true);
+});
+
+test("a slider previews at once, saves on change and leaves the plan alone", () => {
+  const a = page({ budget: { salary: 1000, hourlyRate: 10, hoursMonth: 40, survivalBaseline: 500,
+    variableSources: { salary: true, hourlyRate: true } } });
+  a.renderBudget();
+  const before = plain(a.monthlyPlan());
+  assert.equal(a.elements["leanShare-salary"].value, 100);
+  assert.equal(a.elements["share-independent"].hidden, true);
+  a.fire("variableControls", "input", { share: "hourlyRate" }, { value: "25" });
+  assert.match(a.elements.variableNote.textContent, /10 projected hours/);
+  assert.deepEqual(plain(a.state.budget.leanShares), {});
+  a.fire("variableControls", "change", { share: "hourlyRate" }, { value: "25" });
+  assert.deepEqual(plain(app(a.saved()).state.budget.leanShares), { hourlyRate: 25 });
+  assert.deepEqual(plain(a.monthlyPlan()), before);
+});
+
+test("the half-pay priority sets the sliders to 50 without saving them", () => {
+  const a = page({ budget: { salary: 800, hourlyRate: 10, hoursMonth: 40, survivalBaseline: 800, bufferBalance: 2400,
+    variableSources: { hourlyRate: true }, leanShares: { hourlyRate: 80 } } });
+  a.renderOverview();
+  const index = a.elements.ovInsights.innerHTML.match(/data-idea="(\d)"[^>]*>Test half/)[1];
+  a.fire("ovInsights", "click", { idea: index });
+  a.renderBudget();
+  assert.equal(a.elements["leanShare-hourlyRate"].value, 50);
+  assert.deepEqual(plain(a.state.budget.leanShares), { hourlyRate: 80 });
 });
