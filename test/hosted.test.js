@@ -280,8 +280,11 @@ test("the hosted configuration is a separate Worker with no bank, AI or public a
 test("one command opens both locks, then invites", async () => {
   const { manageMembers } = await import("../scripts/members.mjs");
   const rules = (...emails) => emails.map(email => ({ email: { email } }));
+  const byGroup = id => [{ group: { id } }];
+  const app = (policy, domain = "koffers-beta.chouket.be") => ({ domain, policies: [{ decision: "allow", include: rules(ALICE), exclude: [], ...policy }] });
   // `listed` never changes: the real list can be a minute late.
-  const beta = ({ listed = [ALICE], group = { id: "g1", name: "Koffers beta", include: rules(ALICE) }, guarded = "g1", signedIn = true, mail = true } = {}) => {
+  const beta = ({ listed = [ALICE], group = { id: "g1", name: "Koffers beta", include: rules(ALICE) }, apps = [app({ include: byGroup("g1") })],
+    signedIn = true, mail = true } = {}) => {
     const calls = [], s = { calls, group };
     const wrangler = args => {
       calls.push(args.join(" "));
@@ -292,7 +295,7 @@ test("one command opens both locks, then invites", async () => {
     const access = args => {
       if (!signedIn) throw new Error("not signed in");
       calls.push(args.join(" "));
-      if (args[0] === "applications") return [{ domain: "koffers-beta.chouket.be", policies: [{ include: [{ group: { id: guarded } }] }] }];
+      if (args[0] === "applications") return apps;
       if (args[1] === "list") return [{ id: "g0", name: "Koffers beta testers", include: [] }, s.group].filter(Boolean);
       return s.group = { id: "g1", ...JSON.parse(args.at(-1)) };
     };
@@ -323,10 +326,12 @@ test("one command opens both locks, then invites", async () => {
   assert.deepEqual(last.manage("remove", ALICE), { members: [] });
   assert.ok(!last.calls.some(call => call.includes("--body")), "an empty group is refused by Access");
 
-  // No invitation while the door is not guarded by the group.
-  for (const options of [{ group: null, guarded: "other" }, { guarded: "other" }]) {
-    const closed = beta(options);
-    assert.throws(() => closed.manage("add", BOB), /does not use the group/);
+  // No invitation while the door does not open for the group.
+  const shut = { "not used": [app({})], "another group": [app({ include: byGroup("g0") })], "only excluded": [app({ exclude: byGroup("g1") })],
+    "blocked": [app({ decision: "block", include: byGroup("g1") })], "another address": [app({ include: byGroup("g1") }, "koffers.chouket.be")], "no application": [] };
+  for (const [why, apps] of Object.entries(shut)) for (const group of [null, undefined]) {
+    const closed = beta({ apps, group });
+    assert.throws(() => closed.manage("add", BOB), /does not let the group/, why);
     assert.deepEqual(closed.group.include, rules(ALICE, BOB));
     assert.ok(!closed.calls.some(call => call.startsWith("email")));
   }

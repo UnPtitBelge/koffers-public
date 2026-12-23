@@ -60,8 +60,9 @@ export function manageMembers([action, address], tools = { wrangler, access }) {
   if (include.length) group = tools.access(["rule-groups", ...(group ? ["update", group.id] : ["create"]), "--body", body]);
   if (action === "remove") return { members };
 
-  if (!JSON.stringify(tools.access(["applications", "list", "--domain", DOMAIN])).includes(group.id)) {
-    throw new Error(`${email} is on both lists, but the Access policy of ${DOMAIN} does not use the group "${GROUP}" yet.\n` +
+  const opens = policy => policy.decision === "allow" && policy.include.some(rule => rule.group?.id === group.id);
+  if (!tools.access(["applications", "list", "--domain", DOMAIN]).some(app => app.domain === DOMAIN && app.policies.some(opens))) {
+    throw new Error(`${email} is on both lists, but the Access policy of ${DOMAIN} does not let the group "${GROUP}" in yet.\n` +
       "Add this group to the policy, once, then run the same command again. No invitation was sent.");
   }
   try {
