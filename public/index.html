@@ -536,6 +536,11 @@
               <h2 class="card-title" id="monthlyTitle" tabindex="-1">Month by month</h2>
               <p class="muted">The last 12 closed months of your personal accounts. Saving capacity is income minus essential and flexible spending. Estimates use complete months only and are not a forecast.</p>
               <div id="monthlyBody"></div>
+              <details id="predictionCheck">
+                <summary>How good are the suggestions?</summary>
+                <p class="muted">Each past month is compared with the suggestion from the six months before it. One-off purchases are left out of this comparison.</p>
+                <div id="predictionBody"></div>
+              </details>
             </section>
             <!-- Intelligent Brand, Business & Market Categorizer -->
             <details class="card merchant-settings" id="historyDetails">
@@ -660,6 +665,7 @@
             <div class="muted" id="scenarioExplain">Essentials use the higher of your plan and actual spending. Your planned reserve and investment amounts stay fixed. Remaining money is shared in proportion to unused caps or historical benchmarks.</div>
             <div id="scenarioRows" class="sensitive"></div>
             <p class="muted" id="scenarioNote" role="status"></p>
+              <p class="muted sensitive" id="scenarioGoalNote" hidden></p>
             <button class="btn btn-primary" id="reviewScenario" hidden>Review personal limits</button>
             </div>
           </div>

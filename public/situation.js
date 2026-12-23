@@ -118,12 +118,16 @@ window.KoffersSituation = (function () {
       entries: list(raw?.entries).map(entry => cleanAdviceEntry(entry, categories)).filter(Boolean).slice(-MAX_ADVICE) };
   }
 
+  function lastAnswer(entries, { kind, subject, scope }) {
+    const priority = kind === "priority";
+    return entries.findLast(e => e.subject === subject && e.scope === scope && (e.kind === "priority") === priority);
+  }
+
   // Whether the latest answer on this subject still hides a proposal: a priority with its urgency, or a suggested limit in cents.
   function adviceHides(entries, { kind, subject, scope, cents, urgency }, today) {
-    const priority = kind === "priority";
-    const last = entries.findLast(e => e.subject === subject && e.scope === scope && (e.kind === "priority") === priority);
+    const last = lastAnswer(entries, { kind, subject, scope });
     if (last?.decision !== "refused") return false;
-    return priority ? daysBetween(last.date, today) < 90 && !(urgency >= 4 && last.level === "normal")
+    return kind === "priority" ? daysBetween(last.date, today) < 90 && !(urgency >= 4 && last.level === "normal")
       : Math.abs(cents - last.cents) * 5 <= last.cents;
   }
 
@@ -527,6 +531,52 @@ window.KoffersSituation = (function () {
     return result;
   }
 
+  // ---------- Suggested limits ----------
+  // Totals of six closed months in cents, newest first. The limit is in whole euros.
+  function suggestLimit(totals) {
+    const values = totals.filter(n => n > 0);
+    if (values.length < 3 || !(totals[0] || totals[1])) return null;
+    return { limit: Math.ceil(medianOf(values) / 100), count: values.length };
+  }
+
+  // Past suggestions are recomputed from the months before each one, and compared with repeating the month before.
+  function checkPredictions(monthlyTotals, confirmedMonths, today) {
+    const confirmed = new Set(list(confirmedMonths)), closed = closedMonths(today);
+    const targets = has => [0, 1, 2, 3, 4, 5].filter(i => has(i) && has(i + 1));
+    const usable = targets(i => confirmed.has(closed[i]));
+    const categories = {}, revisions = [];
+    for (const [category, totals] of Object.entries(monthlyTotals)) {
+      const cents = closed.map(month => totals[month] || 0);
+      let benchmark = 0, simple = 0, months = 0;
+      for (const i of usable) {
+        const suggestion = suggestLimit(cents.slice(i + 1, i + 7));
+        if (!suggestion) continue;
+        benchmark += Math.abs(suggestion.limit * 100 - cents[i]);
+        simple += Math.abs(cents[i + 1] - cents[i]);
+        months++;
+      }
+      if (months >= 3) {
+        // A gap under €1 on average is only the rounding to whole euros. Compared without division.
+        const gap = Math.abs(benchmark - simple), same = gap < 100 * months || gap * 20 < Math.max(benchmark, simple);
+        categories[category] = { benchmarkCents: Math.round(benchmark / months), simpleCents: Math.round(simple / months), months,
+          better: same ? "same" : benchmark < simple ? "benchmark" : "simple" };
+      }
+      const now = suggestLimit(cents.slice(0, 6)), before = suggestLimit(cents.slice(1, 7));
+      if (now && before && now.limit !== before.limit) {
+        // No spending in an unconfirmed month is unknown, not zero.
+        const side = i => ({ month: closed[i], cents: cents[i] || (confirmed.has(closed[i]) ? 0 : null) });
+        revisions.push({ category, before: before.limit, after: now.limit, entered: side(0), left: side(6) });
+      }
+    }
+    // The fewest months still to tick for three months that each follow a complete one.
+    let missingMonths = 7;
+    for (let mask = 0; mask < 128; mask++) {
+      if (targets(i => confirmed.has(closed[i]) || mask >> i & 1).length < 3) continue;
+      missingMonths = Math.min(missingMonths, closed.slice(0, 7).filter((month, i) => mask >> i & 1 && !confirmed.has(month)).length);
+    }
+    return { categories, revisions, missingMonths, recent: closed.slice(0, 6) };
+  }
+
   // Each month keeps its last dated snapshot. Older snapshots have no date and belong to no month.
   function netWorthByMonth(history, scope) {
     const last = {};
@@ -570,5 +620,5 @@ window.KoffersSituation = (function () {
   // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
   const asksOpening = budget => !list(budget.shifts).length;
 
-  return { ADVICE_VERSION, cleanAdvice, adviceHides, householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, monthlySummary, netWorthByMonth, unusualPurchases, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  return { ADVICE_VERSION, cleanAdvice, adviceHides, lastAnswer, suggestLimit, checkPredictions, householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, monthlySummary, netWorthByMonth, unusualPurchases, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();

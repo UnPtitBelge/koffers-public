@@ -1079,7 +1079,7 @@ test("kept goals raise what the lean-month test protects, only until they are me
   assert.match(contributions(free), /50,00/);
   const held = planned([{ ...trip, hold: true }]);
   assert.match(contributions(held), /200,00/);
-  assert.match(held.elements.scenarioNote.textContent, /for your goals/);
+  assert.match(held.elements.scenarioGoalNote.textContent, /for your goals/);
   assert.match(contributions(planned([{ ...trip, hold: true }, { ...trip, id: "b", target: 600, hold: true }])), /300,00/);
   assert.match(contributions(planned([{ ...trip, hold: true, target: 120 }])), /50,00/);
   assert.match(goalText(planned([{ ...trip, target: 200 }])), /is enough to have it by/);
@@ -1877,4 +1877,162 @@ test("a refusal at the first self-employment threshold does not hide the second"
   assert.equal(priority(a), undefined);
   a.state.transactions.push(income("2026-03-01", 9000));
   assert.equal(priority(a).kind, "selfEmployedMain");
+});
+
+// ---------- Check of the suggestions ----------
+// Cents per closed month before TODAY, newest (October 2026) first.
+const back = amounts => Object.fromEntries(amounts.flatMap((cents, i) => cents === null ? [] : [[new Date(Date.UTC(2026, 9 - i, 1)).toISOString().slice(0, 7), cents]]));
+const closedBack = count => Object.keys(back(Array(count).fill(1)));
+const check = (amounts, confirmed = closedBack(12), today = TODAY) => plain(S.checkPredictions({ Groceries: back(amounts) }, confirmed, today));
+
+test("a past prediction uses the suggestion rule and never its own or a later month", () => {
+  const amounts = [1000, 5000, 4000, 4200, 4100, 3900, 4000, 4050, 4000, 3000, 4000, 4000];
+  assert.deepEqual(plain(S.suggestLimit([31000, 4220, 3900, 0, 0, 0])), { limit: 43, count: 3 });
+  assert.equal(S.suggestLimit([0, 0, 1, 1, 1, 1]), null, "nothing in the last two months");
+  // Only October has a target; its prediction must not move with October.
+  const only = (changed) => {
+    const cents = back(changed);
+    return S.suggestLimit(closedBack(7).slice(1).map(m => cents[m] || 0)).limit;
+  };
+  assert.equal(only(amounts), only([999999, ...amounts.slice(1)]));
+  // Every target from three back: newer months do not change its errors.
+  const older = closedBack(12).slice(2);
+  assert.deepEqual(check(amounts, older).categories, check([999999, 888888, ...amounts.slice(2)], older).categories);
+});
+
+test("a pair needs the month and the one before it complete; zero in a complete month is real", () => {
+  const amounts = Array(12).fill(1000);
+  assert.equal(check(amounts).categories.Groceries.months, 6);
+  const gap = closedBack(12).filter(m => m !== "2026-09");
+  assert.equal(check(amounts, gap).categories.Groceries.months, 4, "neither September nor October, whose guess is September");
+  // The six months behind a prediction need no confirmation.
+  assert.equal(check(amounts, closedBack(4)).categories.Groceries.months, 3);
+  const zero = check([0, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000]).categories.Groceries;
+  assert.deepEqual([zero.months, zero.benchmarkCents, zero.simpleCents], [6, 167, 167]);
+});
+
+test("errors less than 5% apart count as the same", () => {
+  // With €100 everywhere else the prediction is €100: the errors differ by September's distance to it.
+  const run = (september, october) =>
+    check([october, september, 10000, 10000, 10000, 10000, 10000, 10000, 10000], closedBack(4)).categories.Groceries;
+  assert.equal(run(10000, 20000).better, "same", "equal errors");
+  const under = run(14900, 105100);
+  assert.deepEqual([under.benchmarkCents, under.simpleCents, under.better], [33333, 31700, "same"], "4.9%");
+  const exact = run(10600, 21400);
+  assert.deepEqual([exact.benchmarkCents, exact.simpleCents, exact.better], [4000, 3800, "simple"], "5%");
+  assert.equal(run(9000, 20000).better, "benchmark");
+});
+
+test("a gap under €1 on average is rounding, not a winner", () => {
+  const fixed = checked({}, Array(12).fill(1199));
+  assert.match(shown(fixed), /Both were about as close/);
+  assert.doesNotMatch(limits(fixed), /closer recently/);
+  // Three pairs, so a €3 gap between the sums is exactly €1 on average.
+  const better = september => check([10600, september, 10000, 10000, 10000, 10000, 10000, 10000, 10000], closedBack(4)).categories.Groceries.better;
+  assert.equal(better(10300), "simple");
+  assert.equal(better(10299), "same");
+});
+
+test("revisions name the month that entered and the one that left, also across a year", () => {
+  const months = { "2026-12": 6200, "2026-11": 6000, "2026-10": 5000, "2026-09": 4000, "2026-08": 4000, "2026-07": 4000, "2026-06": 3800 };
+  const result = plain(S.checkPredictions({ Groceries: months, Shopping: {} }, [], "2027-01-10"));
+  assert.deepEqual(result.revisions, [{ category: "Groceries", before: 40, after: 45,
+    entered: { month: "2026-12", cents: 6200 }, left: { month: "2026-06", cents: 3800 } }]);
+  assert.deepEqual(result.categories, {});
+  assert.equal(result.missingMonths, 4);
+});
+
+test("the missing complete months are the fewest that give three pairs", () => {
+  const missing = confirmed => check([], confirmed).missingMonths;
+  assert.equal(missing([]), 4);
+  assert.equal(missing(closedBack(2)), 2);
+  assert.equal(missing(closedBack(7).filter((_, i) => i % 2 === 0)), 2);
+  assert.equal(missing(closedBack(4)), 0);
+});
+
+const history = (amounts, category = "Dining & Cafés") => Object.entries(back(amounts)).map(([m, cents]) => spent(category + m, m + "-10", -cents / 100, category));
+const checked = (more = {}, amounts = Array(12).fill(4300)) => advicePage({ guide: "hidden",
+  budget: { envelopes: { "Dining & Cafés": 10 }, confirmedMonths: closedBack(12) }, transactions: history(amounts), ...more });
+const shown = a => {
+  a.renderBudget();
+  return a.elements.predictionBody.innerHTML.replace(/[\u00a0\u202f]/g, " ");
+};
+const limits = a => a.elements.envelopesContainer.innerHTML.replace(/[\u00a0\u202f]/g, " ");
+
+test("the block shows both errors, ignores one-off purchases and leaves suggestions alone", () => {
+  const a = checked();
+  assert.match(shown(a), /Dining &amp; Cafés: off by 0,00 € on average over 6 months\. Repeating last month’s amount: off by 0,00 €\. Both were about as close\./);
+  const before = [shown(a), plain([...a.spendingHistory().suggestions])];
+  a.state.transactions.push(spent("one", "2026-10-02", -900, "Dining & Cafés", { oneOff: true }),
+    spent("two", "2026-05-02", -900, "Dining & Cafés", { oneOff: true }));
+  assert.deepEqual([shown(a), plain([...a.spendingHistory().suggestions])], before);
+});
+
+test("a note appears on the suggestion when last month's amount was closer", () => {
+  const a = checked({}, [8000, 8000, 8000, 8000, 8000, 4000, 4000, 4000, 4000, 4000, 4000, 4000]);
+  assert.match(shown(a), /Repeating last month’s amount was closer\./);
+  assert.match(limits(a), /Last month’s amount was closer recently/);
+  assert.match(limits(a), /data-amount="80"/);
+  a.fire("monthList", "change", { month: "2026-10" }, { checked: false });
+  for (const month of closedBack(5)) a.fire("monthList", "change", { month }, { checked: false });
+  assert.doesNotMatch(limits(a), /closer recently/);
+  assert.match(a.elements.predictionBody.innerHTML, /still missing for a comparison: 2\.[\s\S]*data-complete-months/);
+  a.fire("predictionBody", "click", { completeMonths: "" });
+  assert.equal(a.elements.historyDetails.open, true);
+});
+
+test("a category without enough history says so", () => {
+  const a = checked({}, [4300, 4300]);
+  assert.match(shown(a), /No category has enough past spending/);
+  assert.doesNotMatch(a.elements.predictionBody.innerHTML, /data-complete-months/);
+});
+
+test("at most six categories are listed, the highest spending first", () => {
+  const names = ["Groceries", "Shopping", "Dining & Cafés", "Transportation", "Healthcare", "Subscriptions", "Kot / Housing"];
+  const a = checked({ budget: { envelopes: Object.fromEntries(names.map(n => [n, 0])), confirmedMonths: closedBack(12) },
+    transactions: names.flatMap((n, i) => history(Array(12).fill((i + 1) * 100), n)) });
+  const text = shown(a);
+  assert.equal(text.match(/off by 0,00 € on average/g).length, 6);
+  assert.doesNotMatch(text, /Groceries:/);
+  assert.ok(text.indexOf("Kot / Housing") < text.indexOf("Shopping"));
+});
+
+// August to October set the suggestion at 43; May to July were lower, so it changed from a month ago.
+const revised = [5500, 5500, 5500, 4300, 4300, 4300, 4300, 4300];
+const refusedAt = (cents, allowed = true) => checked({ advice: { allowed, entries: [answer({ date: "2026-10-03", cents })] } }, revised);
+
+test("a refused suggestion is hidden at 20% with its revision, and shown with its note at 21%", () => {
+  const free = checked({}, revised);
+  assert.match(shown(free), /suggested 43,00 € → 49,00 €: October \(55,00 €\) replaced April \(43,00 €\)/);
+  assert.doesNotMatch(limits(free), /You refused/);
+
+  const at20 = checked({ advice: { allowed: true, entries: [answer({ cents: 6125 })] } }, revised);
+  assert.doesNotMatch(shown(at20), /suggested/);
+  assert.doesNotMatch(limits(at20), /data-proposal/);
+
+  const at21 = refusedAt(4050);
+  assert.match(shown(at21), /suggested 43,00 €/);
+  assert.match(limits(at21), /You refused 40,50 € in October\. New amount: 49,00 €\./);
+
+  const off = refusedAt(4050, false);
+  shown(off);
+  assert.doesNotMatch(limits(off), /You refused/);
+});
+
+test("the refusal note compares the amount shown after the calendar adjustment", () => {
+  const a = refusedAt(9800);
+  a.state.budget.periods.push(period("2026-11-01", "2026-11-30", { limitsPct: 50 }));
+  shown(a);
+  assert.match(limits(a), /You refused 98,00 € in October\. New amount: 25,00 €\./);
+});
+
+test("an accepted limit shows its outcome once the following month is over and complete", () => {
+  const accepted = (date, confirmed = closedBack(12), allowed = true) => shown(checked({
+    budget: { envelopes: { "Dining & Cafés": 10 }, confirmedMonths: confirmed },
+    advice: { allowed, entries: [answer({ date, cents: 4300, decision: "accepted" })] } }));
+  assert.match(accepted("2026-09-20"), /Accepted limits[\s\S]*limit 43,00 € accepted in September: 43,00 € spent in October\./);
+  assert.doesNotMatch(accepted("2026-10-20"), /Accepted limits/, "November is not over");
+  assert.doesNotMatch(accepted("2026-09-20", closedBack(12).slice(1)), /Accepted limits/, "October not confirmed");
+  assert.doesNotMatch(accepted("2026-09-20", closedBack(12), false), /Accepted limits/);
+  assert.match(accepted("2025-12-20"), /accepted in December 2025: 43,00 € spent in January\./);
 });

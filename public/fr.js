@@ -1074,5 +1074,20 @@ window.KOFFERS_FR = {
   "Hide for 90 days": "Masquer 90 jours",
   "Hide for now: {0}": "Masquer pour l’instant : {0}",
   "Hide for now": "Masquer pour l’instant",
-  "Recording is off. These entries have no effect.": "L’enregistrement est désactivé. Ces entrées n’ont aucun effet."
+  "Recording is off. These entries have no effect.": "L’enregistrement est désactivé. Ces entrées n’ont aucun effet.",
+  "How good are the suggestions?": "Les suggestions sont-elles justes ?",
+  "Each past month is compared with the suggestion from the six months before it. One-off purchases are left out of this comparison.": "Chaque mois passé est comparé à la suggestion tirée des six mois précédents. Les achats exceptionnels sont exclus de cette comparaison.",
+  "The suggestion was closer.": "La suggestion était plus proche.",
+  "Repeating last month’s amount was closer.": "Reprendre le montant du mois précédent était plus proche.",
+  "Both were about as close.": "Les deux étaient à peu près aussi proches.",
+  "{0}: off by {1} on average over {2} months. Repeating last month’s amount: off by {3}.": "{0} : écart moyen de {1} sur {2} mois. En reprenant le montant du mois précédent : écart de {3}.",
+  "no record": "aucune donnée",
+  "{0}: suggested {1} → {2}: {3} replaced {4}.": "{0} : suggestion {1} → {2} : {3} a remplacé {4}.",
+  "{0}: limit {1} accepted in {2}: {3} spent in {4}.": "{0} : limite de {1} acceptée en {2} : {3} dépensés en {4}.",
+  "Complete months still missing for a comparison: {0}.": "Mois complets qui manquent pour comparer : {0}.",
+  "No category has enough past spending to compare yet.": "Aucune catégorie n’a encore assez de dépenses passées pour comparer.",
+  "Changed suggestions": "Suggestions modifiées",
+  "Accepted limits": "Limites acceptées",
+  "You refused {0} in {1}. New amount: {2}.": "Tu as refusé {0} en {1}. Nouveau montant : {2}.",
+  "Last month’s amount was closer recently": "Le montant du mois précédent était plus proche ces derniers temps"
 };
