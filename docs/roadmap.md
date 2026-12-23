@@ -50,7 +50,7 @@ For example, €1,155 retained income less €800 essentials, €300 reserved an
 - [x] Show up to three distinct priorities on Overview. Sort by urgency and then impact, with essential shortfalls first. Check spending limits, higher spending against historical benchmarks, reserve gaps, student hours and a scenario with half the variable income. Each action opens a review without saving changes.
 - [x] Flag a possible recurring payment only after one matching debit in each of the last three closed months and no current match for the same account, ownership, merchant and weighted amount. This does not predict a due date.
 - [x] Let users preview a single request before sending. Workers AI selects a topic and an explanation angle using only a goal and up to three pairs of signal type and priority. The browser supplies all figures and wording. Reject unsupported selections, extra fields and priority violations. Keep local checks available on errors and timeouts.
-- [ ] Add dated bill forecasts and comparisons of actual working hours when reliable history is available.
+- [x] List upcoming bills until the end of next month, from subscriptions with a date and monthly charges paid within a 5-day range over the last three closed months. Compare planned hours with the average of logged shifts when each of those months has one. Neither changes the plan.
 
 ## 4. Plans
 

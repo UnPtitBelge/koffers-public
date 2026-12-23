@@ -200,7 +200,7 @@ window.KoffersSituation = (function () {
     const known = new Set([...assigned.values()].flat().map(p => chargeKey(p.merchant, p.cents)));
     const active = all.filter(s => !s.cancelledOn).map(sub => {
       const own = paid(sub), latest = [...own].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
-      return { sub, nextDate: nextDate(sub, own, today), newCents: latest && latest.cents !== sub.cents ? latest.cents : null };
+      return { sub, nextDate: nextDate(sub, own, today), newCents: latest && latest.cents !== sub.cents ? latest.cents : null, payments: own };
     });
     const yearlyCents = active.reduce((sum, { sub }) => sum + sub.cents * (sub.period === "year" ? 1 : 12), 0);
     const upcoming = active.filter(a => a.nextDate).sort((a, b) => a.nextDate.localeCompare(b.nextDate))[0];
@@ -223,6 +223,56 @@ window.KoffersSituation = (function () {
     if (!name) return { error: "name" };
     if (cents <= 0 || !Number.isSafeInteger(cents)) return { error: "amount" };
     return { subscription: { name, cents, period: form.period === "year" ? "year" : "month", nextDate: isDate(form.nextDate) ? form.nextDate : "" } };
+  }
+
+  // ---------- Bill forecast ----------
+  // A month-end payment counts as day 31. Null when the days move by more than 5.
+  function usualDay(dates) {
+    const days = dates.map(date => addMonths(date, 0, 31) === date ? 31 : Number(date.slice(8))).sort((a, b) => a - b);
+    return days.at(-1) - days[0] <= 5 ? days[Math.floor(days.length / 2)] : null;
+  }
+
+  // subscriptions: the active entries of subscriptionSummary. charges: { name, cents, dates, paid }.
+  function billForecast(subscriptions, charges, today) {
+    const month = today.slice(0, 7), following = addMonths(today, 1, 1).slice(0, 7), items = [];
+    let unreliable = 0;
+    const add = (name, cents, date, late = false) => {
+      if (date && date.slice(0, 7) <= following) items.push({ name, cents, date, late });
+    };
+    for (const { sub, nextDate: first, payments } of subscriptions) {
+      const monthly = sub.period === "month", period = today.slice(0, monthly ? 7 : 4);
+      const paid = payments.some(p => p.date.startsWith(period));
+      const expected = nextDate(sub, payments, month + "-01");
+      const late = !paid && expected.startsWith(month) && expected < today && payments.some(p => p.date < period);
+      if (late) add(sub.name, sub.cents, expected, true);
+      let date = first;
+      if (late || (paid && first.startsWith(month))) date = monthly ? nextDate(sub, payments, following + "-01") : "";
+      add(sub.name, sub.cents, date);
+      if (monthly && date.startsWith(month)) add(sub.name, sub.cents, nextDate(sub, payments, following + "-01"));
+    }
+    for (const { name, cents, dates, paid } of charges) {
+      const day = usualDay(dates);
+      if (day === null) { unreliable++; continue; }
+      const current = addMonths(today, 0, day);
+      if (!paid) add(name, cents, current, current < today);
+      add(name, cents, addMonths(today, 1, day));
+    }
+    items.sort((a, b) => a.date.localeCompare(b.date));
+    const months = [month, following].map(key => {
+      const own = items.filter(item => item.date.startsWith(key));
+      return { month: key, cents: own.reduce((sum, item) => sum + item.cents, 0), items: own };
+    });
+    return { months, unreliable };
+  }
+
+  // ---------- Planned and worked hours ----------
+  // All shifts count, student work or not. Null unless each of the last three closed months has one.
+  function workedHours(shifts, plannedHours, today) {
+    if (!(plannedHours > 0)) return null;
+    const months = [-3, -2, -1].map(n => addMonths(today, n, 1).slice(0, 7));
+    const totals = months.map(month => list(shifts).filter(s => s.date.startsWith(month)).reduce((sum, s) => sum + s.minutes, 0));
+    if (totals.includes(0)) return null;
+    return { plannedMinutes: Math.round(plannedHours * 60), averageMinutes: Math.round((totals[0] + totals[1] + totals[2]) / 3), months };
   }
 
   // ---------- Lean months ----------
@@ -270,5 +320,5 @@ window.KoffersSituation = (function () {
   // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
   const asksOpening = budget => !list(budget.shifts).length;
 
-  return { SOURCE_KEYS, leanMonths, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  return { SOURCE_KEYS, billForecast, workedHours, leanMonths, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();

@@ -927,5 +927,17 @@ window.KOFFERS_FR = {
   "{0} on average": "{0} en moyenne",
   "{0}% below usual": "{0} % sous ton revenu habituel",
   "seen once, in {0}": "vu une fois, en {0}",
-  "seen in {0} and {1}": "vu en {0} et {1}"
+  "seen in {0} and {1}": "vu en {0} et {1}",
+  "Upcoming bills": "Factures à venir",
+  "Dates are estimates from past payments. Real payments already count in your spending.": "Les dates sont estimées à partir des paiements passés. Les paiements réels comptent déjà dans tes dépenses.",
+  "Bills appear here once a subscription has a date or a charge repeats for three months.": "Les factures apparaissent ici dès qu’un abonnement a une date ou qu’un prélèvement se répète pendant trois mois.",
+  "Rest of this month": "Reste de ce mois",
+  "Next month": "Mois prochain",
+  "Nothing expected": "Rien de prévu",
+  "expected around {0}, not seen yet": "attendu vers le {0}, pas encore vu",
+  "Regular charges without a reliable date, not listed: {0}.": "Prélèvements réguliers sans date fiable, non affichés : {0}.",
+  "Planned: {0} h a month. Worked: {1} h on average from {2} to {3}.": "Prévu : {0} h par mois. Travaillé : {1} h en moyenne ({2} – {3}).",
+  "At your planned hourly rate, that is {0} less a month.": "Au taux horaire prévu, cela fait {0} de moins par mois.",
+  "At your planned hourly rate, that is {0} more a month.": "Au taux horaire prévu, cela fait {0} de plus par mois.",
+  "Review planned hours": "Revoir les heures prévues"
 };
