@@ -304,6 +304,7 @@ window.KOFFERS_NL = {
   "Shopping": "Shopping",
   "Subscriptions": "Abonnementen",
   "Healthcare": "Gezondheid",
+  "Insurance": "Verzekeringen",
   "Travel": "Reizen",
   "Savings & Investing": "Sparen en beleggen",
   "Internal Transfer": "Eigen overschrijving",

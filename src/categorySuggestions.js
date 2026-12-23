@@ -33,9 +33,12 @@ async function askCategory(ai, lang, allowed, usual, name, places) {
   } finally { clearTimeout(timer); }
 }
 
+// Insurance was a theme before it was built in: earlier refusals carry any of these names.
+const INSURANCE = { en: "Insurance", fr: "Assurances", nl: "Verzekeringen" };
+
 // A theme refused in one language is refused in the others.
 function isRefused(category, not) {
-  const theme = Object.values(THEMES).find(t => bearsLabel(t, category));
+  const theme = [...Object.values(THEMES), INSURANCE].find(t => bearsLabel(t, category));
   return not.some(name => theme ? bearsLabel(theme, name) : name.toLowerCase() === category.toLowerCase());
 }
 

@@ -27,6 +27,7 @@ export const VALID_CATEGORIES = [
   "Shopping",
   "Subscriptions",
   "Healthcare",
+  "Insurance",
   "Travel",
   "Taxes & Fines",
   "Other",
@@ -81,7 +82,7 @@ export const BELGIAN_BRAND_CATALOG = [
   {
     category: "Dining & Cafés", keywords: [
       "exki", "panos", "paul ", "le pain quotidien", "pain quotidien",
-      "quick", "mcdonald", "mcdo", "burger king", "kfc", "five guys", "hector chicken",
+      "quick", "mcdonald", "mc donald", "mcdo", "burger king", "kfc", "five guys", "hector chicken",
       "domino", "pizza hut", "pizzahut", "deliveroo", "uber eats", "ubereats",
       "takeaway", "thuisbezorgd", "just eat", "wolt",
       "starbucks", "pret a manger", "pret à manger", "coffee company", "or coffee",
@@ -129,8 +130,7 @@ export const BELGIAN_BRAND_CATALOG = [
   {
     category: "Kot / Housing", keywords: [
       "loyer", "huur", "huurgeld", "huishuur", "kot", "upkot", "xior", "brik", "kots", "studentenkamers",
-      "syndic", "immoweb", "century 21", "era immo", "trevi", "caution", "waarborg",
-      "assurance habitation", "brandverzekering", "ethias", "ag insurance", "axa", "baloise", "kbc verzekeringen", "flora "
+      "syndic", "immoweb", "century 21", "era immo", "trevi", "caution", "waarborg"
     ]
   },
 
@@ -223,6 +223,15 @@ export const BELGIAN_BRAND_CATALOG = [
     ]
   },
 
+  // --- INSURANCE ---
+  // This late: "assurance" and "verzekering" must not win over a mutual fund, a rent, a pension saving or a transfer between own accounts.
+  {
+    category: "Insurance", keywords: [
+      "assurance", "verzekering", "insurance", "assurance habitation", "brandverzekering", "kbc verzekeringen",
+      "ethias", "ag insurance", "axa", "baloise", "allianz", "dkv", "p&v", "europ assistance", "flora "
+    ]
+  },
+
   // --- PAYROLL ---
   {
     category: "Student Paycheck", keywords: ["jobstudent", "student.be", "studentenjob", "job étudiant", "job etudiant"]
@@ -256,8 +265,15 @@ const MCC_TO_CATEGORY = {
   "4511": "Travel", "7011": "Travel", "4722": "Travel",
   "5311": "Shopping", "5651": "Shopping", "5691": "Shopping", "5712": "Shopping", "5732": "Shopping", "5941": "Shopping",
   "7997": "Subscriptions", "5815": "Subscriptions", "5816": "Subscriptions", "5817": "Subscriptions", "5818": "Subscriptions",
+  "5960": "Insurance", "6300": "Insurance",
   "6211": "Savings & Investing", "6513": "Kot / Housing",
   "9211": "Taxes & Fines", "9222": "Taxes & Fines", "9311": "Taxes & Fines", "9399": "Taxes & Fines"
+};
+
+// Catalog groups that would file these names wrongly ("clinique", "médecin", "bpost"). No accents here.
+const WRONG_GROUP = {
+  "Healthcare": /veterin|dierenarts|dierenkliniek|medecins[\s-]+sans[\s-]+frontieres/,
+  "Utilities & Telecom": /bpost[\s-]+ban(k|que)/
 };
 
 // Short keywords must be whole words ("action" is not in "transaction").
@@ -374,7 +390,9 @@ export function classifyLocal({ merchant, amount = 0, mcc = "", userRules = [] }
   }
 
   // Tier 2b: Comprehensive Belgian & European brand/market catalog
+  const unaccented = rawLower.normalize("NFD").replace(/\p{M}/gu, "");
   for (const group of CATALOG) {
+    if (WRONG_GROUP[group.category]?.test(unaccented)) continue;
     for (const { word, test } of group.keywords) {
       if (test(rawLower) || test(cleanLower)) {
         // Avoid classifying positive salary transfers as shopping/etc. unless explicit
@@ -400,7 +418,7 @@ const OSM_CATEGORY = new Map(Object.entries({
   pets: "pet pet_grooming veterinary animal_boarding animal_shelter",
   hair: "hairdresser beauty massage tattoo cosmetics perfumery",
   gifts: "ngo charity social_facility blood_donation",
-  insurance: "insurance",
+  "Insurance": "insurance",
   bank: "bank",
   outings: "cinema theatre arts_centre museum zoo theme_park attraction gallery nightclub events_venue aquarium concert_hall music_venue",
   sport: "fitness_centre sports_centre swimming_pool climbing sports",
@@ -421,7 +439,6 @@ export const THEMES = {
   pets: { en: "Pets", fr: "Animaux", nl: "Huisdieren" },
   hair: { en: "Hair & beauty", fr: "Coiffure et beauté", nl: "Kapper en verzorging" },
   gifts: { en: "Donations", fr: "Dons", nl: "Giften" },
-  insurance: { en: "Insurance", fr: "Assurances", nl: "Verzekeringen" },
   bank: { en: "Bank fees", fr: "Frais bancaires", nl: "Bankkosten" },
   outings: { en: "Outings & culture", fr: "Sorties et culture", nl: "Uitstappen en cultuur" },
   sport: { en: "Sport", fr: "Sport", nl: "Sport" },

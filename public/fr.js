@@ -304,6 +304,7 @@ window.KOFFERS_FR = {
   "Shopping": "Shopping",
   "Subscriptions": "Abonnements",
   "Healthcare": "Santé",
+  "Insurance": "Assurances",
   "Travel": "Voyages",
   "Savings & Investing": "Épargne et investissement",
   "Internal Transfer": "Virement interne",
