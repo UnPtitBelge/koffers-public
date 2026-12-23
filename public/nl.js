@@ -539,6 +539,8 @@ window.KOFFERS_NL = {
   "Filters ({0})": "Filters ({0})",
   "{0} transaction": "{0} verrichting",
   "{0} transactions": "{0} verrichtingen",
+  "{0} of {1} shown": "{0} van {1} getoond",
+  "Show {0} more": "Toon er nog {0}",
   "{0} of {1} transactions": "{0} van {1} verrichtingen",
   "{0}% of {1}": "{0}% van {1}",
   "Click to switch between Personal and Shared": "Klik om te wisselen tussen Persoonlijk en Gedeeld",

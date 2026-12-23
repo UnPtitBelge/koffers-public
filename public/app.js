@@ -15,7 +15,8 @@
     const found = Object.hasOwn(TEXTS, key) ? TEXTS[key] : key;
     return Array.isArray(text) ? found.replace(/\{(\d)\}/g, (_, i) => {
       const value = String(values[i]);
-      return LANG !== "en" && /^-?\d+\.\d+$/.test(value) ? value.replace(".", ",") : value;
+      // One or two decimals only: "1.430" is a grouped Dutch count.
+      return LANG !== "en" && /^-?\d+\.\d{1,2}$/.test(value) ? value.replace(".", ",") : value;
     }) : found;
   }
 
@@ -3212,6 +3213,9 @@
       .sort((a, b) => b.date.localeCompare(a.date));
   }
 
+  const LEDGER_PAGE = 100;
+  let ledgerShown = LEDGER_PAGE, ledgerFilter = "", ledgerList = [];
+
   function renderTransactions() {
     const q = (document.getElementById("txSearch").value || "").trim().toLowerCase();
     const cat = document.getElementById("txCatFilter").value;
@@ -3247,42 +3251,67 @@
       (filtered ? L`${rows.length} of ${visible.length} transactions`
         : visible.length === 1 ? L`${visible.length} transaction` : L`${visible.length} transactions`);
 
-    const optionsHtml = (selected) =>
-      CATEGORIES.map((c) => `<option value="${escapeHtml(c)}" ${c === selected ? "selected" : ""}>${escapeHtml(L(c))}</option>`).join("");
-
-    document.getElementById("txLedgerBody").innerHTML = rows.length
-      ? rows.map((t) => {
-          const own = getTxOwnership(t);
-          const w = getTxWeight(t, activeScope);
-          const shownAmt = (Number(t.amount) || 0) * w;
-          const ownPill = own === "shared" ? "pill-shared" : "pill-personal";
-          const ownLabel = own === "shared" ? L("Shared") : L("Personal");
-          const shareNote = own === "shared" && activeScope === "my_share"
-            ? `<div class="muted mono">${L`${Math.round(w * 100)}% of ${fmtEUR(t.amount)}`}</div>`
-            : "";
-          return `
-            <tr>
-              <td class="mono">${escapeHtml(t.date)}</td>
-              <td>
-                <div>${escapeHtml(L(t.account || "Manual"))}</div>
-                <button class="pill ${ownPill}" style="border:none;cursor:pointer;margin-top:3px;" data-tx-own="${escapeHtml(t.id)}" title="${L("Click to switch between Personal and Shared")}">${ownLabel}</button>
-              </td>
-              <td><strong>${escapeHtml(t.merchant)}</strong>${renderSourceBadge(t.catSource)}</td>
-              <td><select aria-label="${L("Category")}" data-tx-cat="${escapeHtml(t.id)}">${optionsHtml(t.category)}</select></td>
-              <td>
-                <div class="tx-actions">
-                  <button class="btn btn-sm ${isExcluded(t) ? "btn-primary" : ""}" data-tx-transfer="${escapeHtml(t.id)}">
-                    ${isExcluded(t) ? L("Excluded") : L("Counted")}
-                  </button>
-                  ${Number(t.amount) < 0 && (t.oneOff === true || !isExcluded(t)) ? `<button class="btn btn-sm ${t.oneOff === true ? "btn-primary" : ""}" data-tx-oneoff="${escapeHtml(t.id)}" aria-pressed="${t.oneOff === true}" title="${L("Leave this purchase out of suggested limits and recurring bills")}">${L("One-off")}</button>` : ""}
-                </div>
-              </td>
-              <td class="num mono sensitive" style="font-weight:700;color:${shownAmt >= 0 ? "var(--sage)" : "var(--text)"};">${fmtEUR(shownAmt)}${shareNote}</td>
-              <td class="num"><button class="btn btn-sm btn-danger" aria-label="${L("Remove transaction")}" data-del-tx="${escapeHtml(t.id)}">×</button></td>
-            </tr>
-          `;
-        }).join("")
+    // Every row carries a category select: years of them are only worth building when Activity is open.
+    const onScreen = document.getElementById("view-transactions").classList.contains("active");
+    const filter = JSON.stringify([activeScope, q, month, cat, acctF, flow]);
+    if (!onScreen || filter !== ledgerFilter) ledgerShown = LEDGER_PAGE;
+    ledgerFilter = filter;
+    ledgerList = rows;
+    document.getElementById("txLedgerBody").innerHTML = !onScreen ? "" : rows.length
+      ? rows.slice(0, ledgerShown).map(ledgerRowHtml).join("")
       : `<tr><td colspan="7" class="muted">${filtered ? L("No matches. Try clearing the filters.") : L("No transactions in this view yet. Add one or import a CSV in Banks.")}</td></tr>`;
+    renderLedgerMore(onScreen ? rows.length : 0);
+  }
+
+  function ledgerRowHtml(t) {
+    const optionsHtml = CATEGORIES.map((c) => `<option value="${escapeHtml(c)}" ${c === t.category ? "selected" : ""}>${escapeHtml(L(c))}</option>`).join("");
+    const own = getTxOwnership(t);
+    const w = getTxWeight(t, activeScope);
+    const shownAmt = (Number(t.amount) || 0) * w;
+    const ownPill = own === "shared" ? "pill-shared" : "pill-personal";
+    const ownLabel = own === "shared" ? L("Shared") : L("Personal");
+    const shareNote = own === "shared" && activeScope === "my_share"
+      ? `<div class="muted mono">${L`${Math.round(w * 100)}% of ${fmtEUR(t.amount)}`}</div>`
+      : "";
+    return `
+      <tr>
+        <td class="mono">${escapeHtml(t.date)}</td>
+        <td>
+          <div>${escapeHtml(L(t.account || "Manual"))}</div>
+          <button class="pill ${ownPill}" style="border:none;cursor:pointer;margin-top:3px;" data-tx-own="${escapeHtml(t.id)}" title="${L("Click to switch between Personal and Shared")}">${ownLabel}</button>
+        </td>
+        <td><strong>${escapeHtml(t.merchant)}</strong>${renderSourceBadge(t.catSource)}</td>
+        <td><select aria-label="${L("Category")}" data-tx-cat="${escapeHtml(t.id)}">${optionsHtml}</select></td>
+        <td>
+          <div class="tx-actions">
+            <button class="btn btn-sm ${isExcluded(t) ? "btn-primary" : ""}" data-tx-transfer="${escapeHtml(t.id)}">
+              ${isExcluded(t) ? L("Excluded") : L("Counted")}
+            </button>
+            ${Number(t.amount) < 0 && (t.oneOff === true || !isExcluded(t)) ? `<button class="btn btn-sm ${t.oneOff === true ? "btn-primary" : ""}" data-tx-oneoff="${escapeHtml(t.id)}" aria-pressed="${t.oneOff === true}" title="${L("Leave this purchase out of suggested limits and recurring bills")}">${L("One-off")}</button>` : ""}
+          </div>
+        </td>
+        <td class="num mono sensitive" style="font-weight:700;color:${shownAmt >= 0 ? "var(--sage)" : "var(--text)"};">${fmtEUR(shownAmt)}${shareNote}</td>
+        <td class="num"><button class="btn btn-sm btn-danger" aria-label="${L("Remove transaction")}" data-del-tx="${escapeHtml(t.id)}">×</button></td>
+      </tr>
+    `;
+  }
+
+  function renderLedgerMore(total) {
+    const shown = Math.min(ledgerShown, total), left = total - shown;
+    document.getElementById("txMore").hidden = total <= LEDGER_PAGE;
+    document.getElementById("txShown").textContent = L`${shown.toLocaleString(LOCALE)} of ${total.toLocaleString(LOCALE)} shown`;
+    const button = document.getElementById("btnTxMore");
+    button.hidden = !left;
+    button.textContent = L`Show ${Math.min(left, LEDGER_PAGE)} more`;
+  }
+
+  // Adds to the list instead of rebuilding it, so the rows on screen stay as they are.
+  function showMoreRows() {
+    const body = document.getElementById("txLedgerBody"), first = ledgerShown;
+    ledgerShown += LEDGER_PAGE;
+    body.insertAdjacentHTML("beforeend", ledgerList.slice(first, ledgerShown).map(ledgerRowHtml).join(""));
+    renderLedgerMore(ledgerList.length);
+    body.children[first].querySelector("button, select").focus();
   }
 
   function renderAll() {
@@ -4820,6 +4849,7 @@
 
     // Transactions
     document.getElementById("txSearch").addEventListener("input", renderTransactions);
+    document.getElementById("btnTxMore").addEventListener("click", showMoreRows);
     document.getElementById("txCatFilter").addEventListener("change", renderTransactions);
     document.getElementById("txAcctFilter").addEventListener("change", renderTransactions);
     const expense = document.getElementById("expense");
