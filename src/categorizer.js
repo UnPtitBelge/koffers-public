@@ -214,21 +214,21 @@ export const BELGIAN_BRAND_CATALOG = [
     ]
   },
 
-  // --- INSURANCE ---
-  // This late: "assurance" and "verzekering" must not win over a mutual fund, a rent or a pension saving.
-  {
-    category: "Insurance", keywords: [
-      "assurance", "verzekering", "insurance", "assurance habitation", "brandverzekering", "kbc verzekeringen",
-      "ethias", "ag insurance", "axa", "baloise", "allianz", "dkv", "p&v", "europ assistance", "flora "
-    ]
-  },
-
   // --- INTERNAL TRANSFERS ---
   {
     category: "Internal Transfer", keywords: [
       "spaarrekening", "compte epargne", "compte épargne", "epargne", "épargne",
       "eigen rekening", "compte propre", "own account", "virement interne", "overdracht eigen",
       "revolut", "wise", "n26", "belfius spaar", "argenta spaar", "kbc spaar", "ing spaar", "keypack"
+    ]
+  },
+
+  // --- INSURANCE ---
+  // This late: "assurance" and "verzekering" must not win over a mutual fund, a rent, a pension saving or a transfer between own accounts.
+  {
+    category: "Insurance", keywords: [
+      "assurance", "verzekering", "insurance", "assurance habitation", "brandverzekering", "kbc verzekeringen",
+      "ethias", "ag insurance", "axa", "baloise", "allianz", "dkv", "p&v", "europ assistance", "flora "
     ]
   },
 
@@ -270,8 +270,11 @@ const MCC_TO_CATEGORY = {
   "9211": "Taxes & Fines", "9222": "Taxes & Fines", "9311": "Taxes & Fines", "9399": "Taxes & Fines"
 };
 
-// A catalog word would file these wrongly ("clinique", "médecin", "bpost"), so they stay unknown. No accents here.
-const NOT_IN_CATALOG = /veterin|dierenarts|dierenkliniek|medecins[\s-]+sans[\s-]+frontieres|bpost[\s-]+ban(k|que)/;
+// Catalog groups that would file these names wrongly ("clinique", "médecin", "bpost"). No accents here.
+const WRONG_GROUP = {
+  "Healthcare": /veterin|dierenarts|dierenkliniek|medecins[\s-]+sans[\s-]+frontieres/,
+  "Utilities & Telecom": /bpost[\s-]+ban(k|que)/
+};
 
 // Short keywords must be whole words ("action" is not in "transaction").
 // Longer ones also match inside a word, for Dutch compounds such as "Dorpsbakkerij".
@@ -386,10 +389,10 @@ export function classifyLocal({ merchant, amount = 0, mcc = "", userRules = [] }
     };
   }
 
-  if (NOT_IN_CATALOG.test(rawLower.normalize("NFD").replace(/\p{M}/gu, ""))) return null;
-
   // Tier 2b: Comprehensive Belgian & European brand/market catalog
+  const unaccented = rawLower.normalize("NFD").replace(/\p{M}/gu, "");
   for (const group of CATALOG) {
+    if (WRONG_GROUP[group.category]?.test(unaccented)) continue;
     for (const { word, test } of group.keywords) {
       if (test(rawLower) || test(cleanLower)) {
         // Avoid classifying positive salary transfers as shopping/etc. unless explicit

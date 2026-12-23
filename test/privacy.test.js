@@ -370,6 +370,9 @@ test("insurers and insurance labels are Insurance, mutual funds stay Healthcare"
     ["Assurance épargne-pension", "Savings & Investing"], ["Loyer et assurance", "Kot / Housing"], ["CM Brussel", "Healthcare"], ["MC Zorgkas", "Healthcare"]]) {
     assert.equal(categoryOf(merchant), category, merchant);
   }
+  for (const merchant of ["Virement interne assurance", "Compte épargne assurance auto", "Spaarrekening verzekering", "Eigen rekening verzekering"]) {
+    assert.equal(categoryOf(merchant), "Internal Transfer", merchant);
+  }
   for (const mcc of ["5960", "6300"]) assert.equal(categoryOf("Zyxwv", -10, mcc), "Insurance", mcc);
 });
 
@@ -378,6 +381,11 @@ test("vets, Médecins Sans Frontières and bpost bank get no catalog match", () 
     "Dierenarts Claessens", "Veterinaire kliniek Zyxwv", "Bpost Banque", "BPOST BANK NV"]) assert.equal(categoryOf(merchant), undefined, merchant);
   for (const merchant of ["Clinique Saint-Jean", "Dr. Janssens"]) assert.equal(categoryOf(merchant), "Healthcare", merchant);
   assert.equal(categoryOf("bpost"), "Utilities & Telecom");
+  // Only the wrong group is skipped: the others decide as usual.
+  for (const [merchant, category, amount] of [["Virement interne vétérinaire", "Internal Transfer"], ["Spaarrekening dierenarts", "Internal Transfer"],
+    ["Salaire clinique vétérinaire", "Salary", 900], ["Virement interne bpost banque", "Internal Transfer"]]) {
+    assert.equal(categoryOf(merchant, amount), category, merchant);
+  }
   // A rule of the user and a bank code still decide.
   assert.equal(classifyLocal({ merchant: "Dierenarts Claessens", amount: -10, userRules: [{ keyword: "claessens", category: "Pets" }] }).category, "Pets");
   assert.equal(categoryOf("Dierenarts Claessens", -10, "8099"), "Healthcare");

@@ -2483,6 +2483,17 @@ test("sorting again moves a catalog premium out of housing without changing any 
   assert.deepEqual(spendTotals(a), before);
 });
 
+test("a transfer between own accounts naming insurance stays out of spending", async () => {
+  const debit = (id, merchant) => policy(id, merchant, { date: TODAY, category: "Other", catSource: "fallback" });
+  const a = page({ transactions: [debit("1", "Virement interne assurance"), debit("2", "Ethias")] },
+    async (url, init) => Response.json(url !== "/api/categorize" ? { ok: true }
+      : { results: JSON.parse(init.body).items.map(item => ({ id: item.id, ...classifyLocal(item) })) }));
+  a.fire("btnSmartSortLedger", "click", {});
+  await new Promise(setImmediate);
+  assert.deepEqual(plain(a.state.transactions.map(t => [t.category, t.isTransfer])), [["Internal Transfer", true], ["Insurance", false]]);
+  assert.deepEqual(spendTotals(a), [50, 0, 50]);
+});
+
 test("every name of insurance typed as a new category is the built-in one", async () => {
   for (const name of ["Insurance", "insurances", "Assurance", "ASSURANCES", "verzekering", "Verzekeringen"]) {
     const a = await suggest({ "Toutou Salon": "Pets" });
