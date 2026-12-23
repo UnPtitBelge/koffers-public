@@ -99,7 +99,7 @@ test("request logs do not keep addresses or bank codes", () => {
 });
 
 test("the app never displays text taken from its address", async () => {
-  const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const source = ["situation.js", "app.js"].map(f => readFileSync(new URL("../public/" + f, import.meta.url), "utf8")).join("\n");
   const shown = async code => {
     const context = vm.createContext({
       URLSearchParams, crypto, messages: [], setTimeout: () => 1, clearTimeout() {},

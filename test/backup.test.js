@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+const source = ["situation.js", "app.js"].map(f => readFileSync(new URL("../public/" + f, import.meta.url), "utf8")).join("\n");
 const passphrase = "correct horse";
 
 function app() {
@@ -73,4 +73,16 @@ test("a backup with years of transactions can be saved and restored", async () =
   await b.restore(saved);
   assert.equal(b.state.transactions.length, 8000);
   assert.equal(b.state.transactions[7999].merchant, "Café fictif 7999");
+});
+
+test("an encrypted backup restores shifts, the official balance and subscriptions", async () => {
+  const a = app(), kept = {
+    shifts: [{ id: "s1", date: "2026-03-10", minutes: 330, employer: "Café Test", rate: 13.5, student: true }],
+    officialHours: { date: "2026-03-12", remaining: 400 },
+    subscriptions: [{ id: "a", name: "Music", cents: 1099, period: "month", nextDate: "", merchant: "", accountId: "", cancelledOn: "" }]
+  };
+  Object.assign(a.state.budget, kept);
+  const saved = await a.save(), b = app();
+  await b.restore(saved);
+  for (const [key, value] of Object.entries(kept)) assert.deepEqual(JSON.parse(JSON.stringify(b.state.budget[key])), value);
 });

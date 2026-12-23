@@ -30,7 +30,7 @@ function browser({ setup = "", revision = "r1", answer = true, fail = false } = 
     window: { addEventListener() {}, confirm: text => { questions.push(text); return answer; } },
     localStorage: { getItem: k => local.get(k) ?? null, setItem: (k, v) => local.set(k, v), removeItem: k => local.delete(k) }
   });
-  vm.runInContext(read("app.js").replace(/\}\)\(\);\s*$/, `
+  vm.runInContext((read("situation.js") + read("app.js")).replace(/\}\)\(\);\s*$/, `
     renderAll = () => {}; showToast = text => messages.push(text);
     edgeStatus = { ok: true, kvEnabled: true, authMode: "cf-access" };
     base = "r1"; syncDirty = false;

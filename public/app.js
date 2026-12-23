@@ -2,6 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "koffers_state_v2";
+  const Situation = window.KoffersSituation;
 
   // English is the source text. Stored values such as categories stay in English.
   const LANG = localStorage.getItem("koffers_lang") ||
@@ -85,6 +86,8 @@
       guide: "new",
       // Where to resume a guide left halfway, or empty.
       guideStep: "",
+      // The "Are you studying?" card on Overview was answered or put aside.
+      studiesAsked: false,
       // Sending unknown merchant names to outside services is opt-in.
       merchantLookup: false,
       accounts: [],
@@ -120,7 +123,8 @@
           "Study & Books": 0,
           "Shopping": 0,
           "Subscriptions": 0
-        }
+        },
+        ...Situation.cleanSituation()
       },
       rules: [
         { keyword: "delhaize", category: "Groceries" },
@@ -180,6 +184,7 @@
         // Keep the old hours tracker for existing hourly plans without inferring student status.
         tracking: raw.budget?.hoursMonth || raw.budget?.hoursYtdPrior ? "hourly" : "off",
         ...(raw.budget || {}),
+        ...Situation.cleanSituation(raw.budget),
         goal: { ...base.budget.goal, ...raw.budget?.goal },
         envelopes: { ...base.budget.envelopes, ...((raw.budget && raw.budget.envelopes) || {}) }
       },
@@ -216,6 +221,7 @@
     if (!b) return false;
     const keys = ["salary", "independent", "studentHours", "hourlyRate", "hoursMonth", "fixedSupport", "survivalBaseline", "bufferBalance", "hoursYtdPrior"];
     if (keys.some((k) => Number(b[k]) > 0)) return true;
+    if (b.shifts?.length || b.subscriptions?.length || b.officialHours || b.hoursOpening) return true;
     if (b.goal?.name || Number(b.goal?.target) > 0 || Number(b.goal?.saved) > 0) return true;
     return Object.values(b.envelopes || {}).some(v => Number(v) > 0) ||
       Object.values(b.limitsByScope || {}).some(limits => Object.values(limits).some(v => Number(v) > 0));
