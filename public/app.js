@@ -80,7 +80,9 @@
   // Names an own category may have had for what is now built in.
   const ADOPTED_NAMES = {
     "Insurance": ["insurance", "insurances", "assurance", "assurances", "verzekering", "verzekeringen"],
-    "Business expenses": ["business expenses", "business costs", "professional costs", "frais professionnels", "frais pro", "beroepskosten"]
+    "Business expenses": ["business expenses", "business costs", "professional costs", "frais professionnels", "frais pro", "beroepskosten"],
+    // The label shown before the student word was dropped from the French and Dutch display.
+    "Kot / Housing": ["kot / logement", "kot / wonen"]
   };
   const builtinFor = (name) => Object.keys(ADOPTED_NAMES).find((builtin) => ADOPTED_NAMES[builtin].includes(name.toLowerCase()));
 

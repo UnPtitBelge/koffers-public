@@ -295,7 +295,7 @@ window.KOFFERS_FR = {
   "Save / Update Curvo": "Enregistrer Curvo",
   "Student Paycheck": "Salaire étudiant",
   "Allowance / Support": "Allocation / Aide",
-  "Kot / Housing": "Kot / Logement",
+  "Kot / Housing": "Logement",
   "Utilities & Telecom": "Énergie et télécom",
   "Groceries": "Courses",
   "Transportation": "Transport",
@@ -1168,5 +1168,6 @@ window.KOFFERS_FR = {
   "No account": "Aucun compte",
   "{0} already paid": "{0} déjà payés",
   "Social contributions: {0} paid on {1}": "Cotisations sociales : {0} payés le {1}",
-  "Everyday accounts after these bills: {0}, of which {1} to set aside": "Comptes courants après ces factures : {0}, dont {1} à mettre de côté"
+  "Everyday accounts after these bills: {0}, of which {1} to set aside": "Comptes courants après ces factures : {0}, dont {1} à mettre de côté",
+  "Pension, allowance, scholarship or other support": "Pension, allocations, bourse ou autre aide"
 };

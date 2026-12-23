@@ -295,7 +295,7 @@ window.KOFFERS_NL = {
   "Save / Update Curvo": "Curvo bewaren",
   "Student Paycheck": "Studentenloon",
   "Allowance / Support": "Toelage / Steun",
-  "Kot / Housing": "Kot / Wonen",
+  "Kot / Housing": "Wonen",
   "Utilities & Telecom": "Energie en telecom",
   "Groceries": "Boodschappen",
   "Transportation": "Vervoer",
@@ -1168,5 +1168,6 @@ window.KOFFERS_NL = {
   "No account": "Geen rekening",
   "{0} already paid": "{0} al betaald",
   "Social contributions: {0} paid on {1}": "Sociale bijdragen: {0} betaald op {1}",
-  "Everyday accounts after these bills: {0}, of which {1} to set aside": "Zichtrekeningen na deze facturen: {0}, waarvan {1} opzij te zetten"
+  "Everyday accounts after these bills: {0}, of which {1} to set aside": "Zichtrekeningen na deze facturen: {0}, waarvan {1} opzij te zetten",
+  "Pension, allowance, scholarship or other support": "Pensioen, uitkering, beurs of andere steun"
 };
