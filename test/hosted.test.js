@@ -277,20 +277,60 @@ test("the hosted configuration is a separate Worker with no bank, AI or public a
   }
 });
 
-test("the member command only touches the beta list and checks the address", async () => {
+test("one command opens both locks, then invites", async () => {
   const { manageMembers } = await import("../scripts/members.mjs");
-  const calls = [];
-  const run = args => {
-    calls.push(args);
-    if (args.includes("namespace")) return JSON.stringify([{ id: "1", title: "koffers" }, { id: "2", title: "koffers-beta" }]);
-    return args.includes("list") ? JSON.stringify([{ name: "member:" + ALICE }]) : "";
+  const beta = ({ listed = [ALICE], group = { id: "g1", name: "Koffers beta" }, guarded = "g1", signedIn = true, mail = true } = {}) => {
+    const calls = [];
+    const wrangler = args => {
+      calls.push(args.join(" "));
+      if (args.includes("namespace")) return JSON.stringify([{ id: "1", title: "koffers" }, { id: "2", title: "koffers-beta" }]);
+      if (args[0] === "email" && !mail) throw new Error("plan");
+      return args.includes("list") ? JSON.stringify(listed.map(email => ({ name: "member:" + email }))) : "";
+    };
+    const access = args => {
+      if (!signedIn) throw new Error("not signed in");
+      calls.push(args.join(" "));
+      if (args[0] === "applications") return [{ domain: "koffers-beta.chouket.be", policies: [{ include: [{ group: { id: guarded } }] }] }];
+      return args[1] === "list" ? [{ id: "g0", name: "Koffers beta testers" }, group].filter(Boolean) : { id: "g1" };
+    };
+    return { calls, manage: (...args) => manageMembers(args, { wrangler, access }) };
   };
-  assert.deepEqual(manageMembers(["add", "Alice@Example.org"], run), [ALICE]);
-  assert.deepEqual(calls[1], ["kv", "key", "put", "member:" + ALICE, "active", "--namespace-id", "2", "--remote"]);
-  manageMembers(["remove", ALICE], run);
-  assert.deepEqual(calls[4], ["kv", "key", "delete", "member:" + ALICE, "--namespace-id", "2", "--remote"]);
-  const count = calls.length;
-  for (const bad of [["add", "nope"], ["add"], ["erase", ALICE], ["add", "--remote@x y"]]) assert.throws(() => manageMembers(bad, run));
-  assert.equal(calls.length, count);
-  assert.throws(() => manageMembers(["list"], () => "[]"), /koffers-beta/);
+  const both = `{"name":"Koffers beta","include":[{"email":{"email":"${ALICE}"}},{"email":{"email":"${BOB}"}}]}`;
+
+  // The list does not show Bob yet: he must be in the group all the same.
+  const s = beta();
+  assert.deepEqual(s.manage("add", " " + BOB.toUpperCase()), { members: [ALICE, BOB], invitation: "sent" });
+  assert.deepEqual(s.calls.slice(1, 5), ["rule-groups list --name Koffers beta", `kv key put member:${BOB} active --namespace-id 2 --remote`,
+    "kv key list --prefix member: --namespace-id 2 --remote", `rule-groups update g1 --body ${both}`]);
+  assert.match(s.calls.at(-1), new RegExp(`^email sending send .*--reply-to contact@chouket\\.be --to ${BOB} `));
+
+  const gone = beta({ listed: [ALICE, BOB] });
+  assert.deepEqual(gone.manage("remove", BOB), { members: [ALICE] });
+  assert.ok(gone.calls.includes(`kv key delete member:${BOB} --namespace-id 2 --remote`));
+  assert.ok(!gone.calls.at(-1).includes(BOB));
+  const last = beta();
+  assert.deepEqual(last.manage("remove", ALICE), { members: [] });
+  assert.ok(!last.calls.some(call => call.includes("--body")), "an empty group is refused by Access");
+
+  // No invitation while the door is not guarded by the group.
+  for (const options of [{ group: null, guarded: "other" }, { guarded: "other" }]) {
+    const closed = beta(options);
+    assert.throws(() => closed.manage("add", BOB), /does not use the group/);
+    assert.ok(closed.calls.includes(`rule-groups ${options.group === null ? "create" : "update g1"} --body ${both}`));
+    assert.ok(!closed.calls.some(call => call.startsWith("email")));
+  }
+  const out = beta({ signedIn: false });
+  assert.throws(() => out.manage("add", BOB), /not signed in/);
+  assert.ok(!out.calls.some(call => call.startsWith("kv key")), "nothing changed");
+  const unsent = beta({ mail: false }).manage("add", BOB);
+  assert.deepEqual(unsent.members, [ALICE, BOB]);
+  assert.match(unsent.invitation, /https:\/\/koffers-beta\.chouket\.be[\s\S]*12 caractères/);
+
+  assert.deepEqual(beta({ signedIn: false }).manage("list"), { members: [ALICE] });
+  for (const bad of [["add", "nope"], ["add"], ["erase", ALICE], ["add", "--remote@x y"]]) {
+    const none = beta();
+    assert.throws(() => none.manage(...bad), /Use: npm run members/);
+    assert.equal(none.calls.length, 0);
+  }
+  assert.throws(() => manageMembers(["list"], { wrangler: () => "[]" }), /koffers-beta/);
 });
