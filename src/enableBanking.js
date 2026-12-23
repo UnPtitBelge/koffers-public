@@ -133,14 +133,28 @@ export async function closeBankSession(env, sessionId) {
   }
 }
 
+// Banks send their history in pages. The next page needs the same parameters plus the key, even after an empty page.
+async function fetchTransactions(env, accountUid, dateFromIso) {
+  const query = new URLSearchParams({ date_from: dateFromIso });
+  const read = () => ebFetch(env, `/accounts/${encodeURIComponent(accountUid)}/transactions?${query}`, { method: "GET" });
+  let page = await read();
+  const transactions = page.transactions || [];
+  // shortcut: 20 pages per account, raise it if a sync reports missing older transactions
+  for (let count = 1; page.continuation_key && count < 20; count++) {
+    query.set("continuation_key", page.continuation_key);
+    const next = await read().catch(() => null);
+    // Keep what was read. The key left over tells the app that some is missing.
+    if (!next) break;
+    transactions.push(...(next.transactions || []));
+    page = next;
+  }
+  return { transactions, continuation_key: page.continuation_key || null };
+}
+
 export async function fetchAccountSnapshot(env, accountUid, dateFromIso) {
   const [balances, transactions] = await Promise.all([
     ebFetch(env, `/accounts/${encodeURIComponent(accountUid)}/balances`, { method: "GET" }),
-    ebFetch(
-      env,
-      `/accounts/${encodeURIComponent(accountUid)}/transactions${dateFromIso ? `?date_from=${encodeURIComponent(dateFromIso)}` : ""}`,
-      { method: "GET" }
-    )
+    fetchTransactions(env, accountUid, dateFromIso)
   ]);
   return { balances, transactions };
 }

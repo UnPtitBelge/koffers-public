@@ -220,6 +220,76 @@ test("K07 correcting the payer on a legacy PSD2 row does not double income", () 
   assert.equal(a.state.transactions[0].category, "Allowance / Support");
 });
 
+const bankLine = (entry_reference, date, amount, name, more = { booking_date: date, value_date: date }) => ({
+  entry_reference, credit_debit_indicator: "DBIT", transaction_amount: { amount }, creditor: { name }, ...more
+});
+
+test("a bank that only sends transaction_date keeps its real dates", () => {
+  const a = app();
+  const lines = [
+    bankLine("r1", "", "5.00", "Cafe", { booking_date: null, value_date: null, transaction_date: "2026-11-23" }),
+    bankLine("r2", "2026-11-30", "6.00", "Shop", { booking_date: "2026-11-30", value_date: "2026-11-29", transaction_date: "2026-11-28" }),
+    bankLine("r3", "", "7.00", "Undated", {})
+  ];
+  a.mergeEnableBankingPayload([{ uid: "a", bank: "Bank", transactions: { transactions: lines } }]);
+  assert.deepEqual([...a.state.transactions.map(t => t.date)].sort(), ["2026-11-23", "2026-11-30"]);
+  assert.match(a.messages.at(-1), /2 new tx.*1 invalid rows skipped\.$/);
+});
+
+test("a sync repairs the dates and copies left by the first bank import", () => {
+  const a = app(), dated = date => ({ booking_date: null, value_date: null, transaction_date: date });
+  const lines = {
+    one: [bankLine("B1", "", "3.00", "Cafe", dated("2026-12-01")), bankLine("B2", "", "3.00", "Cafe", dated("2026-12-05")),
+      bankLine("B3", "", "40.00", "Shoes", dated("2026-12-07"))],
+    two: [bankLine("K1", "2026-11-09", "20.00", "Desk"), bankLine("K2", "2026-11-09", "21.00", "Chair"), bankLine("K3", "2026-11-10", "22.00", "Lamp")]
+  };
+  const payload = [
+    { uid: "u1", bank: "Bank One", iban: "BE11111111111111", transactions: { transactions: lines.one } },
+    { uid: "u2", bank: "Bank Two", iban: "BE22222222222222", transactions: { transactions: lines.two } }
+  ];
+  // The first import saved no account, used the sync day when it found no date, and dropped equal purchases (B2).
+  const first = (ref, n, account, date, amount, merchant, more) => ({ id: `ebtx-${ref}-${n}`, date, account, merchant, category: "Shopping", amount: -amount, isTransfer: false, ...more });
+  const copy = (ref, date, amount, merchant, more) => ({ id: "ebtx-copy" + ref, bankRef: ref, accountId: "eb-u2", account: "Bank Two", ownership: "personal", date, merchant, category: "Shopping", amount: -amount, isTransfer: false, ...more });
+  a.state.accounts.push({ id: "eb-u1", uid: "u1", bank: "Renamed", ownership: "personal" }, { id: "eb-u2", uid: "u2", bank: "Bank Two", ownership: "personal" });
+  a.state.transactions.push(
+    copy("K1", "2026-11-09", 20, "Desk"), copy("K2", "2026-11-09", 21, "Chair", { category: "Travel", catSource: "learned" }), copy("K3", "2026-11-10", 22, "Lamp"),
+    first("B1", 0, "Bank One", "2026-12-21", 3, "Cafe", { category: "Travel", catSource: "learned" }), first("B3", 1, "Bank One", "2026-12-21", 40, "Shoes"),
+    first("K1", 2, "Bank Two", "2026-11-09", 20, "Desk", { isTransfer: true, manualInclusion: true }),
+    first("K2", 3, "Bank Two", "2026-11-09", 21, "Chair", { oneOff: true, category: "Groceries", catSource: "learned" }),
+    first("K3", 4, "Bank Two", "2026-11-10", 22, "Lamp", { ownership: "shared" }),
+    // Not from this bank answer: same reference elsewhere, same reference with another amount, a manual row.
+    first("B1", 5, "Bank Three", "2026-12-21", 3, "Cafe"), first("K3", 6, "Bank Two", "2026-12-21", 99, "Other"),
+    { id: "tx-1", date: "2026-12-21", account: "Bank One", merchant: "Cafe", amount: -3 }
+  );
+  a.state.budget.usualPurchases = ["ebtx-K1-2"];
+  a.mergeEnableBankingPayload(payload);
+  const byRef = ref => a.state.transactions.filter(t => t.bankRef === ref);
+  assert.deepEqual(["B1", "B2", "B3", "K1", "K2", "K3"].map(ref => byRef(ref).map(t => t.date).join()),
+    ["2026-12-01", "2026-12-05", "2026-12-07", "2026-11-09", "2026-11-09", "2026-11-10"]);
+  assert.equal(byRef("B1")[0].accountId, "eb-u1");
+  assert.equal(byRef("B1")[0].category, "Travel");
+  assert.deepEqual([byRef("K1")[0].isTransfer, byRef("K1")[0].manualInclusion], [true, true]);
+  assert.deepEqual([byRef("K2")[0].oneOff, byRef("K2")[0].category], [true, "Travel"]);
+  assert.equal(byRef("K3")[0].ownership, "shared");
+  assert.deepEqual([...a.state.budget.usualPurchases], ["ebtx-copyK1"]);
+  assert.deepEqual([...a.state.transactions.filter(t => !t.bankRef).map(t => t.id)], ["ebtx-B1-5", "ebtx-K3-6", "tx-1"]);
+  assert.match(a.messages.at(-1), / 1 new tx.* 2 dates corrected, 3 duplicates removed\.$/);
+
+  const settled = JSON.stringify(a.state.transactions);
+  a.mergeEnableBankingPayload(payload);
+  assert.equal(JSON.stringify(a.state.transactions), settled);
+  assert.match(a.messages.at(-1), / 0 new tx.*skipped\.$/);
+});
+
+test("a sync says when a bank's older transactions are missing", () => {
+  const a = app(), bank = { uid: "a", bank: "Bank One", transactions: { transactions: [bankLine("r1", "2026-11-30", "6.00", "Shop")] } };
+  a.mergeEnableBankingPayload([bank]);
+  assert.doesNotMatch(a.messages.at(-1), /older/);
+  bank.transactions.continuation_key = "next";
+  a.mergeEnableBankingPayload([bank]);
+  assert.match(a.messages.at(-1), /Some older transactions could not be loaded: Bank One\./);
+});
+
 test("Activity combines month, search, account and category without reordering saved data", () => {
   const a = app();
   const rows = [

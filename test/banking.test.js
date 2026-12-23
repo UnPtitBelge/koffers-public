@@ -103,6 +103,38 @@ test("disconnecting everything keeps only the connections that failed", async t 
   assert.equal(JSON.parse(f.kv.get(OTHER)).length, 1);
 });
 
+test("a sync reads every page of a bank's history and keeps what it got when a page fails", async t => {
+  const f = bankServer(t), asked = [];
+  f.kv.set(MINE, JSON.stringify([session("s1", "Bank One", "u1", "u2", "u3")]));
+  const pages = {
+    u1: { "": [["a"], "k 1"], "k 1": [[], "k2"], k2: [["b"], null] },
+    u2: { "": [["c"], "k1"], k1: null },
+    u3: { "": [["d"], "again"], again: [["e"], "again"] }
+  };
+  globalThis.fetch = async url => {
+    const { pathname, searchParams: query } = new URL(url), uid = pathname.split("/")[2];
+    if (pathname.endsWith("/balances")) return Response.json({ balances: [] });
+    asked.push({ uid, from: query.get("date_from"), key: query.get("continuation_key") || "" });
+    const page = pages[uid][query.get("continuation_key") || ""];
+    return page ? Response.json({ transactions: page[0].map(entry_reference => ({ entry_reference })), continuation_key: page[1] })
+      : Response.json({ message: "Too many requests" }, { status: 429 });
+  };
+  const res = await f.send("/api/banking/sync", {});
+  assert.equal(res.status, 200);
+  const [one, two, three] = (await res.json()).accounts.map(a => a.transactions);
+  const refs = r => r.transactions.map(x => x.entry_reference).join("");
+  assert.deepEqual([refs(one), one.continuation_key], ["ab", null]);
+  assert.deepEqual([refs(two), two.continuation_key], ["c", "k1"]);
+  // A bank that never ends its history cannot keep the Worker busy.
+  assert.deepEqual([asked.filter(a => a.uid === "u3").length, three.continuation_key], [20, "again"]);
+  assert.deepEqual(asked.filter(a => a.uid === "u1").map(a => a.key), ["", "k 1", "k2"]);
+  assert.equal(new Set(asked.map(a => a.from)).size, 1);
+  assert.match(asked[0].from, /^\d{4}-\d\d-\d\d$/);
+
+  pages.u1[""] = null;
+  assert.equal((await f.send("/api/banking/sync", {})).status, 429);
+});
+
 // The production client. respond answers each request it makes.
 function browser(respond, answers = []) {
   const source = ["situation.js", "app.js"].map(f => readFileSync(new URL("../public/" + f, import.meta.url), "utf8")).join("\n");

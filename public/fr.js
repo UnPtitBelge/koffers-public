@@ -1089,5 +1089,7 @@ window.KOFFERS_FR = {
   "Changed suggestions": "Suggestions modifiées",
   "Accepted limits": "Limites acceptées",
   "You refused {0} in {1}. New amount: {2}.": "Tu as refusé {0} en {1}. Nouveau montant : {2}.",
-  "Last month’s amount was closer recently": "Le montant du mois précédent était plus proche ces derniers temps"
+  "Last month’s amount was closer recently": "Le montant du mois précédent était plus proche ces derniers temps",
+  "{0} dates corrected, {1} duplicates removed.": "{0} dates corrigées, {1} doublons retirés.",
+  "Some older transactions could not be loaded: {0}.": "Des opérations plus anciennes n’ont pas pu être chargées : {0}."
 };

@@ -1089,5 +1089,7 @@ window.KOFFERS_NL = {
   "Changed suggestions": "Gewijzigde voorstellen",
   "Accepted limits": "Aanvaarde limieten",
   "You refused {0} in {1}. New amount: {2}.": "Je wees {0} af in {1}. Nieuw bedrag: {2}.",
-  "Last month’s amount was closer recently": "Het bedrag van de vorige maand zat de laatste tijd dichterbij"
+  "Last month’s amount was closer recently": "Het bedrag van de vorige maand zat de laatste tijd dichterbij",
+  "{0} dates corrected, {1} duplicates removed.": "{0} datums verbeterd, {1} dubbele verrichtingen verwijderd.",
+  "Some older transactions could not be loaded: {0}.": "Sommige oudere verrichtingen konden niet worden geladen: {0}."
 };
