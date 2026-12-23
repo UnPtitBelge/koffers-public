@@ -97,6 +97,22 @@ window.KoffersSituation = (function () {
   const PRIORITY_KINDS = ["hours", "selfEmployed", "selfEmployedMain", "flexible", "variable", "reserve", "recurring"];
   const CATEGORY_PRIORITIES = ["limit", "trend"];
   const SCOPES = ["personal", "my_share", "shared", "all"];
+  const MAX_CATEGORIES = 20;
+
+  // The trust boundary for category names, the AI's included: nothing that could become markup.
+  function cleanCategoryName(raw) {
+    const name = typeof raw !== "string" ? "" : raw.normalize("NFC").replace(/\s+/g, " ")
+      .replace(/[^\p{L}\p{M}\p{N} &'’\/.()-]/gu, "").replace(/ +/g, " ").trim();
+    // "constructor" and the like would read as values of the limit tables.
+    return name.length >= 2 && name.length <= 30 && !(name in {}) ? name : "";
+  }
+
+  function cleanCategories(raw, builtin = []) {
+    const seen = new Set(builtin.map(c => c.toLowerCase()));
+    return list(raw).map(cleanCategoryName)
+      .filter(name => name && !seen.has(name.toLowerCase()) && seen.add(name.toLowerCase()))
+      .slice(0, MAX_CATEGORIES);
+  }
 
   function cleanAdviceEntry(raw, categories) {
     if (!raw || typeof raw.id !== "string" || !raw.id || !isDate(raw.date) || !Number.isInteger(raw.version) || raw.version < 1 ||
@@ -620,5 +636,5 @@ window.KoffersSituation = (function () {
   // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
   const asksOpening = budget => !list(budget.shifts).length;
 
-  return { ADVICE_VERSION, cleanAdvice, adviceHides, lastAnswer, suggestLimit, checkPredictions, householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, monthlySummary, netWorthByMonth, unusualPurchases, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  return { MAX_CATEGORIES, cleanCategoryName, cleanCategories, ADVICE_VERSION, cleanAdvice, adviceHides, lastAnswer, suggestLimit, checkPredictions, householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, monthlySummary, netWorthByMonth, unusualPurchases, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();

@@ -1123,6 +1123,8 @@ tbody tr:hover { background: #f4f6ef; }
 #guide [type=checkbox] { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; accent-color: var(--primary); }
 .guide-check { display: flex; align-items: center; gap: 9px; min-height: 44px; font-size: 13px; cursor: pointer; }
 .guide-check [type=checkbox] { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; accent-color: var(--primary); }
+#categoryNames span { min-width: 0; overflow-wrap: anywhere; }
+#categoryGroups .field { width: 100%; }
 #vaultDialog .field { margin-bottom: 12px; }
 #vaultDialog input[type=password] { width: 100%; }
 #vaultError { color: var(--accent); min-height: 1.4em; }

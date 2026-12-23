@@ -1,3 +1,4 @@
+import { AI_MODEL } from "./categorizer.js";
 import { jsonResponse } from "./security.js";
 
 const IDEA_KINDS = ["shortfall", "flexible", "hours", "variable", "reserve", "limit", "trend", "recurring"];
@@ -16,7 +17,7 @@ export async function prioritizeIdeas(request, ai) {
   let timer;
   try {
     const output = await Promise.race([
-      ai.run("@cf/meta/llama-3.1-8b-instruct-fp8-fast", {
+      ai.run(AI_MODEL, {
         messages: [
           { role: "system", content: "Choose one supplied budget signal to explore for the user's goal. Always prioritize shortfall, then high priority over normal. Choose check for verifying recorded data, or next for planning a change. Return JSON only with exactly two fields, kind (an exact supplied kind) and lens (check or next)." },
           { role: "user", content: JSON.stringify({ goal, signals }) }

@@ -559,7 +559,7 @@
               <button class="btn btn-sm" id="btnRecatAllBudget">Sort transactions</button>
               <div id="merchantLookupChoice">
                 <label class="guide-check"><input type="checkbox" id="merchantLookup"> Look up unknown merchants online</label>
-                <p class="muted">Off by default. When on, names of unknown merchants go to OpenStreetMap, Wikidata and, if configured, Cloudflare Workers AI. Amounts, dates and account numbers are not sent. A name can still reveal personal habits.</p>
+                <p class="muted">Off by default. When on, names of unknown merchants go to OpenStreetMap, Wikidata and, if configured, Cloudflare Workers AI. Workers AI also receives the names of your own categories. Amounts, dates and account numbers are not sent. A name can still reveal personal habits.</p>
               </div>
               <hr class="divider" />
               <div class="card-label" style="margin-bottom:6px;">Find a merchant</div>
@@ -568,6 +568,12 @@
                 <button class="btn btn-primary btn-sm" id="btnTestMerchant">Check</button>
               </div>
               <div class="tester-result" id="testMerchantResult"></div>
+
+              <div id="ownCategories" hidden>
+                <hr class="divider" />
+                <div class="card-label" style="margin-bottom:6px;">Your categories</div>
+                <div id="ownCategoryList"></div>
+              </div>
 
               <hr class="divider" />
 
@@ -750,7 +756,10 @@
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Transactions</h2>
-            <button class="btn btn-sm" id="btnSmartSortLedger" title="Suggest categories using merchant lookup services">Sort automatically</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-sm" id="btnSmartSortLedger" title="Sort transactions with your rules and the merchant catalog">Sort automatically</button>
+              <button class="btn btn-sm" id="btnSuggestCategories" hidden>Suggest categories</button>
+            </div>
           </div>
           <div class="ledger-tools">
             <input type="search" id="txSearch" aria-label="Search transactions" placeholder="Search activity…" />
@@ -797,6 +806,20 @@
   </div>
 
   <!-- MODAL: Add / Edit Account -->
+  <dialog class="modal" id="categoryReview" aria-labelledby="categoryTitle">
+    <div class="card-header">
+      <h2 class="card-title" id="categoryTitle">Suggest categories</h2>
+      <button class="btn btn-sm" id="closeCategories" data-close-modal="categoryReview">Close</button>
+    </div>
+    <div id="categoryNamesStep">
+      <p class="muted">These names and the names of your categories go to Cloudflare Workers AI. No amount, date or account number is sent. Untick any name you want to keep private.</p>
+      <div id="categoryNames"></div>
+      <button class="btn btn-primary" id="askCategories">Ask for suggestions</button>
+    </div>
+    <div id="categoryGroups" hidden></div>
+    <p class="muted" id="categoryStatus" role="status"></p>
+  </dialog>
+
   <dialog class="modal" id="ideaReview" aria-labelledby="ideaTitle">
     <div class="card-header">
       <h2 class="card-title" id="ideaTitle">Choose a focus</h2>

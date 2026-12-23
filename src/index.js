@@ -1,4 +1,5 @@
 import { prioritizeIdeas } from "./budgetFocus.js";
+import { isCategoryList, suggestCategories } from "./categorySuggestions.js";
 import {
   applySecurityHeaders,
   checkSameOrigin,
@@ -130,6 +131,14 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
       return prioritizeIdeas(request, env.AI);
     }
 
+    if (url.pathname === "/api/suggest-categories") {
+      if (request.method !== "POST") return jsonResponse({ error: "POST required" }, 405);
+      if (restricted || !env.AI || auth.mode !== "cf-access") {
+        return jsonResponse({ error: "AI suggestions unavailable" }, 403);
+      }
+      return suggestCategories(request, env.AI);
+    }
+
     // Intelligent Merchant / Brand / Market Categorization API
     if (url.pathname === "/api/categorize" && request.method === "POST") {
       try {
@@ -137,6 +146,7 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
         const items = Array.isArray(body.items) ? body.items.slice(0, MAX_CATEGORIZE_BATCH) : [];
         const userRules = Array.isArray(body.userRules) ? body.userRules : [];
         const allowExternal = !restricted && body.allowExternal === true;
+        const categories = isCategoryList(body.categories) ? body.categories : [];
 
         // Deduplicate external lookups within the same batch
         const results = [];
@@ -146,7 +156,7 @@ h1{margin:0 0 8px;font-size:20px;color:#175A63;}p{line-height:1.6;color:#4B524E;
         for (const item of items) {
           const permitExt = allowExternal && externalCount < MAX_EXTERNAL_PER_BATCH;
           const res = await classifyMerchantIntelligent(item, env, userRules, {
-            allowExternal: permitExt, onLookup: () => { externalCount++; }
+            allowExternal: permitExt, categories, onLookup: () => { externalCount++; }
           });
           results.push({ id: item.id, merchant: item.merchant, ...res });
         }

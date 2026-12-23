@@ -49,9 +49,18 @@
     "Subscriptions",
     "Healthcare",
     "Travel",
+    "Taxes & Fines",
+    "Other",
     "Savings & Investing",
     "Internal Transfer"
   ];
+
+  // Never proposed for an expense: income, money kept, and the absence of a category.
+  const NOT_SPENDING = [
+    "Income", "Salary", "Self-employment", "Student Paycheck", "Allowance / Support",
+    "Savings & Investing", "Internal Transfer"
+  ];
+  const allCategories = () => [...CATEGORIES, ...state.categories];
 
   const ESSENTIAL_CATS = new Set([
     "Kot / Housing",
@@ -92,6 +101,8 @@
       studiesAsked: false,
       // Sending unknown merchant names to outside services is opt-in.
       merchantLookup: false,
+      // Category names the user accepted, next to the built-in ones.
+      categories: [],
       // Recommendation history, kept only with permission.
       advice: Situation.cleanAdvice(),
       accounts: [],
@@ -174,6 +185,7 @@
   function migrateState(raw) {
     const base = createEmptyState();
     if (!raw || typeof raw !== "object") return base;
+    const categories = Situation.cleanCategories(raw.categories, CATEGORIES);
     const migrated = {
       ...base,
       ...raw,
@@ -181,7 +193,8 @@
       updatedAt: Number(raw.updatedAt) || 0,
       guide: raw.guide || (hasMeaningfulState(raw) ? "hidden" : "new"),
       guideStep: GUIDE_STEPS.includes(raw.guideStep) ? raw.guideStep : "",
-      advice: Situation.cleanAdvice(raw.advice, CATEGORIES),
+      categories,
+      advice: Situation.cleanAdvice(raw.advice, [...CATEGORIES, ...categories]),
       portfolioMeta: { ...base.portfolioMeta, ...(raw.portfolioMeta || {}) },
       budget: {
         ...base.budget,
@@ -204,6 +217,7 @@
       transactions: Array.isArray(raw.transactions) ? raw.transactions : [],
       netWorthHistory: Array.isArray(raw.netWorthHistory) ? raw.netWorthHistory : []
     };
+    for (const name of categories) migrated.budget.envelopes[name] ??= 0;
     // Now held in budget.goals.
     delete migrated.budget.goal;
     return migrated;
@@ -243,6 +257,7 @@
       (s.accounts && s.accounts.length > 0) ||
       (s.holdings && s.holdings.length > 0) ||
       (s.transactions && s.transactions.length > 0) ||
+      s.categories?.length > 0 ||
       hasMeaningfulBudget(s.budget)
     );
   }
@@ -1707,7 +1722,7 @@
     const entry = { id: importedRowId(), date: belgianDate(), version: Situation.ADVICE_VERSION, scope, kind, subject, cents, decision,
       ...(level && { level }) };
     if (state.advice.allowed) {
-      state.advice = Situation.cleanAdvice({ allowed: true, entries: [...state.advice.entries, entry] }, CATEGORIES);
+      state.advice = Situation.cleanAdvice({ allowed: true, entries: [...state.advice.entries, entry] }, allCategories());
     } else if (decision === "refused") sessionRefusals.push(entry);
     renderAccount();
   }
@@ -1834,7 +1849,7 @@
     }
     const limits = limitsFor(scope);
     for (const [category, cap] of Object.entries(limits)) {
-      if (!CATEGORIES.includes(category)) continue;
+      if (!allCategories().includes(category)) continue;
       const spent = stats.byCat[category] || 0;
       const typical = history.suggestions.get(category);
       if (cap > 0 && spent - cap >= 0.005) {
@@ -3191,6 +3206,13 @@
 
     document.getElementById("merchantLookup").checked = state.merchantLookup === true;
     document.getElementById("merchantLookupChoice").hidden = Boolean(edgeStatus.hosted);
+    document.getElementById("ownCategories").hidden = !state.categories.length;
+    document.getElementById("ownCategoryList").innerHTML = state.categories.map((name) => {
+      const count = state.transactions.filter((t) => t.category === name).length;
+      return `<div class="sub-row"><span>${escapeHtml(name)} · ${count} ${count === 1 ? L("transaction") : L("transactions")}</span>
+        <button type="button" class="btn btn-sm" data-del-category="${escapeHtml(name)}" aria-label="${L`Remove ${escapeHtml(name)}`}">${L("Remove")}</button></div>`;
+    }).join("");
+
     // Rules
     document.getElementById("rulesBody").innerHTML = state.rules.map((r, idx) => `
       <tr>
@@ -3355,6 +3377,167 @@
     });
   }
 
+  // ---------- CATEGORY SUGGESTIONS ----------
+  const isUnsorted = (t) => t.category === "Other" && Number(t.amount) < 0 && !isExcluded(t);
+  const merchantKey = (t) => cleanMerchantLocal(t.merchant).toLowerCase();
+
+  function unsortedMerchants() {
+    const found = new Map();
+    for (const t of state.transactions.filter(isUnsorted)) {
+      const key = merchantKey(t);
+      if (!key) continue;
+      if (!found.has(key)) found.set(key, { key, name: cleanMerchantLocal(t.merchant).slice(0, 80), count: 0 });
+      found.get(key).count++;
+    }
+    return [...found.values()].sort((a, b) => b.count - a.count).slice(0, 60);
+  }
+
+  // Applies one accepted group. Returns why not, or an empty string.
+  function acceptCategory(typed, keys) {
+    const name = Situation.cleanCategoryName(typed);
+    if (!name) return L("Give the category a name of 2 to 30 characters.");
+    const lower = name.toLowerCase();
+    let category = allCategories().find((c) => c.toLowerCase() === lower || L(c).toLowerCase() === lower);
+    if (category === "Other" || NOT_SPENDING.includes(category)) return L("This category cannot be used here. Choose another name.");
+    if (!category) {
+      if (state.categories.length >= Situation.MAX_CATEGORIES) return L("You already have 20 categories of your own. Remove one in Budget first.");
+      category = name;
+      state.categories.push(name);
+      state.budget.envelopes[name] ??= 0;
+    }
+    const rules = new Map();
+    let moved = 0;
+    for (const t of state.transactions) {
+      const key = isUnsorted(t) && merchantKey(t);
+      if (!key || !keys.has(key)) continue;
+      Object.assign(t, { category, catSource: "learned", isTransfer: false });
+      rules.set(key, t.merchant);
+      moved++;
+    }
+    for (const merchant of rules.values()) learnRuleFromEdit(merchant, category);
+    saveState();
+    renderAll();
+    showToast(L`${moved} transaction(s) moved to ${L(category)}.`);
+    return "";
+  }
+
+  function removeCategory(name) {
+    if (!state.categories.includes(name) || !window.confirm(L`Remove the category ${name}? Its transactions go to Other.`)) return;
+    state.categories = state.categories.filter((c) => c !== name);
+    for (const t of state.transactions) {
+      if (t.category === name) Object.assign(t, { category: "Other", catSource: "fallback" });
+    }
+    state.rules = state.rules.filter((r) => r.category !== name);
+    delete state.budget.envelopes[name];
+    for (const limits of Object.values(state.budget.limitsByScope || {})) delete limits[name];
+    state.advice = Situation.cleanAdvice(state.advice, allCategories());
+    saveState();
+    renderAll();
+  }
+
+  function bindCategorySuggestions() {
+    const el = (id) => document.getElementById(id);
+    const dialog = el("categoryReview"), ask = el("askCategories"), status = el("categoryStatus"), list = el("categoryGroups");
+    let merchants = [], ticked = new Set(), groups = [], request;
+
+    const times = (count) => `${count} ${count === 1 ? L("transaction") : L("transactions")}`;
+    function step(asking) {
+      el("categoryNamesStep").hidden = !asking;
+      list.hidden = asking;
+    }
+    function renderGroups() {
+      list.innerHTML = groups.map((g, i) => `
+        <div class="history-window" role="group" aria-label="${escapeHtml(g.existing ? L(g.name) : g.name)}">
+          ${g.existing ? `<strong>${escapeHtml(L(g.name))}</strong>`
+            : `<label class="field">${L("Category")}<input type="text" maxlength="30" data-category-name="${i}" value="${escapeHtml(g.name)}" /></label>`}
+          <span>${times(g.count)}</span>
+          <small class="sensitive">${g.merchants.map((m) => escapeHtml(m.name)).join(", ")}</small>
+          <button type="button" class="btn btn-sm btn-primary" data-accept-category="${i}">${L("Accept")}</button>
+          <button type="button" class="btn btn-sm" data-refuse-category="${i}">${L("Refuse")}</button>
+        </div>`).join("");
+    }
+    // Focus stays in the dialog: on the block that took the place of the handled one.
+    function focusBlock(index) {
+      const buttons = list.querySelectorAll("[data-accept-category]");
+      (buttons[Math.min(index, buttons.length - 1)] || el("closeCategories")).focus();
+    }
+
+    el("btnSuggestCategories").addEventListener("click", () => {
+      merchants = unsortedMerchants();
+      ticked = new Set(merchants.keys());
+      groups = [];
+      status.textContent = "";
+      el("categoryNames").innerHTML = merchants.map((m, i) =>
+        `<label class="guide-check"><input type="checkbox" data-merchant="${i}" checked> <span><span class="sensitive">${escapeHtml(m.name)}</span> · ${times(m.count)}</span></label>`).join("");
+      ask.disabled = !merchants.length;
+      step(true);
+      dialog.showModal();
+    });
+    el("categoryNames").addEventListener("change", (event) => {
+      const index = Number(event.target.dataset.merchant);
+      if (event.target.checked) ticked.add(index);
+      else ticked.delete(index);
+      ask.disabled = !ticked.size;
+    });
+    dialog.addEventListener("close", () => request?.abort());
+    ask.addEventListener("click", async () => {
+      const sent = merchants.filter((_, i) => ticked.has(i));
+      if (!sent.length) return;
+      const current = request = new AbortController();
+      const timer = setTimeout(() => current.abort(), 20000);
+      ask.disabled = true;
+      status.textContent = L("Asking for suggestions…");
+      try {
+        const response = await fetch("/api/suggest-categories", {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: current.signal,
+          body: JSON.stringify({ names: sent.map((m) => m.name), categories: state.categories, lang: LANG, consent: true })
+        });
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (current.signal.aborted || current !== request) return;
+        groups = data.groups.map(({ category, items }) => {
+          const found = items.map((i) => sent[i]).filter(Boolean);
+          const existing = allCategories().includes(category) && category !== "Other" && !NOT_SPENDING.includes(category);
+          return { existing, name: existing ? category : Situation.cleanCategoryName(category), merchants: found,
+            count: found.reduce((sum, m) => sum + m.count, 0) };
+        }).filter((g) => g.name && g.merchants.length);
+        status.textContent = groups.length ? "" : L("No new category found.");
+        step(false);
+        renderGroups();
+        focusBlock(0);
+      } catch {
+        if (current !== request) return;
+        status.textContent = L("No suggestion available right now. Nothing changed.");
+        ask.disabled = false;
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+    list.addEventListener("input", (event) => {
+      const index = event.target.dataset.categoryName;
+      if (index !== undefined) groups[Number(index)].name = event.target.value;
+    });
+    list.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-accept-category],[data-refuse-category]");
+      if (!button) return;
+      const accepted = button.dataset.acceptCategory !== undefined;
+      const index = Number(accepted ? button.dataset.acceptCategory : button.dataset.refuseCategory);
+      const group = groups[index];
+      if (!group) return;
+      const problem = accepted ? acceptCategory(group.name, new Set(group.merchants.map((m) => m.key))) : "";
+      status.textContent = problem;
+      if (problem) return;
+      groups.splice(index, 1);
+      if (!groups.length) status.textContent = L("All suggestions are handled.");
+      renderGroups();
+      focusBlock(index);
+    });
+    el("ownCategoryList").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-del-category]");
+      if (button) removeCategory(button.dataset.delCategory);
+    });
+  }
+
   // ---------- RENDER TRANSACTIONS LEDGER ----------
   function ledgerRows(transactions, { q, month, cat, acctF, flow }) {
     return transactions
@@ -3379,6 +3562,8 @@
   let ledgerShown = LEDGER_PAGE, ledgerFilter = "", ledgerList = [];
 
   function renderTransactions() {
+    document.getElementById("btnSuggestCategories").hidden = !edgeStatus.workersAiEnabled || edgeStatus.preview ||
+      !state.transactions.some(isUnsorted);
     const q = (document.getElementById("txSearch").value || "").trim().toLowerCase();
     const cat = document.getElementById("txCatFilter").value;
     const acctF = document.getElementById("txAcctFilter")?.value || "ALL";
@@ -3426,7 +3611,7 @@
   }
 
   function ledgerRowHtml(t) {
-    const optionsHtml = CATEGORIES.map((c) => `<option value="${escapeHtml(c)}" ${c === t.category ? "selected" : ""}>${escapeHtml(L(c))}</option>`).join("");
+    const optionsHtml = allCategories().map((c) => `<option value="${escapeHtml(c)}" ${c === t.category ? "selected" : ""}>${escapeHtml(L(c))}</option>`).join("");
     const own = getTxOwnership(t);
     const w = getTxWeight(t, activeScope);
     const shownAmt = (Number(t.amount) || 0) * w;
@@ -3477,6 +3662,7 @@
   }
 
   function renderAll() {
+    renderCategorySelects();
     renderScopeBar();
     populateAccountSelects();
     const historyData = spendingHistory();
@@ -3541,7 +3727,7 @@
     for (const r of state.rules) {
       if (lower.includes(r.keyword.toLowerCase())) return r.category;
     }
-    return amount > 0 ? "Income" : "Shopping";
+    return amount > 0 ? "Income" : "Other";
   }
 
   // Both copies of a doubled transaction were on screen, so either may hold the user's choices.
@@ -3640,15 +3826,19 @@
     return `<span class="src-badge ${cls}">${escapeHtml(label)}</span>`;
   }
 
+  // A rule learned from "Virement instantané X" would otherwise match every instant transfer.
+  const PAYMENT_WORDS = /^(?:paiement|betaling|achat|aankoop|domiciliation|domiciliëring|virement|overschrijving|instantané|instant|europeen|européen|europese|bancontact|bcmc|maestro|visa|mastercard|apple pay|google pay|payconiq|sepa|sumup|zettle|ccv|worldline)(?![\p{L}\p{N}])\s*[:\-*]?\s*/iu;
+
   function cleanMerchantLocal(raw) {
-    return String(raw || "")
+    let name = String(raw || "")
       .replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{10,28}\b/gi, " ")
       .replace(/\b\d{2}[\/\-.]\d{2}(?:[\/\-.]\d{2,4})?\b/g, " ")
       .replace(/\b\d{4,}\b/g, " ")
-      .replace(/^(?:bancontact|bcmc|maestro|visa|mastercard|apple pay|google pay|payconiq|sepa|sumup|zettle|ccv|worldline)\s*[:\-*]?\s*/gi, "")
       .replace(/[*#|_/\\]+/g, " ")
       .replace(/\s+/g, " ")
       .trim();
+    while (PAYMENT_WORDS.test(name)) name = name.replace(PAYMENT_WORDS, "");
+    return name;
   }
 
 
@@ -3687,6 +3877,11 @@
     return flagged;
   }
 
+  // A category nobody chose and that is known to be wrong, so even "not recognised" is better.
+  const unreliableCategory = (tx) => tx.catSource === "be_brand_catalog" ||
+    (tx.amount < 0 && tx.catSource === "workers_ai" && NOT_SPENDING.includes(tx.category)) ||
+    (tx.amount < 0 && tx.category === "Shopping" && (!tx.catSource || tx.catSource === "fallback") && !String(tx.id).startsWith("tx-"));
+
   async function runSmartCategorizeBatch(txList, { onlyUncertain = false, showFeedback = true } = {}) {
     const initialState = state;
     const ownFlagged = detectOwnAccountTransfers();
@@ -3720,6 +3915,7 @@
           body: JSON.stringify({
             items: chunk.map((t) => ({ id: t.id, merchant: t.merchant, amount: t.amount, mcc: t.mcc || "" })),
             userRules: state.rules,
+            categories: state.categories,
             allowExternal: state.merchantLookup === true
           })
         });
@@ -3728,7 +3924,7 @@
         for (const r of data.results || []) {
           const tx = state.transactions.find((t) => t.id === r.id);
           if (!tx || !chunk.includes(tx) || tx.manualInclusion || ["learned", "own_transfer"].includes(tx.catSource)) continue;
-          if (r.category && (r.source !== "fallback" || !tx.category)) {
+          if (r.category && (r.source !== "fallback" || !tx.category || unreliableCategory(tx))) {
             tx.category = r.category;
             tx.catSource = r.source;
             tx.isTransfer = r.category === "Internal Transfer" || r.category === "Savings & Investing";
@@ -3753,7 +3949,10 @@
     // Pick up to first 2 meaningful words (min 3 chars) as a clean reusable keyword
     const tokens = cleaned.split(/\s+/).filter((w) => w.length >= 3);
     if (!tokens.length) return;
-    const kw = tokens.slice(0, 2).join(" ");
+    // Taken as written, so the keyword is found again in the merchant even with short words in between.
+    const start = cleaned.indexOf(tokens[0]);
+    const last = tokens[1] ?? tokens[0];
+    const kw = cleaned.slice(start, cleaned.indexOf(last, tokens[1] ? start + tokens[0].length : start) + last.length);
     const existing = state.rules.find((r) => r.keyword.toLowerCase() === kw);
     if (existing) {
       existing.category = category;
@@ -4124,13 +4323,22 @@
   }
 
   // ---------- EVENTS & BOOTSTRAP ----------
+  let selectCategories = "";
+  // Rebuilt only when the categories change, keeping what is selected.
+  function renderCategorySelects() {
+    const names = allCategories();
+    if (names.join("|") === selectCategories) return;
+    selectCategories = names.join("|");
+    const options = names.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(L(c))}</option>`).join("");
+    for (const [id, all] of [["ruleCategory"], ["tCategory"], ["txCatFilter", `<option value="ALL">${L("All categories")}</option>`]]) {
+      const select = document.getElementById(id), chosen = select.value;
+      select.innerHTML = (all || "") + options;
+      select.value = names.includes(chosen) ? chosen : all ? "ALL" : names[0];
+    }
+  }
+
   function populateSelects() {
-    const ruleCat = document.getElementById("ruleCategory");
-    const txCatFilter = document.getElementById("txCatFilter");
-    const tCat = document.getElementById("tCategory");
-    ruleCat.innerHTML = CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(L(c))}</option>`).join("");
-    tCat.innerHTML = ruleCat.innerHTML;
-    txCatFilter.innerHTML = `<option value="ALL">${L("All categories")}</option>` + ruleCat.innerHTML;
+    renderCategorySelects();
     document.getElementById("tDate").value = belgianDate();
   }
 
@@ -4954,6 +5162,7 @@
           body: JSON.stringify({
             items: [{ id: "test", merchant: raw, amount: -10 }],
             userRules: state.rules,
+            categories: state.categories,
             allowExternal: state.merchantLookup === true
           })
         });
@@ -5128,6 +5337,8 @@
       openSection(idea.target === "limitScenario" ? "plans" : "budget", idea.target);
     });
 
+    bindCategorySuggestions();
+
     const dialogIdeas = document.getElementById("ideaReview");
     const goal = document.getElementById("ideaGoal");
     const consent = document.getElementById("sendIdeas");
@@ -5219,7 +5430,7 @@
       document.getElementById("merchantLabel").textContent = expense.checked ? L("Merchant") : L("Received from");
       merchantInput.placeholder = expense.checked ? L("e.g. Colruyt") : L("e.g. Employer");
       document.getElementById("btnSaveTx").textContent = expense.checked ? L("Add expense") : L("Add income");
-      document.getElementById("tCategory").value = expense.checked ? "Shopping" : "Income";
+      document.getElementById("tCategory").value = expense.checked ? "Other" : "Income";
     }
     function newTransaction() {
       populateAccountSelects();
