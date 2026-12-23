@@ -32,7 +32,7 @@ function app(saved = null, fetch = async () => ({ ok: false }), now = null, elem
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, flexibleScenario, limitsFor, setLimit, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats, prepareCsv, commitCsv, mergeEnableBankingPayload, renderPlans, renderTransactions
+      hasMeaningfulState, flexibleScenario, limitsFor, setLimit, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats, prepareCsv, commitCsv, mergeEnableBankingPayload, renderPlans, renderTransactions, renderIdeas, renderInvestments
     };
   })();`), context);
   if (elements) start();
@@ -597,7 +597,7 @@ function page(state) {
   for (const [, id] of read("index.html").matchAll(/\bid="([^"]+)"/g)) {
     elements[id] = {
       style: {}, value: "", options: [], children: [], handlers: {}, dataset: {}, classList: { toggle() {}, add() {} },
-      setAttribute() {}, add() {}, append() {}, focus() {}, scrollIntoView() {}, querySelectorAll: () => [],
+      setAttribute() {}, add() {}, append() {}, before(...nodes) { this.preceded = nodes; }, focus() {}, scrollIntoView() {}, querySelectorAll: () => [],
       querySelector: () => ({ focus() {} }), addEventListener(event, fn) { this.handlers[event] = fn; }
     };
   }
@@ -1155,11 +1155,12 @@ const personalPlan = { salary: 4321, survivalBaseline: 1234.56, bufferBalance: 9
 function householdPage(household, more = {}, budget = {}) {
   const a = page({ transactions: [sharedSpend(40)], budget: { ...personalPlan, household, ...budget }, ...more });
   for (const id of ["memberModal"]) Object.assign(a.elements[id], { showModal() {}, close() {} });
+  for (const id of ["planHours", "planMonthly"]) a.elements[id].validity = { valid: true };
   return a;
 }
-const renderScope = (a, scope) => { a.setScope(scope); a.renderBudget(); a.renderOverview(); return a; };
+const renderScope = (a, scope) => { a.setScope(scope); a.renderBudget(); a.renderPlans(); a.renderOverview(); return a; };
 
-// What is on screen on Overview and Budget: elements whose card and parents are all shown.
+// What is on screen on Overview, Budget and Plans: elements whose card and parents are all shown.
 function visible(a) {
   const stack = [], shown = {};
   const html = read("index.html"), body = html.slice(html.indexOf("<body"));
@@ -1167,7 +1168,7 @@ function visible(a) {
     if (close) { stack.pop(); continue; }
     const id = attrs.match(/\sid="([^"]+)"/)?.[1];
     const node = { id, hidden: a.elements[id]?.hidden ?? /\shidden(\s|$)/.test(attrs) };
-    if (id && stack.concat(node).some(n => n.id === "view-overview" || n.id === "view-budget") && !stack.concat(node).some(n => n.hidden)) {
+    if (id && stack.concat(node).some(n => n.id === "view-overview" || n.id === "view-budget" || n.id === "view-plans") && !stack.concat(node).some(n => n.hidden)) {
       const { textContent = "", innerHTML = "", value = "" } = a.elements[id];
       shown[id] = `${textContent} ${innerHTML} ${value}`;
     }
@@ -1222,7 +1223,8 @@ test("Personal, My share and All are the same with or without a household plan",
   for (const scope of ["my_share", "all"]) {
     const shown = visible(renderScope(householdPage(couple), scope));
     assert.equal("householdCard" in shown, false);
-    assert.equal("limitScenario" in shown, false);
+    assert.equal("limitScenario" in shown || "openLeanTest" in shown || "planForm" in shown, false);
+    assert.ok("sharedPlans" in shown);
     assert.ok("planCard" in shown && "reserveCard" in shown);
   }
 });
@@ -1244,8 +1246,8 @@ test("the Shared view shows no personal amount, with or without a household plan
   assert.equal("ovSafeToSpend" in shown || "ovSafeLabel" in shown || "ovRunwayPill" in shown, false);
   assert.equal(a.elements.incomeLabel.textContent, "Income");
   assert.match(digits(shown), /4000/);
-  assert.ok("householdPrompt" in shown);
-  assert.equal("reviewScenario" in shown, false);
+  assert.ok("householdPrompt" in shown && "sharedPlans" in shown);
+  assert.equal("reviewScenario" in shown || "planForm" in shown || "goalCard" in shown, false);
   renderScope(a, "personal");
   const back = visible(a);
   assert.ok("ovSafeToSpend" in back && "ovRunwayPill" in back && "planCard" in back && "studentTracker" in back);
@@ -1318,6 +1320,10 @@ test("shared and personal limits are reviewed and applied apart", () => {
   renderScope(a, "shared");
   assert.equal(a.elements.reviewScenario.textContent, "Review shared limits");
   assert.equal(a.elements.reviewScenario.hidden, false);
+  assert.match(a.elements.scenarioExplain.textContent, /Shared money set aside stays fixed/);
+  const card = visible(a);
+  assert.ok("limitScenario" in card && "openLeanTest" in card && "sharedPlans" in card);
+  assert.equal("planForm" in card || "planResult" in card || "goalCard" in card, false);
   const planBefore = plain([a.state.budget.household, a.monthlyPlan()]);
   a.elements.reviewScenario.handlers.click();
   assert.match(a.confirms.at(-1), /shared limits[\s\S]*household plan/);
@@ -1333,4 +1339,101 @@ test("shared and personal limits are reviewed and applied apart", () => {
   assert.match(a.confirms.at(-1), /personal limits/);
   assert.notEqual(a.limitsFor("personal")["Dining & Cafés"], 9000);
   assert.equal(a.limitsFor("shared")["Dining & Cafés"], 300);
+});
+
+const html = read("index.html");
+const inView = (view, id) => {
+  const from = html.indexOf(`id="view-${view}"`), to = html.indexOf('<section class="view"', from);
+  return html.slice(from, to < 0 ? undefined : to).includes(`id="${id}"`);
+};
+// Records where a link lands: the page title, the element scrolled to and whether it took focus.
+function landing(a, id) {
+  const seen = {};
+  a.elements[id].scrollIntoView = () => { seen.scrolled = true; };
+  a.elements[id].querySelector = () => ({ focus() { seen.focused = true; } });
+  return () => [a.elements.pageTitle.textContent, seen.scrolled, seen.focused];
+}
+
+test("no id appears twice in the page", () => {
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
+});
+
+test("each priority link opens the page that holds its target and focuses it", () => {
+  const pages = { limitScenario: ["plans", "Plans"], profileSettings: ["budget", "Budget"], studentTracker: ["budget", "Budget"],
+    selfEmployedCard: ["budget", "Budget"], reserveCard: ["budget", "Budget"], subscriptionsCard: ["budget", "Budget"], historyDetails: ["budget", "Budget"] };
+  for (const [target, [view, title]] of Object.entries(pages)) {
+    const a = page({ guide: "hidden" });
+    assert.equal(inView(view, target), true, target);
+    const where = landing(a, target);
+    a.renderIdeas([{ target, action: "Open", title: "", detail: "", priority: 1 }]);
+    a.fire("ovInsights", "click", { idea: "0" });
+    assert.deepEqual(where(), [title, true, true], target);
+  }
+  const over = page({ guide: "hidden", transactions: [{ id: "f", date: TODAY, amount: -900, category: "Dining & Cafés", merchant: "Bar", ownership: "personal" }],
+    budget: { salary: 1000, survivalBaseline: 800 } });
+  const ideas = over.budgetIdeas(over.monthlyPlan(), over.getCurrentMonthStats(), over.spendingHistory());
+  assert.equal(ideas.find(i => i.kind === "flexible").target, "limitScenario");
+});
+
+test("the lean-month test sits on Plans, with a button on Budget and a way back to Complete months", () => {
+  assert.equal(inView("plans", "limitScenario") && inView("budget", "openLeanTest") && inView("budget", "completeMonths"), true);
+  const a = page({ guide: "hidden" });
+  const test = landing(a, "limitScenario"), months = landing(a, "completeMonths");
+  a.elements.openLeanTest.handlers.click();
+  assert.deepEqual(test(), ["Plans", true, true]);
+  a.fire("leanMonths", "click", {});
+  assert.deepEqual(months(), ["Budget", true, true]);
+  assert.equal(a.elements.historyDetails.open, true);
+});
+
+test("the projection starts from the planned investment, keeps a typed amount and can return to the plan", () => {
+  const a = page({ guide: "hidden", budget: { salary: 2000, survivalBaseline: 1000, sweepBufferPct: 20, sweepInvestPct: 30 } });
+  const field = a.elements.simMonthly, note = a.elements.simPlanNote;
+  field.defaultValue = "150";
+  a.renderInvestments();
+  assert.deepEqual([field.value, note.hidden], ["300", true]);
+  field.value = "450";
+  field.handlers.input();
+  a.renderInvestments();
+  assert.deepEqual([field.value, note.hidden], ["450", false]);
+  assert.match(a.elements.simPlanText.textContent, /Your plan invests .*300.* a month/);
+  a.elements.simReset.handlers.click();
+  assert.deepEqual([field.value, note.hidden], ["300", true]);
+  a.state.budget.sweepInvestPct = 40;
+  a.renderInvestments();
+  assert.equal(field.value, "400");
+
+  const none = page({ guide: "hidden" });
+  none.elements.simMonthly.defaultValue = "150";
+  none.renderInvestments();
+  assert.deepEqual([none.elements.simMonthly.value, none.elements.simPlanNote.hidden], ["150", true]);
+});
+
+test("See growth in Invest carries the new monthly total, capped at the flexible budget", () => {
+  const a = page({ guide: "hidden", budget: { salary: 2000, survivalBaseline: 1000, sweepBufferPct: 20, sweepInvestPct: 30 } });
+  for (const id of ["planHours", "planMonthly"]) a.elements[id].validity = { valid: true };
+  for (const [monthly, total] of [["25", "325"], ["9999", "800"]]) {
+    a.elements.planMonthly.value = monthly;
+    a.fire("planForm", "input", {}, { name: "planKind", value: "growth" });
+    assert.equal(a.elements.growthLink.hidden, false);
+    a.elements.growthLink.handlers.click({ currentTarget: a.elements.growthLink });
+    a.renderInvestments(); // The harness stubs renderAll, which switching pages runs.
+    assert.equal(a.elements.pageTitle.textContent, "Investments");
+    assert.equal(a.elements.simMonthly.value, total);
+    assert.equal(a.elements.simPlanNote.hidden, false);
+  }
+  a.fire("planForm", "input", {}, { name: "planKind", value: "safety" });
+  assert.equal(a.elements.growthLink.hidden, true);
+});
+
+test("Budget follows one reading order, with student hours right after the limits", () => {
+  const order = ["planCard", "openLeanTest", "periodsCard", "billsCard", "subscriptionsCard", "studentTracker", "selfEmployedCard",
+    "reserveCard", "historyDetails", "btnRecatAllBudget"].map(id => html.indexOf(`id="${id}"`));
+  assert.deepEqual(order, [...order].sort((x, y) => x - y));
+  for (const [studies, before] of [["studying", "periodsCard"], ["notStudying", "reserveCard"]]) {
+    const a = page({ guide: "hidden", budget: { studies } });
+    a.renderBudget();
+    assert.deepEqual(a.elements[before].preceded?.map(e => e === a.elements.studentTracker || e === a.elements.selfEmployedCard), [true, true], studies);
+  }
 });

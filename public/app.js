@@ -1191,9 +1191,9 @@
   const VIEW_META = {
     overview: [L("Overview"), L("Your finances this month")],
     banks: [L("Banks"), L("Connect an account or import a statement.")],
-    budget: [L("Budget"), L("Plan your income, essentials and spending limits.")],
-    plans: [L("Plans"), L("Compare your current plan with another strategy.")],
-    investments: [L("Investments"), L("Track your holdings and explore future growth.")],
+    budget: [L("Budget"), L("Your plan and your limits.")],
+    plans: [L("Plans"), L("See what changes if something does.")],
+    investments: [L("Investments"), L("See where your investments could go.")],
     account: [L("My account"), L("Your session, security, backups and preferences.")],
     transactions: [L("Activity"), L("Find transactions and adjust what counts towards your budget.")]
   };
@@ -1215,6 +1215,14 @@
     window.scrollTo(0, 0);
     document.getElementById("pageTitle").focus({ preventScroll: true });
     renderAll();
+  }
+
+  function openSection(viewId, id) {
+    switchView(viewId);
+    const section = document.getElementById(id);
+    if (section.tagName === "DETAILS") section.open = true;
+    section.querySelector("h2[tabindex], summary, input, button")?.focus({ preventScroll: true });
+    section.scrollIntoView({ block: "start" });
   }
 
   // ---------- STUDENT SHIFTS ----------
@@ -2404,11 +2412,15 @@
     const box = document.getElementById("limitScenario");
     const shared = activeScope === "shared";
     box.hidden = !shared && activeScope !== "personal";
+    document.getElementById("openLeanTest").hidden = box.hidden;
     if (box.hidden) return;
     const scenario = currentScenario(history, stats);
     document.getElementById("householdPrompt").hidden = Boolean(scenario);
     document.getElementById("scenarioBody").hidden = !scenario;
     document.getElementById("leanMonths").hidden = shared;
+    document.getElementById("scenarioExplain").textContent = shared
+      ? L("Essentials use the higher of your plan and actual spending. Shared money set aside stays fixed. Remaining money is shared in proportion to unused caps or historical benchmarks.")
+      : L("Essentials use the higher of your plan and actual spending. Your planned reserve and investment amounts stay fixed. Remaining money is shared in proportion to unused caps or historical benchmarks.");
     document.getElementById("reviewScenario").textContent = shared ? L("Review shared limits") : L("Review personal limits");
     if (!scenario) return;
     const { plan, variable, shares, variableCents, income, essential, protectedCents, spent, balance, rows, applicable } = scenario;
@@ -2426,7 +2438,7 @@
     document.getElementById("variableNote").textContent = variableCents
       ? (hourly ? L`${fmtEUR(variableCents / 100)} variable · ${Number((state.budget.hoursMonth * (shares.hourlyRate ?? 100) / 100).toFixed(2))} projected hours` : L`${fmtEUR(variableCents / 100)} variable`)
       : shared ? L("All contributions are counted. Mark a contribution as varying to test a lean month.")
-        : L("All income is counted. Mark variable sources in Edit profile to test a lean month.");
+        : L("All income is counted. Mark variable sources in Budget, under Edit profile, to test a lean month.");
     const fromCalendar = shared ? undefined : periodShare().hourlyRate;
     if (variable.hourlyRate === true && fromCalendar !== undefined && sources.some(([, , id]) => id === "hourlyRate") &&
         (state.budget.leanShares.hourlyRate ?? leanPreview.hourlyRate) === undefined) {
@@ -2711,10 +2723,12 @@
   };
 
   function renderPlans() {
-    const shared = activeScope !== "personal";
-    document.getElementById("plansGrid").hidden = shared;
-    document.getElementById("sharedPlans").hidden = !shared;
-    if (shared) return;
+    const personal = activeScope === "personal";
+    // The Shared view keeps the lean-month card; renderBudget fills it.
+    document.getElementById("plansGrid").hidden = !personal && activeScope !== "shared";
+    document.getElementById("sharedPlans").hidden = personal;
+    for (const id of ["planForm", "planResult", "goalCard"]) document.getElementById(id).hidden = !personal;
+    if (!personal) return;
     const b = state.budget;
     const plan = monthlyPlan();
     renderGoals(plan);
@@ -2746,6 +2760,10 @@
     const now = planOutlook(plan, b, { kind: "current" });
     const next = planOutlook(plan, b, choice);
     const low = next.variableCents ? planOutlook(plan, b, { ...choice, retained: 50 }) : null;
+
+    const growth = document.getElementById("growthLink");
+    growth.hidden = kind !== "growth";
+    growth.dataset.amount = String(next.toInvest / 100);
 
     const goal = kind === "goal" && goalOutlooks(b.goals, next.toSaved).find(o => o.left > 0);
     const capped = !exams && next.moved < Math.round(choice.monthly * 100);
@@ -2798,6 +2816,10 @@
     const tracking = studentHoursUsed(b) !== null;
     document.getElementById("trackField").hidden = b.studies === "notStudying";
     document.getElementById("studentTracker").hidden = activeScope === "shared" || !tracking;
+    // Sections move in the page itself, so the keyboard follows the same order as the screen.
+    const hours = ["studentTracker", "selfEmployedCard"].map(id => document.getElementById(id));
+    const next = document.getElementById(b.studies === "studying" ? "periodsCard" : "reserveCard");
+    if (hours[1].nextElementSibling !== next) next.before(...hours);
     document.getElementById("separateField").hidden = b.tracking !== "separate";
     document.getElementById("trackingHint").textContent = tracking
       ? b.tracking === "hourly"
@@ -3015,7 +3037,18 @@
     renderProjectionChart();
   }
 
+  // The amount follows the plan until the user types one during this visit.
+  let simTyped = false;
+  function renderPlannedMonthly() {
+    const field = document.getElementById("simMonthly");
+    const planned = monthlyPlan().toInvest;
+    if (!simTyped) field.value = planned > 0 ? String(planned) : field.defaultValue;
+    document.getElementById("simPlanNote").hidden = !(planned > 0 && (field.value === "" || Number(field.value) !== planned));
+    document.getElementById("simPlanText").textContent = L`Your plan invests ${fmtEUR(planned)} a month`;
+  }
+
   function renderProjectionChart() {
+    renderPlannedMonthly();
     const startVal = calcPortfolioTotal();
     const monthly = Number(document.getElementById("simMonthly").value);
     const rate = Number(document.getElementById("simRate").value) / 100;
@@ -4385,10 +4418,14 @@
     });
     document.getElementById("leanMonths").addEventListener("click", event => {
       if (!event.target.closest("[data-complete-months]")) return;
-      const months = document.getElementById("completeMonths");
-      document.getElementById("historyDetails").open = months.open = true;
-      months.querySelector("summary").focus({ preventScroll: true });
-      months.scrollIntoView({ block: "start" });
+      document.getElementById("historyDetails").open = true;
+      openSection("budget", "completeMonths");
+    });
+    document.getElementById("openLeanTest").addEventListener("click", () => openSection("plans", "limitScenario"));
+    document.getElementById("growthLink").addEventListener("click", event => {
+      simTyped = true;
+      document.getElementById("simMonthly").value = event.currentTarget.dataset.amount;
+      openSection("investments", "projectionCard");
     });
     document.getElementById("bSelfCosts").addEventListener("change", event => {
       const value = Situation.decimal(event.target.value.replace(/\s/g, "") || "0"), cents = Math.round(value * 100);
@@ -4453,7 +4490,7 @@
       state.budget.limitsByScope = { ...overrides, [scope]: limits };
       saveState();
       renderBudget();
-      showToast(shared ? L("Shared spending limits updated.") : L("Personal spending limits updated."));
+      showToast(shared ? L("Shared spending limits updated. You find them in Budget.") : L("Personal spending limits updated. You find them in Budget."));
     });
 
     const limitDialog = document.getElementById("limitReview");
@@ -4683,7 +4720,13 @@
       saveState();
       renderAll();
     });
-    ["simMonthly", "simRate", "simYears"].forEach((id) => {
+    document.getElementById("simMonthly").addEventListener("input", () => { simTyped = true; renderProjectionChart(); });
+    document.getElementById("simReset").addEventListener("click", () => {
+      simTyped = false;
+      renderProjectionChart();
+      document.getElementById("simMonthly").focus();
+    });
+    ["simRate", "simYears"].forEach((id) => {
       document.getElementById(id).addEventListener("input", renderProjectionChart);
     });
 
@@ -4706,11 +4749,7 @@
       }
       // A preview only: nothing is saved until the user moves a slider.
       if (idea.kind === "variable") leanPreview = Object.fromEntries(Situation.SOURCE_KEYS.map(key => [key, 50]));
-      switchView("budget");
-      const section = document.getElementById(idea.target);
-      if (section.tagName === "DETAILS") section.open = true;
-      section.querySelector("summary, input, button")?.focus({ preventScroll: true });
-      section.scrollIntoView({ block: "start" });
+      openSection(idea.target === "limitScenario" ? "plans" : "budget", idea.target);
     });
 
     const dialogIdeas = document.getElementById("ideaReview");
