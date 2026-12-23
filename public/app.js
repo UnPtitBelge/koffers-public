@@ -2545,8 +2545,10 @@
       : !applicable ? L("Current limits fit this scenario. No changes needed.")
       : L("Monthly caps include spending so far. Existing caps never increase. Categories without a limit or history stay uncapped.");
     const show = plan.baseline > 0 && applicable;
-    document.getElementById("scenarioNote").textContent = plan.goalCents
-      ? message + " " + L`Planned contributions include ${money(plan.goalCents)} for your goals.` : message;
+    document.getElementById("scenarioNote").textContent = message;
+    const goalNote = document.getElementById("scenarioGoalNote");
+    goalNote.hidden = !plan.goalCents;
+    goalNote.textContent = plan.goalCents ? L`Planned contributions include ${money(plan.goalCents)} for your goals.` : "";
     document.getElementById("scenarioRows").innerHTML = show ? rows.map(r =>
       `<div class="history-window"><span>${escapeHtml(L(r.category))}</span><strong>${r.current ? money(r.current) : L("No limit")} → ${money(r.proposed)}</strong></div>`
     ).join("") : "";

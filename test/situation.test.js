@@ -1079,7 +1079,7 @@ test("kept goals raise what the lean-month test protects, only until they are me
   assert.match(contributions(free), /50,00/);
   const held = planned([{ ...trip, hold: true }]);
   assert.match(contributions(held), /200,00/);
-  assert.match(held.elements.scenarioNote.textContent, /for your goals/);
+  assert.match(held.elements.scenarioGoalNote.textContent, /for your goals/);
   assert.match(contributions(planned([{ ...trip, hold: true }, { ...trip, id: "b", target: 600, hold: true }])), /300,00/);
   assert.match(contributions(planned([{ ...trip, hold: true, target: 120 }])), /50,00/);
   assert.match(goalText(planned([{ ...trip, target: 200 }])), /is enough to have it by/);
