@@ -267,6 +267,7 @@ test("a sync repairs the dates and copies left by the first bank import", () => 
   assert.deepEqual(["B1", "B2", "B3", "K1", "K2", "K3"].map(ref => byRef(ref).map(t => t.date).join()),
     ["2026-12-01", "2026-12-05", "2026-12-07", "2026-11-09", "2026-11-09", "2026-11-10"]);
   assert.equal(byRef("B1")[0].accountId, "eb-u1");
+  assert.equal(new Set(a.state.transactions.map(t => t.id)).size, a.state.transactions.length);
   assert.equal(byRef("B1")[0].category, "Travel");
   assert.deepEqual([byRef("K1")[0].isTransfer, byRef("K1")[0].manualInclusion], [true, true]);
   assert.deepEqual([byRef("K2")[0].oneOff, byRef("K2")[0].category], [true, "Travel"]);
@@ -279,6 +280,55 @@ test("a sync repairs the dates and copies left by the first bank import", () => 
   a.mergeEnableBankingPayload(payload);
   assert.equal(JSON.stringify(a.state.transactions), settled);
   assert.match(a.messages.at(-1), / 0 new tx.*skipped\.$/);
+});
+
+test("a corrected bank date is followed, a reused reference never moves a date", () => {
+  const a = app(), sync = (...transactions) => a.mergeEnableBankingPayload([{ uid: "a", bank: "Bank", transactions: { transactions } }]);
+  sync(bankLine("r1", "2026-11-20", "6.00", "Shop"));
+  sync(bankLine("r1", "2026-11-21", "6.00", "Shop"));
+  assert.match(a.messages.at(-1), /1 dates corrected/);
+  for (const amount of ["6.00", "9.00"]) sync(bankLine("r1", "2026-11-21", "6.00", "Shop"), bankLine("r1", "2026-10-21", amount, "Shop"));
+  sync(bankLine("r1", "2026-10-21", "9.00", "Shop"));
+  assert.deepEqual([...a.state.transactions.map(t => t.date)], ["2026-11-21"]);
+  assert.doesNotMatch(a.messages.at(-1), /corrected/);
+});
+
+test("a first-import row stays untouched unless a single account can own it", () => {
+  const old = (more = {}) => ({ id: "ebtx-7-0", date: "2026-11-09", account: "Bank", merchant: "Desk", category: "Travel", catSource: "learned", amount: -20, isTransfer: false, oneOff: true, ...more });
+  const line = (date, name = "Desk") => bankLine("7", date, "20.00", name);
+  const undated = date => ({ ...line(null), booking_date: null, value_date: null, transaction_date: date });
+  // Two accounts at one bank share the reference and the amount. Each list is what one account sends.
+  const sync = (row, ...accounts) => {
+    const a = app();
+    a.state.transactions.push(row);
+    a.mergeEnableBankingPayload(accounts.map((transactions, i) => ({ uid: "u" + i, bank: "Bank", transactions: { transactions } })));
+    return { a, left: a.state.transactions.find(t => t.id === row.id), rows: a.state.transactions.filter(t => t.bankRef), message: a.messages.at(-1) };
+  };
+  const untouched = [
+    ["identical in both accounts", old(), [line("2026-11-09")], [line("2026-11-09")]],
+    ["only another account's date is known", old(), [], [line("2026-11-20")]],
+    ["only another account's shop is known", old(), [], [line("2026-11-09", "Chair")]],
+    ["no bank date, two accounts, one line seen", old({ date: "2026-12-21" }), [undated("2026-11-09")], []],
+    ["no bank date, two accounts, both lines seen", old({ date: "2026-12-21" }), [undated("2026-11-09")], [undated("2026-11-20")]]
+  ];
+  for (const [name, row, ...accounts] of untouched) {
+    const before = JSON.stringify(row), r = sync(row, ...accounts);
+    assert.equal(JSON.stringify(r.left), before, name);
+    assert.equal(r.rows.length, accounts.flat().length, name);
+    assert.ok(r.rows.every(t => !t.oneOff && t.catSource !== "learned"), name);
+    assert.match(r.message, /1 older rows may be duplicates/, name);
+    assert.doesNotMatch(r.message, /corrected/, name);
+  }
+  // The date or the shop proves which of the two accounts owns the row, whatever their order.
+  for (const other of [line("2026-11-20"), line("2026-11-09", "Chair")]) {
+    for (const owner of [0, 1]) {
+      const r = sync(old(), ...(owner ? [[other], [line("2026-11-09")]] : [[line("2026-11-09")], [other]]));
+      assert.equal(r.left, undefined);
+      assert.deepEqual([...r.rows.filter(t => t.oneOff).map(t => t.accountId)], ["eb-u" + owner]);
+      assert.equal(r.rows.length, 2);
+      assert.doesNotMatch(r.message, /may be duplicates/);
+    }
+  }
 });
 
 test("a sync says when a bank's older transactions are missing", () => {

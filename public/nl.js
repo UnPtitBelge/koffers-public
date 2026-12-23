@@ -1091,5 +1091,6 @@ window.KOFFERS_NL = {
   "You refused {0} in {1}. New amount: {2}.": "Je wees {0} af in {1}. Nieuw bedrag: {2}.",
   "Last month’s amount was closer recently": "Het bedrag van de vorige maand zat de laatste tijd dichterbij",
   "{0} dates corrected, {1} duplicates removed.": "{0} datums verbeterd, {1} dubbele verrichtingen verwijderd.",
+  "{0} older rows may be duplicates: their account is uncertain, so they were kept.": "{0} oudere rijen zijn misschien dubbel: hun rekening is onzeker, dus ze blijven staan.",
   "Some older transactions could not be loaded: {0}.": "Sommige oudere verrichtingen konden niet worden geladen: {0}."
 };

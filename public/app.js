@@ -3556,11 +3556,35 @@
     if (usual.includes(copy.id)) state.budget.usualPurchases = usual.map(id => id === copy.id ? row.id : id);
   }
 
+  // The very first bank import saved the bank's name instead of the account, and the sync day when it found no date.
+  // A reference is only unique within one account, so such a row is replaced only when a single account can own it.
+  // lines pairs what the bank just sent with the saved rows, bankOf holds the bank of every synced account.
+  function replaceFirstImport(lines, bankOf, fresh) {
+    const result = { dates: 0, copies: 0, replaced: 0, unsure: 0 }, gone = new Set();
+    const cents = t => Math.round(t.amount * 100);
+    for (const old of state.transactions) {
+      const ref = !old.accountId && /^ebtx-(.+)-\d+$/.exec(old.id)?.[1];
+      if (!ref) continue;
+      const alike = lines.filter(l => l.bank === old.account && String(l.row.bankRef) === ref && cents(l.row) === cents(old));
+      if (!alike.length) continue;
+      const alone = [...bankOf.values()].filter(bank => bank === old.account).length === 1;
+      const owners = new Set(alike.filter(l => l.merchant === old.merchant && (l.date ? l.date === old.date : alone)).map(l => l.row));
+      if (owners.size !== 1) { result.unsure++; continue; }
+      const [row] = owners;
+      keepChoices(row, old);
+      gone.add(old);
+      if (row.date !== old.date) result.dates++;
+      if (fresh.has(row)) result.replaced++;
+      else result.copies++;
+    }
+    if (gone.size) state.transactions = state.transactions.filter(t => !gone.has(t));
+    return result;
+  }
+
   // Match each existing occurrence at most once per statement. Distinct bank
   // references take precedence over a coincident date, merchant and amount.
-  function importMatcher(enrich = true, repaired = { dates: 0, copies: 0 }) {
-    const references = new Map(), buckets = new Map(), used = new Set(), orphans = new Map();
-    const orphanKey = (bank, ref, amount) => JSON.stringify([bank, ref, Number(amount).toFixed(2)]);
+  function importMatcher(enrich = true) {
+    const references = new Map(), buckets = new Map(), used = new Set();
     const account = t => t.accountId || [t.account, getTxOwnership(t)];
     const refKey = (t, ref) => JSON.stringify([account(t), String(ref)]);
     const key = t => JSON.stringify([account(t), t.date, t.merchant.trim().toLowerCase(), Number(t.amount).toFixed(2)]);
@@ -3569,16 +3593,13 @@
       const legacy = /^ebtx-(.+)-\d+$/.exec(t.id)?.[1];
       const ref = t.bankRef || legacy;
       if (ref) references.set(refKey(t, ref), t);
-      // The very first PSD2 import saved the bank's name instead of the account.
-      if (legacy && !t.accountId) orphans.set(orphanKey(t.account, legacy, t.amount), t);
       const k = key(t);
       if (!buckets.has(k)) buckets.set(k, []);
       buckets.get(k).push(t);
     }
-    return (candidate, previousMerchant, bank) => {
+    return (candidate, previousMerchant) => {
       const ref = candidate.bankRef && refKey(candidate, candidate.bankRef);
-      const orphan = ref && orphans.get(orphanKey(bank, candidate.bankRef, candidate.amount));
-      let match = (ref && references.get(ref)) || orphan || buckets.get(key(candidate))?.find(t =>
+      let match = (ref && references.get(ref)) || buckets.get(key(candidate))?.find(t =>
         !used.has(t) && (!ref || !t.bankRef)
       );
       // Without a bank ID only consider old PSD2 rows, never unrelated CSV entries.
@@ -3587,27 +3608,15 @@
         match = buckets.get(old)?.find(t => !used.has(t) && /^ebtx-.*-\d+$/.test(t.id) && !t.bankRef);
       }
       if (match) used.add(match);
-      if (orphan) {
-        orphans.delete(orphanKey(bank, candidate.bankRef, candidate.amount));
-        if (match === orphan) {
-          Object.assign(orphan, { accountId: candidate.accountId, account: candidate.account, ownership: orphan.ownership || candidate.ownership });
-        } else {
-          keepChoices(match, orphan);
-          state.transactions.splice(state.transactions.indexOf(orphan), 1);
-          repaired.copies++;
-        }
-      }
       if (match && enrich) {
         if (ref) match.bankRef = candidate.bankRef;
-        // Early imports used the sync day when they found no date, and banks may correct theirs.
-        if (match.date !== candidate.date) { match.date = candidate.date; repaired.dates++; }
         if (previousMerchant && match.merchant === previousMerchant && match.id?.startsWith("ebtx-")) {
           match.merchant = candidate.merchant;
         }
         if (!match.counterpartyIban) match.counterpartyIban = candidate.counterpartyIban;
       }
       if (ref) references.set(ref, match || candidate);
-      return Boolean(match);
+      return match;
     };
   }
 
@@ -3833,8 +3842,9 @@
 
   // ---------- LIVE ENABLE BANKING MERGE ----------
   function mergeEnableBankingPayload(accountsList) {
-    const repaired = { dates: 0, copies: 0 }, duplicate = importMatcher(true, repaired);
-    let addedTx = 0, missing = 0, invalid = 0;
+    const duplicate = importMatcher(), lines = [], fresh = new Set(), seen = new Set();
+    const bankOf = new Map(state.accounts.filter(a => a.uid || String(a.id).startsWith("eb-")).map(a => [a.id, a.bank]));
+    let corrected = 0, missing = 0, invalid = 0;
     for (const acc of accountsList) {
       const balances = acc.balances?.balances || [];
       const preferred = balances.find(b => b.balance_type === "ITAV" || b.balance_type === "CLBD");
@@ -3885,11 +3895,14 @@
       }
 
       const acctLabel = formatAccountLabel(linkedAcc, false);
+      const bank = acc.bank || "Belgian Bank";
+      bankOf.set(linkedAcc.id, bank);
       const txs = acc.transactions?.transactions || [];
       for (const t of txs) {
         const rawAmt = parseEuropeanAmount(t.transaction_amount?.amount);
+        const booked = normalizeDate(t.booking_date) || normalizeDate(t.value_date);
         // Some banks, such as Belfius, only send transaction_date.
-        const date = normalizeDate(t.booking_date) || normalizeDate(t.value_date) || normalizeDate(t.transaction_date);
+        const date = booked || normalizeDate(t.transaction_date);
         if (!date || !Number.isFinite(rawAmt)) { invalid++; continue; }
         const amount = t.credit_debit_indicator === "DBIT" ? -Math.abs(rawAmt) : Math.abs(rawAmt);
         const merchant =
@@ -3919,11 +3932,24 @@
           amount,
           isTransfer: category === "Internal Transfer" || category === "Savings & Investing"
         };
-        if (duplicate(candidate, t.creditor?.name || t.debtor?.name, acc.bank || "Belgian Bank")) continue;
-        state.transactions.unshift(candidate);
-        addedTx++;
+        const previousMerchant = t.creditor?.name || t.debtor?.name;
+        const row = duplicate(candidate, previousMerchant) || candidate;
+        if (row === candidate) {
+          state.transactions.unshift(candidate);
+          fresh.add(candidate);
+        } else if (!seen.has(row) && row.amount === amount && row.date !== date) {
+          // Early imports used the sync day when they found no date, and banks may correct theirs.
+          // Some banks reuse a reference: the first line that carries it keeps the row.
+          row.date = date;
+          corrected++;
+        }
+        seen.add(row);
+        lines.push({ row, bank, merchant: previousMerchant || merchant, date: booked });
       }
     }
+    const first = replaceFirstImport(lines, bankOf, fresh);
+    const addedTx = fresh.size - first.replaced;
+    corrected += first.dates;
 
     const ownFlagged = detectOwnAccountTransfers();
     saveState();
@@ -3932,12 +3958,11 @@
     const cut = [...new Set(accountsList.filter(a => a.transactions?.continuation_key).map(a => a.bank))].join(", ");
     showToast([
       L`Synced ${accountsList.length} live accounts & ${addedTx} new tx${xferNote}. ${missing} balances unavailable, ${invalid} invalid rows skipped.`,
-      repaired.dates + repaired.copies > 0 && L`${repaired.dates} dates corrected, ${repaired.copies} duplicates removed.`,
+      corrected + first.copies > 0 && L`${corrected} dates corrected, ${first.copies} duplicates removed.`,
+      first.unsure > 0 && L`${first.unsure} older rows may be duplicates: their account is uncertain, so they were kept.`,
       cut && L`Some older transactions could not be loaded: ${cut}.`
     ].filter(Boolean).join(" "));
-    if (addedTx > 0) {
-      runSmartCategorizeBatch(state.transactions.slice(0, addedTx), { showFeedback: false });
-    }
+    if (fresh.size > 0) runSmartCategorizeBatch([...fresh], { showFeedback: false });
   }
 
   // ---------- AES-256-GCM BACKUP ----------
