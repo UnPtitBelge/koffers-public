@@ -60,3 +60,6 @@ backups/
 exports/
 statements/
 private/
+
+# Built by scripts/build-site.mjs
+site/dist/

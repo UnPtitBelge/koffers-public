@@ -11,6 +11,8 @@
     "configure": "node scripts/configure.mjs",
     "deploy": "npm run configure && wrangler deploy --config wrangler.deploy.jsonc",
     "members": "node scripts/members.mjs",
+    "site": "node scripts/build-site.mjs && wrangler dev --config site/wrangler.jsonc",
+    "deploy:site": "node scripts/build-site.mjs && wrangler deploy --config site/wrangler.jsonc",
     "export:public": "node scripts/export-public.mjs",
     "typecheck": "wrangler deploy --dry-run",
     "secret:aud": "wrangler secret put CF_ACCESS_AUD",
