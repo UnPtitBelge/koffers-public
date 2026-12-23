@@ -1519,6 +1519,56 @@
     return sorted.filter((idea, i) => sorted.findIndex(other => other.kind === idea.kind) === i).slice(0, 3);
   }
 
+  const OVERVIEW_IDS = {
+    studies: "blockStudies", networth: "blockNetWorth", month: "blockMonth", history: "historyPanel", hours: "blockHours",
+    subscriptions: "blockSubscriptions", investments: "blockInvestments", accounts: "blockAccounts",
+    priorities: "blockPriorities", recent: "blockRecent"
+  };
+
+  function investedThisMonth() {
+    const month = belgianDate().slice(0, 7);
+    return state.transactions.filter(tx => tx.date?.startsWith(month) && tx.amount < 0 &&
+      tx.category === "Savings & Investing" && getTxWeight(tx, "personal") > 0)
+      .reduce((sum, tx) => sum + Math.round(-tx.amount * 100), 0) / 100;
+  }
+
+  const topCategories = stats => Object.entries(stats.byCat).sort((a, b) => b[1] - a[1]).slice(0, 3);
+
+  // Sections move in the page itself, so the keyboard follows the same order as the screen.
+  function renderOverviewBlocks(plan, stats) {
+    const el = id => document.getElementById(id);
+    const subscriptions = subscriptionState();
+    const names = Situation.overviewBlocks(state, activeScope, {
+      subscriptions: subscriptions.active.length > 0 || subscriptions.toConfirm.length > 0, invests: plan.toInvest > 0
+    });
+    const grid = el("overviewGrid"), student = names[0] === "month";
+    const wanted = names.map(name => el(OVERVIEW_IDS[name]));
+    const hidden = Object.values(OVERVIEW_IDS).map(el).filter(node => !wanted.includes(node));
+    if ([...wanted, ...hidden].some((node, i) => grid.children[i] !== node)) grid.append(...wanted, ...hidden);
+    // The history panel keeps its own open or closed state.
+    for (const node of wanted) if (node !== el("historyPanel")) node.hidden = false;
+    for (const node of hidden) node.hidden = true;
+    grid.classList.toggle("student-view", student);
+    grid.classList.toggle("odd-blocks", names.indexOf("priorities") % 2 === 1);
+    grid.classList.toggle("with-subscriptions", !student && names.includes("subscriptions"));
+
+    const top = topCategories(stats);
+    el("ovTopCats").hidden = !student || !top.length;
+    el("ovTopCats").innerHTML = top.map(([category, amount]) => `<div><span>${escapeHtml(L(category))}</span><strong>${fmtEUR(amount)}</strong></div>`).join("");
+    const hours = names.includes("hours") && Situation.hoursSummary(state.budget, belgianDate());
+    if (hours) el("ovHours").innerHTML = hoursHtml(hours);
+    if (names.includes("subscriptions")) {
+      const count = subscriptions.toConfirm.length;
+      el("ovSubscriptions").innerHTML = subscriptionTotalsHtml(subscriptions) + (count ? `<p>${L`${count} to confirm`}</p>` : "") ||
+        `<p class="muted">${L("Add your subscriptions to see what they cost each month and year.")}</p>`;
+    }
+    if (names.includes("investments")) {
+      el("ovInvestments").textContent = fmtEUR(calcPortfolioTotal("personal"));
+      el("ovInvested").textContent = plan.toInvest > 0
+        ? L`Invested this month: ${fmtEUR(investedThisMonth())} of ${fmtEUR(plan.toInvest)} planned` : L`Invested this month: ${fmtEUR(investedThisMonth())}`;
+    }
+  }
+
   let visibleIdeas = [];
   function ideaSignals(ideas) {
     return ideas.filter(i => i.check).map(i => ({
@@ -1632,6 +1682,7 @@
     }
 
     renderIdeas(budgetIdeas(wf, stats, historyData));
+    renderOverviewBlocks(wf, stats);
 
     // Recent transactions filtered by activeScope
     const recent = [...getVisibleTransactions(activeScope)].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
@@ -2227,7 +2278,7 @@
     setVal("bHoursQuota", b.hoursQuota);
     document.getElementById("subscriptionsCard").hidden = activeScope !== "personal";
     document.getElementById("subscriptionList").innerHTML = subscriptionListHtml(subscriptionState());
-    const summary = Situation.hoursSummary(b, belgianDate());
+    const summary = b.tracking === "shifts" && Situation.hoursSummary(b, belgianDate());
     for (const id of ["shiftTracker", "openingField", "shiftList"]) document.getElementById(id).hidden = !summary;
     for (const id of ["priorField", "oldHoursBar", "hoursQuotaNote"]) document.getElementById(id).hidden = Boolean(summary);
     if (summary) {
@@ -3665,6 +3716,23 @@
         renderOverview();
       });
     }
+    document.getElementById("overviewGrid").addEventListener("click", event => {
+      const answer = event.target.closest("[data-studies]")?.dataset.studies;
+      const section = event.target.closest("[data-section]")?.dataset.section;
+      if (answer) {
+        state.studiesAsked = true;
+        state.budget.studies = answer;
+        if (answer === "studying" && state.budget.tracking === "off") beginShifts();
+        if (answer === "notStudying") state.budget.tracking = "off";
+        saveState();
+        renderAll();
+        document.getElementById("pageTitle").focus({ preventScroll: true });
+      }
+      if (section) {
+        switchView("budget");
+        document.getElementById(section).scrollIntoView({ block: "start" });
+      }
+    });
     bindShifts();
     bindSubscriptions();
     const budgetFieldMap = {

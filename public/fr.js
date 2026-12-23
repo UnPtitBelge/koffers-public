@@ -884,5 +884,18 @@ window.KOFFERS_FR = {
   "Every month": "Chaque mois",
   "Every year": "Chaque année",
   "Next payment (optional)": "Prochain paiement (facultatif)",
-  "Save subscription": "Enregistrer l’abonnement"
+  "Save subscription": "Enregistrer l’abonnement",
+  "Are you studying?": "Es-tu étudiant ?",
+  "Koffers can put your student hours, subscriptions and spending first. You can change this in Budget.": "Koffers peut afficher d’abord tes heures étudiantes, tes abonnements et tes dépenses. Tu peux changer cela dans Budget.",
+  "Yes": "Oui",
+  "No": "Non",
+  "Student hours": "Heures étudiantes",
+  "View my shifts ›": "Voir mes shifts ›",
+  "View subscriptions ›": "Voir les abonnements ›",
+  "View investments ›": "Voir les investissements ›",
+  "Counts this month’s payments sorted under Savings & Investing.": "Compte les paiements du mois classés dans « Épargne et investissement ».",
+  "{0} to confirm": "{0} à confirmer",
+  "Add your subscriptions to see what they cost each month and year.": "Ajoute tes abonnements pour voir ce qu’ils coûtent par mois et par an.",
+  "Invested this month: {0} of {1} planned": "Investi ce mois-ci : {0} sur {1} prévus",
+  "Invested this month: {0}": "Investi ce mois-ci : {0}"
 };

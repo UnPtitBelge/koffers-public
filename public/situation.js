@@ -52,8 +52,17 @@ window.KoffersSituation = (function () {
   // The balance copied from Student@work leads. Employers declare planned hours in advance,
   // so shifts worked after it was read may already be deducted. Never subtract them again.
   function hoursSummary(budget, today) {
-    if (budget.studies === "notStudying" || budget.tracking !== "shifts") return null;
-    const year = today.slice(0, 4), month = today.slice(0, 7), quota = Number(budget.hoursQuota) || 0;
+    const quota = Number(budget.hoursQuota) || 0;
+    if (budget.studies === "notStudying") return null;
+    if (["hourly", "separate"].includes(budget.tracking)) {
+      // Older trackers only know a total for the month and one for earlier months.
+      const current = Number(budget.tracking === "hourly" ? budget.hoursMonth : budget.studentHours) || 0;
+      const used = current + (Number(budget.hoursYtdPrior) || 0);
+      return { left: Math.max(0, round(quota - used)), source: "count", date: "", quota, used, loggedMinutes: Math.round(used * 60),
+        monthMinutes: Math.round(current * 60), payCents: 0, unpaid: 0, gap: null, stale: false };
+    }
+    if (budget.tracking !== "shifts") return null;
+    const year = today.slice(0, 4), month = today.slice(0, 7);
     const shifts = list(budget.shifts).filter(s => s.date.startsWith(year) && s.date <= today);
     const student = shifts.filter(s => s.student), inMonth = shifts.filter(s => s.date.startsWith(month));
     const sum = items => items.reduce((all, s) => all + s.minutes, 0);
@@ -172,5 +181,19 @@ window.KoffersSituation = (function () {
     return { subscription: { name, cents, period: form.period === "year" ? "year" : "month", nextDate: isDate(form.nextDate) ? form.nextDate : "" } };
   }
 
-  return { chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  // ---------- Overview ----------
+  // Situations combine, so each block depends on one fact and not on a named profile.
+  function overviewBlocks(state, scope, { subscriptions = false, invests = false } = {}) {
+    const b = state.budget, personal = scope === "personal";
+    const usual = ["networth", "month", "history", "accounts", "priorities", personal && subscriptions && "subscriptions", "recent"];
+    if (!personal) return usual.filter(Boolean);
+    if (b.studies === "studying") {
+      return ["month", b.tracking !== "off" && "hours", "subscriptions", (state.holdings.length > 0 || invests) && "investments",
+        "priorities", "accounts", "recent", "networth", "history"].filter(Boolean);
+    }
+    const ask = b.studies === "unspecified" && !state.studiesAsked && state.guide !== "new" && !state.guideStep;
+    return [ask && "studies", ...usual].filter(Boolean);
+  }
+
+  return { overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();

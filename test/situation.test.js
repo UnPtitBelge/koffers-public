@@ -26,7 +26,7 @@ function app(saved = null, fetch = async () => ({ ok: false })) {
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, personalPayments, subscriptionState, shiftListHtml, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
+      hasMeaningfulState, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, shiftListHtml, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
     };
   })();`), context);
   return Object.assign(context.api, { saved: () => saved });
@@ -274,4 +274,46 @@ test("a charge after cancellation becomes a priority", () => {
   const idea = a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(), a.spendingHistory()).find(i => i.kind === "recurring");
   assert.equal(idea?.priority, 4);
   assert.match(idea.title, /cancel/i);
+});
+
+const TODAY_ORDER = "networth,month,history,accounts,priorities,recent";
+const blocks = (budget = {}, scope = "personal", subscriptions = false, more = {}) =>
+  S.overviewBlocks({ guide: "hidden", studiesAsked: true, holdings: [], ...more, budget: { studies: "studying", tracking: "off", ...budget } }, scope, { subscriptions, invests: false }).join();
+
+test("a student sees the month, hours, subscriptions and investments before net worth", () => {
+  assert.equal(blocks({ tracking: "shifts" }, "personal", true, { holdings: [{}] }),
+    "month,hours,subscriptions,investments,priorities,accounts,recent,networth,history");
+  assert.equal(blocks(), "month,subscriptions,priorities,accounts,recent,networth,history");
+  assert.equal(blocks({ tracking: "shifts", independent: 500 }), "month,hours,subscriptions,priorities,accounts,recent,networth,history");
+  assert.ok(blocks({ tracking: "separate" }).includes("hours"));
+});
+
+test("other profiles and other account views keep today's order", () => {
+  assert.equal(blocks({ studies: "notStudying" }), TODAY_ORDER);
+  assert.equal(blocks({ studies: "notStudying" }, "personal", true), "networth,month,history,accounts,priorities,subscriptions,recent");
+  assert.equal(blocks({ studies: "unspecified" }), TODAY_ORDER);
+  for (const scope of ["my_share", "shared", "all"]) assert.equal(blocks({ tracking: "shifts" }, scope, true), TODAY_ORDER);
+});
+
+test("the study question appears once, and never over a new or unfinished guide", () => {
+  const ask = more => blocks({ studies: "unspecified" }, "personal", false, { studiesAsked: false, ...more }).startsWith("studies,");
+  assert.equal(ask({}), true);
+  assert.equal(ask({ studiesAsked: true }), false);
+  assert.equal(ask({ guide: "new" }), false);
+  assert.equal(ask({ guide: "later", guideStep: "income" }), false);
+  assert.equal(blocks({}, "personal", false, { studiesAsked: false }).includes("studies"), false);
+});
+
+test("older trackers show their total in the hours block", () => {
+  const h = S.hoursSummary({ studies: "studying", tracking: "separate", studentHours: 20, hoursYtdPrior: 100, hoursQuota: 650 }, "2026-06-15");
+  assert.deepEqual([h.left, h.loggedMinutes, h.monthMinutes, h.source], [530, 7200, 1200, "count"]);
+});
+
+test("invested this month and top categories use personal payments of this month only", () => {
+  const a = app(JSON.stringify({ version: 2 })), date = new Date().toISOString().slice(0, 8) + "01";
+  const pay = (amount, category, more) => a.state.transactions.push({ id: String(Math.random()), date, amount, category, merchant: "X", ownership: "personal", ...more });
+  pay(-50, "Savings & Investing"); pay(-9, "Savings & Investing", { ownership: "shared" }); pay(-7, "Savings & Investing", { date: "2020-01-01" });
+  pay(-30, "Groceries"); pay(-80, "Shopping"); pay(-10, "Travel"); pay(-5, "Healthcare");
+  assert.equal(a.investedThisMonth(), 50);
+  assert.deepEqual(plain(a.topCategories(a.getCurrentMonthStats())), [["Shopping", 80], ["Groceries", 30], ["Travel", 10]]);
 });

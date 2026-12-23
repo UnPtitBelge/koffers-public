@@ -173,7 +173,8 @@ test("K06 real ledger click changes both the rendered row and the dashboard", ()
     elements[id] = {
       style: {}, value: "", options: [], handlers: {}, setAttribute() {},
       dataset: {}, classList: { toggle() {} }, add(option) { this.options.push(option); },
-      addEventListener(event, fn) { this.handlers[event] = fn; }, querySelectorAll: () => []
+      addEventListener(event, fn) { this.handlers[event] = fn; }, querySelectorAll: () => [],
+      children: [], append() {}
     };
   }
   let start;

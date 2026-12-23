@@ -78,8 +78,17 @@
           <ol id="firstStepsList"></ol>
           <button class="idea-link" id="hideFirstSteps" type="button">Hide this list</button>
         </div>
-        <div class="bento-grid">
-          <div class="card span-8 landscape">
+        <div class="bento-grid" id="overviewGrid">
+          <div class="card span-12" id="blockStudies" hidden>
+            <h2 class="card-title">Are you studying?</h2>
+            <p class="muted">Koffers can put your student hours, subscriptions and spending first. You can change this in Budget.</p>
+            <div class="hours-actions">
+              <button class="btn btn-primary" type="button" data-studies="studying">Yes</button>
+              <button class="btn" type="button" data-studies="notStudying">No</button>
+              <button class="btn" type="button" data-studies="unspecified">Not now</button>
+            </div>
+          </div>
+          <div class="card span-8 landscape" id="blockNetWorth">
             <div class="card-header">
               <div>
                 <div class="card-label">Net worth</div>
@@ -93,7 +102,7 @@
             </div>
           </div>
 
-          <div class="card span-4 flow">
+          <div class="card span-4 flow" id="blockMonth">
             <div class="card-header">
               <h2 class="card-title">This month</h2>
               <span class="pill pill-info" id="ovMonthLabel">This Month</span>
@@ -104,6 +113,7 @@
                 <div class="kpi-value mono sensitive" id="ovSafeToSpend">€0,00</div>
                 <progress class="sensitive" id="flexProgress" aria-label="Flexible budget spent" hidden></progress>
                 <div class="muted sensitive" id="ovSafeNote">After essentials and savings</div>
+                <div class="top-cats sensitive" id="ovTopCats" hidden></div>
               </div>
               <div class="flow-pair">
                 <button class="account-tile flow-link" id="incomeLink">
@@ -122,11 +132,34 @@
             </div>
           </div>
 
+          <div class="card span-6" id="blockHours" hidden>
+            <div class="card-header">
+              <h2 class="card-title">Student hours</h2>
+              <button class="btn btn-primary btn-sm" type="button" data-shift="new">+ Add shift</button>
+            </div>
+            <div id="ovHours"></div>
+            <button class="idea-link" type="button" data-section="studentTracker">View my shifts ›</button>
+          </div>
+          <div class="card span-7" id="blockSubscriptions" hidden>
+            <div class="card-header">
+              <h2 class="card-title">Subscriptions</h2>
+              <button class="btn btn-sm" type="button" data-sub="new">+ Add subscription</button>
+            </div>
+            <div id="ovSubscriptions"></div>
+            <button class="idea-link" type="button" data-section="subscriptionsCard">View subscriptions ›</button>
+          </div>
+          <div class="card span-6" id="blockInvestments" hidden>
+            <div class="card-header"><h2 class="card-title">Investments</h2></div>
+            <div class="kpi-value sensitive" id="ovInvestments"></div>
+            <div class="sensitive" id="ovInvested"></div>
+            <p class="muted hours-note">Counts this month’s payments sorted under Savings &amp; Investing.</p>
+            <button class="idea-link" type="button" data-goto="investments">View investments ›</button>
+          </div>
           <div class="card span-12" id="historyPanel" hidden>
             <div class="card-header"><h2 class="card-title">Net worth history</h2></div>
             <div class="chart-wrap sensitive"><canvas id="netWorthChart"></canvas></div>
           </div>
-          <div class="card span-12">
+          <div class="card span-12" id="blockAccounts">
             <div class="card-header">
               <h2 class="card-title">Accounts</h2>
               <div style="display:flex;gap:8px;">
@@ -137,7 +170,7 @@
             <div class="accounts-strip" id="ovAccounts"></div>
           </div>
 
-          <div class="card span-5 ideas-card">
+          <div class="card span-5 ideas-card" id="blockPriorities">
             <div class="card-header">
               <h2 class="card-title">Budget priorities</h2>
               <button class="btn btn-sm" data-goto="budget">Edit budget</button>
@@ -146,7 +179,7 @@
             <button class="btn btn-sm" hidden id="askIdeas">Choose a focus with AI</button>
           </div>
 
-          <div class="card span-7 recent-card">
+          <div class="card span-7 recent-card" id="blockRecent">
             <div class="card-header">
               <h2 class="card-title">Recent activity</h2>
               <button class="btn btn-sm" data-goto="transactions">See all</button>
