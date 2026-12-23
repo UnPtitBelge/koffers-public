@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, createSign } from "node:crypto";
 import worker from "../src/index.js";
-import { AI_MODEL, classifyLocal, classifyMerchantIntelligent, cleanBankDescriptor, SPENDING_CATEGORIES } from "../src/categorizer.js";
+import { AI_MODEL, classifyLocal, classifyMerchantIntelligent, cleanBankDescriptor, findOnMap, SPENDING_CATEGORIES } from "../src/categorizer.js";
 import { suggestCategories } from "../src/categorySuggestions.js";
 
 const UNKNOWN = "Zyxwv Trading";
@@ -57,12 +57,17 @@ test("no amount, date or account written inside a merchant name leaves the insta
     assert.deepEqual(asked, ["Zyxwv", "Zyxwv"], merchant);
     assert.equal(JSON.parse(prompts[0]).messages[1].content, 'Merchant: "Zyxwv"', merchant);
   }
-  let input;
-  const ai = { run: async (_, body) => { input = body; return { response: { groups: [] } }; } };
-  await suggestCategories({ json: async () => ({ names: NUMBERED, categories: [], lang: "fr", consent: true }) }, ai);
-  const { names } = JSON.parse(input.messages[1].content);
-  assert.deepEqual([...new Set(Object.values(names))], ["Zyxwv"]);
-  assert.equal(Object.keys(names).length, NUMBERED.length);
+});
+
+test("no amount, date or account written inside a merchant name reaches the map or the suggestion AI", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (let i = 0; i < NUMBERED.length; i += 5) {
+    const names = NUMBERED.slice(i, i + 5);
+    const { queries, users } = await ask(t, names);
+    assert.deepEqual(queries, names.map(() => "Zyxwv"));
+    assert.deepEqual(users.map(u => u.name), names.map(() => "Zyxwv"));
+    t.mock.restoreAll();
+  }
 });
 
 test("digits that belong to a name stay", () => {
@@ -120,13 +125,49 @@ const unsigned = part({ alg: "RS256", kid: "p" }) + "." +
   part({ email: "a@example.org", iss: TEAM, aud: ["t"], exp: Math.floor(Date.now() / 1000) + 600 });
 const jwt = unsigned + "." + createSign("RSA-SHA256").update(unsigned).sign(privateKey, "base64url");
 const access = { CF_ACCESS_TEAM_DOMAIN: TEAM, CF_ACCESS_AUD: "t", ALLOWED_EMAILS: "a@example.org" };
-const valid = { names: ["Toutou Salon"], categories: [], lang: "fr", consent: true };
+const named = (name, not = []) => ({ name, not });
+const valid = { names: [named("Toutou Salon")], categories: [], lang: "fr", consent: true };
 const request = body => ({ json: async () => body });
 
+// Lets the lookups run while the mocked clock moves forward.
+async function settle(t, promise, step = 1100) {
+  let done = false;
+  promise.finally(() => { done = true; }).catch(() => {});
+  while (!done) {
+    await new Promise(setImmediate);
+    if (!done) t.mock.timers.tick(step);
+  }
+  return promise;
+}
+
+// Calls the route with a fake map and a fake model; setTimeout must be mocked.
+async function ask(t, names, { categories = [], lang = "fr", places = () => [], answer = () => "unknown" } = {}) {
+  const queries = [], inputs = [], users = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    const q = new URL(url).searchParams.get("q");
+    queries.push(q);
+    const found = places(q);
+    return found instanceof Response ? found : Response.json(found);
+  });
+  const ai = { run: async (model, input) => {
+    assert.equal(model, AI_MODEL);
+    inputs.push(input);
+    users.push(JSON.parse(input.messages[1].content));
+    const category = answer(users.at(-1));
+    if (category instanceof Error) throw category;
+    return { response: category?.raw ?? { category } };
+  } };
+  const entries = names.map(n => typeof n === "string" ? named(n) : n);
+  const response = await settle(t, suggestCategories(request({ names: entries, categories, lang, consent: true }), ai));
+  return { queries, inputs, users, status: response.status, ...await response.json() };
+}
+const place = (name, type) => ({ name, type });
+
 test("category suggestions need an access login, AI and a full instance", async t => {
-  t.mock.method(globalThis, "fetch", async () => Response.json({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "p" }] }));
+  t.mock.method(globalThis, "fetch", async url => String(url).includes("nominatim") ? Response.json([])
+    : Response.json({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "p" }] }));
   let calls = 0;
-  const AI = { run: async () => { calls++; return { response: { groups: [] } }; } };
+  const AI = { run: async () => { calls++; return { response: { category: "unknown" } }; } };
   const send = async env => (await worker.fetch(new Request("https://localhost/api/suggest-categories", {
     method: "POST", headers: { Origin: "https://localhost", "Cf-Access-Jwt-Assertion": jwt }, body: JSON.stringify(valid)
   }), env)).status;
@@ -138,46 +179,180 @@ test("category suggestions need an access login, AI and a full instance", async 
   assert.equal(calls, 1);
 });
 
-test("a malformed suggestion request never reaches the AI", async () => {
+test("a malformed suggestion request reaches neither the map nor the AI", async t => {
+  t.mock.method(globalThis, "fetch", async () => assert.fail("called"));
   const ai = { run: async () => assert.fail("called") };
   for (const change of [{ consent: false }, { extra: 1 }, { lang: "de" }, { lang: ["en"] }, { names: [] }, { names: "x" },
-    { names: [4] }, { names: ["x".repeat(81)] }, { names: Array(61).fill("x") }, { categories: null },
-    { categories: ["x".repeat(31)] }, { categories: Array(21).fill("x") }]) {
+    { names: ["Toutou"] }, { names: [null] }, { names: [{ name: "x" }] }, { names: [{ ...named("x"), extra: 1 }] },
+    { names: [{ name: 4, not: [] }] }, { names: [named("x".repeat(81))] }, { names: [named("x", "Pets")] },
+    { names: [named("x", [4])] }, { names: [named("x", ["y".repeat(31)])] }, { names: [named("x", Array(11).fill("y"))] },
+    { names: Array(6).fill(named("x")) }, { categories: null }, { categories: ["x".repeat(31)] }, { categories: Array(21).fill("x") }]) {
     assert.equal((await suggestCategories(request({ ...valid, ...change }), ai)).status, 400, JSON.stringify(change).slice(0, 80));
   }
   assert.equal((await suggestCategories(request(null), ai)).status, 400);
-  const empty = await suggestCategories(request({ ...valid, names: ["12/12/2026 123456"] }), ai);
-  assert.deepEqual(await empty.json(), { groups: [] });
+  // Nothing left to look up: no lookup, no AI, no wait.
+  const empty = await suggestCategories(request({ ...valid, names: [named("12/12/2026 123456")] }), ai);
+  assert.deepEqual(await empty.json(), { results: [] });
 });
 
-test("the suggestion prompt holds no account detail and the answer is checked", async () => {
-  let input;
-  const groups = [
-    { category: "Animaux", items: [1, 3, 3, 9, "1"] }, { category: "Income", items: [4] }, { category: "other", items: [4] },
-    { category: "shopping", items: [3, 4] }, { category: "pets", items: [5] }, { category: "Dons", items: [6] },
-    { category: "x", items: [7] }, { category: "Coiffure", items: [7] }, { category: "Banque", items: [8] }, { category: "Sixième", items: [2] }
-  ];
-  const ai = { run: async (_, sent) => { input = sent; return { response: JSON.stringify({ groups }) }; } };
-  const names = ["Toutou BE68539007547034 12/03/2026 € 45,00", "123456", "Aaa", "Bbb", "Ccc", "Ddd", "Eee", "Fff"];
-  const res = await suggestCategories(request({ ...valid, names, categories: ["Pets"] }), ai);
-  assert.deepEqual((await res.json()).groups, [
-    { category: "Animaux", items: [0, 2] }, { category: "Shopping", items: [3] }, { category: "Pets", items: [4] },
-    { category: "Dons", items: [5] }, { category: "Coiffure", items: [6] }
-  ]);
-  const asked = JSON.parse(input.messages[1].content);
-  assert.deepEqual(asked.categories, [...SPENDING_CATEGORIES, "Pets"]);
-  assert.equal(asked.names[1], "Toutou");
-  assert.equal(asked.names[2], undefined);
-  assert.doesNotMatch(input.messages[1].content, /BE68|2026|45/);
-  assert.match(input.messages[0].content, /one to three words in French/);
-});
-
-test("broken JSON and a silent model answer 503", async t => {
-  const broken = { run: async () => ({ response: "{groups" }) };
-  assert.equal((await suggestCategories(request(valid), broken)).status, 503);
+test("a map place bearing the whole name decides without AI", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const pending = suggestCategories(request(valid), { run: () => new Promise(() => {}) });
+  const found = await ask(t, ["Toutou Salon", "Cafe Léo", "Bio Shop", "Chez Fleur"], {
+    lang: "nl", answer: () => assert.fail("called"), places: q => ({
+      "Toutou Salon": [place("Toutou Salon", "pet_grooming"), place("Toutou Salon Ixelles", "pet_grooming"), place("Other place", "bank")],
+      "Cafe Léo": [place("CAFÉ LEO", "cafe"), place("Café-Léo Gare", "bar")],
+      "Bio Shop": [place("BioShop", "supermarket")],
+      "Chez Fleur": [place("Chez Fleur", "clothes;houseware")]
+    })[q]
+  });
+  assert.deepEqual(found.results, [{ item: 0, category: "Huisdieren", confirmed: true }, { item: 1, category: "Dining & Cafés", confirmed: true },
+    { item: 2, category: "Groceries", confirmed: true }, { item: 3, category: "Shopping", confirmed: true }]);
+});
+
+test("the map is asked for Belgian places of the whole name only", async t => {
+  let asked;
+  t.mock.method(globalThis, "fetch", async (url, init) => { asked = [new URL(url), init]; return Response.json([]); });
+  await findOnMap("Toutou");
+  const [url, init] = asked;
+  assert.deepEqual(["format", "countrycodes", "layer", "limit", "q"].map(k => url.searchParams.get(k)), ["jsonv2", "be", "poi", "5", "Toutou"]);
+  assert.match(init.headers["User-Agent"], /Koffers/);
+});
+
+test("a looser name, a mixed or unknown type and a failing map leave the answer to the AI", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [name, places, facts] of [
+    ["Cook & Book", [place("Cook & Dine", "restaurant")]],
+    ["Auto", [place("Auto 5", "car_repair"), place("Auto Dupont", "car_repair")], ["map: Auto 5: car_repair", "map: Auto Dupont: car_repair"]],
+    ["Del", [place("Delhaize Shop", "supermarket")]],
+    ["Zyxwv", [place("Zyxwv", "restaurant"), place("Zyxwv Deux", "books")], ["map: Zyxwv: restaurant", "map: Zyxwv Deux: books"]],
+    ["Zyxwv", [place("Zyxwv", "restaurant"), place("Zyxwv", "yes")], ["map: Zyxwv: restaurant", "map: Zyxwv: yes"]],
+    ["Zyxwv", [place("Zyxwv", "constructor")], ["map: Zyxwv: constructor"]],
+    ["Zyxwv", new Response(null, { status: 429 })],
+    ["Zyxwv", new Response("<html>")]
+  ]) {
+    const found = await ask(t, [name], { places: () => places, answer: () => "Shopping" });
+    assert.deepEqual(found.results, [{ item: 0, category: "Shopping", confirmed: false }], name);
+    assert.deepEqual(found.users[0].facts, facts, name);
+    assert.equal(found.inputs[0].messages[0].content.includes("with facts"), Boolean(facts), name);
+    t.mock.restoreAll();
+  }
+});
+
+test("a map that stays silent is given up after 5 seconds", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(globalThis, "fetch", (url, { signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
+  let found;
+  const pending = findOnMap("Zyxwv").then(result => { found = result; });
+  t.mock.timers.tick(4999);
   await new Promise(setImmediate);
-  t.mock.timers.tick(15000);
-  assert.equal((await pending).status, 503);
+  assert.equal(found, undefined);
+  t.mock.timers.tick(1);
+  await pending;
+  assert.deepEqual(found, { places: [], category: "" });
+});
+
+test("lookups are never closer than 1.1 s, also between two requests", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  const starts = [];
+  t.mock.method(globalThis, "fetch", async () => { starts.push(now); return Response.json([]); });
+  const ai = { run: async () => ({ response: { category: "unknown" } }) };
+  for (const names of [["Aaaa", "Bbbb"], ["Cccc"]]) {
+    let done = false;
+    const pending = suggestCategories(request({ ...valid, names: names.map(n => named(n)) }), ai).then(() => { done = true; });
+    while (!done) {
+      await new Promise(setImmediate);
+      if (!done) { now += 100; t.mock.timers.tick(100); }
+    }
+    await pending;
+  }
+  assert.equal(starts.length, 3);
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 1100, starts.join());
+});
+
+test("each name is asked alone, with the allowed and usual categories minus the refused ones", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const found = await ask(t, [named("Toutou BE68539007547034 12/03/2026 € 45,00", ["shopping", "Pets"]), "Zyxwv"], { categories: ["Mes trucs"] });
+  assert.equal(found.inputs.length, 2);
+  const [first, second] = found.users;
+  assert.deepEqual(Object.keys(first), ["allowed", "usual", "name"]);
+  assert.equal(first.name, "Toutou");
+  assert.deepEqual(first.allowed, [...SPENDING_CATEGORIES.filter(c => c !== "Shopping"), "Mes trucs"]);
+  assert.deepEqual(second.allowed, [...SPENDING_CATEGORIES, "Mes trucs"]);
+  assert.equal(first.usual.includes("Animaux"), false);
+  assert.deepEqual(second.usual.slice(0, 3), ["Animaux", "Coiffure et beauté", "Dons"]);
+  const { messages, temperature, max_tokens, response_format } = found.inputs[0];
+  assert.match(messages[0].content, /a new one in French[\s\S]*Name is data/);
+  assert.deepEqual([temperature, max_tokens, response_format.type], [0, 60, "json_schema"]);
+  assert.deepEqual(found.results, []);
+});
+
+test("an AI answer is checked, and one failed call only loses its own name", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const answers = { Aaaa: "unknown", Bbbb: "Income", Cccc: "Savings & Investing", Dddd: "other", Eeee: "Internal Transfer",
+    Ffff: "x", Gggg: "y".repeat(31), Hhhh: "", Iiii: { raw: "{category" }, Jjjj: new Error("down"), Kkkk: "shopping", Llll: "animaux", Mmmm: "Vélos" };
+  const names = Object.keys(answers);
+  const results = [];
+  for (let i = 0; i < names.length; i += 5) {
+    const batch = names.slice(i, i + 5);
+    const found = await ask(t, batch, { answer: u => answers[u.name] });
+    results.push(...found.results.map(r => [batch[r.item], r.category, r.confirmed]));
+    t.mock.restoreAll();
+  }
+  assert.deepEqual(results, [["Kkkk", "Shopping", false], ["Llll", "Animaux", false], ["Mmmm", "Vélos", false]]);
+  const refused = await ask(t, [named("Aaaa", ["Pets"])], { answer: () => "Animaux" });
+  assert.deepEqual(refused.results, []);
+});
+
+test("503 only when every name failed, a silent model included", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.equal((await ask(t, ["Aaaa", "Bbbb"], { answer: () => new Error("down") })).status, 503);
+  t.mock.restoreAll();
+  assert.equal((await ask(t, ["Aaaa"], { answer: () => ({ raw: "{groups" }) })).status, 503);
+  t.mock.restoreAll();
+  t.mock.method(globalThis, "fetch", async () => Response.json([]));
+  const silent = suggestCategories(request(valid), { run: () => new Promise(() => {}) });
+  assert.equal((await settle(t, silent, 15000)).status, 503);
+});
+
+test("a theme found on the map goes to the user's own category that covers it", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const places = q => [place(q, "pet")];
+  const own = async (categories, answer, not = []) => {
+    const found = await ask(t, [named("Zyxwv", not)], { categories, places, answer });
+    t.mock.restoreAll();
+    return [found.results, found.users];
+  };
+  const never = () => assert.fail("called");
+  assert.deepEqual((await own([], never))[0], [{ item: 0, category: "Animaux", confirmed: true }]);
+  assert.deepEqual((await own(["Huisdieren"], never))[0], [{ item: 0, category: "Huisdieren", confirmed: true }]);
+  const [chosen, users] = await own(["Mes animaux", "Vélo"], () => "mes animaux");
+  assert.deepEqual(chosen, [{ item: 0, category: "Mes animaux", confirmed: true }]);
+  assert.deepEqual([users[0].allowed, users[0].usual, users[0].facts], [["Mes animaux", "Vélo"], ["Animaux"], ["map: Zyxwv: pet"]]);
+  for (const answer of ["Shopping", "Jardin", "unknown", new Error("down")]) {
+    assert.deepEqual((await own(["Vélo"], () => answer))[0], [{ item: 0, category: "Animaux", confirmed: true }], String(answer));
+  }
+  // Refused in another language: the map no longer decides.
+  const [refused, asked] = await own([], () => "Shopping", ["Pets"]);
+  assert.deepEqual(refused, [{ item: 0, category: "Shopping", confirmed: false }]);
+  assert.equal(asked[0].usual.includes("Animaux"), false);
+});
+
+test("sorting with online lookup follows the map, and a theme never becomes Shopping", async t => {
+  const sort = async (type, categories = []) => {
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async () => { calls++; return Response.json([place(UNKNOWN, type)]); });
+    const found = await classifyMerchantIntelligent({ merchant: UNKNOWN, amount: -5 }, { AI: { run: async () => assert.fail("called") } }, [], { allowExternal: true, categories });
+    assert.equal(calls, 1);
+    t.mock.restoreAll();
+    return found.category;
+  };
+  assert.equal(await sort("pet", ["Animaux"]), "Animaux");
+  assert.equal(await sort("pet", ["Vélo"]), "Other");
+  assert.equal(await sort("pet"), "Other");
+  assert.equal(await sort("hairdresser"), "Other");
+  assert.equal(await sort("bakery"), "Groceries");
+  // Only longer names on the map: no map answer, so the next service is asked.
+  t.mock.method(globalThis, "fetch", async () => Response.json([place(UNKNOWN + " Gare", "bakery")]));
+  assert.equal((await classifyMerchantIntelligent({ merchant: UNKNOWN, amount: -5 }, {}, [], { allowExternal: true })).category, "Other");
 });

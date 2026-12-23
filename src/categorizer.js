@@ -392,72 +392,92 @@ export function classifyLocal({ merchant, amount = 0, mcc = "", userRules = [] }
   return null;
 }
 
-// Map OpenStreetMap Nominatim class/type/extratags to Koffers categories
-function mapOsmResultToCategory(place) {
-  const cls = String(place.class || place.category || "").toLowerCase();
-  const type = String(place.type || "").toLowerCase();
-  const tags = place.extratags || {};
-  const shop = String(tags.shop || (cls === "shop" ? type : "")).toLowerCase();
-  const amenity = String(tags.amenity || (cls === "amenity" ? type : "")).toLowerCase();
-  const leisure = String(tags.leisure || (cls === "leisure" ? type : "")).toLowerCase();
-  const tourism = String(tags.tourism || (cls === "tourism" ? type : "")).toLowerCase();
+// OpenStreetMap place type to category. A key that is not a built-in category is a theme.
+const OSM_CATEGORY = new Map(Object.entries({
+  pets: "pet pet_grooming veterinary animal_boarding animal_shelter",
+  hair: "hairdresser beauty massage tattoo cosmetics perfumery",
+  gifts: "ngo charity social_facility blood_donation",
+  insurance: "insurance",
+  bank: "bank",
+  outings: "cinema theatre arts_centre museum zoo theme_park attraction gallery nightclub events_venue aquarium concert_hall music_venue",
+  sport: "fitness_centre sports_centre swimming_pool climbing sports",
+  kids: "toys baby_goods childcare kindergarten",
+  home: "doityourself hardware furniture garden_centre interior_decoration houseware kitchen florist paint",
+  "Groceries": "supermarket convenience greengrocer bakery butcher deli cheese seafood organic health_food farm grocery pastry confectionery marketplace",
+  "Dining & Cafés": "restaurant cafe fast_food bar pub biergarten ice_cream food_court coffee tea chocolate caterer",
+  "Healthcare": "pharmacy doctors dentist clinic hospital chemist optician medical_supply hearing_aids physiotherapist",
+  "Transportation": "fuel charging_station parking bicycle_rental car_rental car_sharing bicycle car car_repair car_parts tyres vehicle_inspection car_wash bus_station taxi driving_school",
+  "Study & Books": "books stationery copyshop newsagent university college school library",
+  "Travel": "hotel hostel motel guest_house apartment travel_agency camp_site",
+  "Shopping": "clothes shoes electronics computer mobile_phone department_store jewelry fabric bag gift variety_store second_hand sewing haberdashery",
+  "Kot / Housing": "estate_agent",
+  "Taxes & Fines": "government police courthouse townhall"
+}).flatMap(([category, types]) => types.split(" ").map((type) => [type, category])));
 
-  if (["supermarket", "convenience", "greengrocer", "bakery", "butcher", "deli", "cheese", "seafood", "organic", "health_food", "farm", "general", "grocery", "pastry", "confectionery"].includes(shop) || amenity === "marketplace") {
-    return "Groceries";
-  }
-  if (["restaurant", "cafe", "fast_food", "bar", "pub", "biergarten", "ice_cream", "food_court", "nightclub"].includes(amenity) || ["coffee", "tea", "chocolate", "wine", "alcohol", "beverages"].includes(shop)) {
-    return "Dining & Cafés";
-  }
-  if (["pharmacy", "doctors", "dentist", "clinic", "hospital", "veterinary"].includes(amenity) || ["chemist", "optician", "medical_supply", "hearing_aids"].includes(shop)) {
-    return "Healthcare";
-  }
-  if (["fuel", "charging_station", "parking", "bicycle_rental", "car_rental", "car_sharing", "bus_station", "taxi"].includes(amenity) || cls === "railway" || cls === "public_transport" || ["bicycle", "car", "car_repair", "tyres"].includes(shop)) {
-    return "Transportation";
-  }
-  if (["books", "stationery", "copyshop", "newsagent"].includes(shop) || ["university", "college", "school", "library"].includes(amenity)) {
-    return "Study & Books";
-  }
-  if (["fitness_centre", "sports_centre", "swimming_pool", "climbing"].includes(leisure) || ["cinema", "theatre"].includes(amenity)) {
-    return "Subscriptions";
-  }
-  if (["hotel", "hostel", "motel", "guest_house", "apartment", "camp_site"].includes(tourism) || shop === "travel_agency") {
-    return "Travel";
-  }
-  if ((cls === "office" && type === "government") || ["police", "courthouse", "townhall"].includes(amenity)) {
-    return "Taxes & Fines";
-  }
-  if (shop) {
-    return "Shopping";
-  }
-  return null;
+export const THEMES = {
+  pets: { en: "Pets", fr: "Animaux", nl: "Huisdieren" },
+  hair: { en: "Hair & beauty", fr: "Coiffure et beauté", nl: "Kapper en verzorging" },
+  gifts: { en: "Donations", fr: "Dons", nl: "Giften" },
+  insurance: { en: "Insurance", fr: "Assurances", nl: "Verzekeringen" },
+  bank: { en: "Bank fees", fr: "Frais bancaires", nl: "Bankkosten" },
+  outings: { en: "Outings & culture", fr: "Sorties et culture", nl: "Uitstappen en cultuur" },
+  sport: { en: "Sport", fr: "Sport", nl: "Sport" },
+  kids: { en: "Children", fr: "Enfants", nl: "Kinderen" },
+  home: { en: "Home & garden", fr: "Maison et jardin", nl: "Huis en tuin" },
+  online: { en: "Online services", fr: "Services en ligne", nl: "Onlinediensten" }
+};
+
+export const bearsLabel = (theme, name) => Object.values(theme).some((label) => label.toLowerCase() === name.toLowerCase());
+
+const comparable = (name) => String(name || "").normalize("NFD").replace(/[\p{M}'’]/gu, "").toLowerCase()
+  .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+// Places whose name starts with the whole merchant name. They give a category or theme only when they all agree
+// and one bears exactly that name: "Auto 5" is cleaned to "Auto", which many other names start with.
+export async function findOnMap(name) {
+  const none = { places: [], category: "" };
+  const wanted = comparable(name);
+  if (!wanted) return none;
+  const isExact = (found) => found.replaceAll(" ", "") === wanted.replaceAll(" ", "");
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 5000);
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=be&layer=poi&limit=5&q=${encodeURIComponent(name)}`;
+    const resp = await fetch(url, {
+      headers: {
+        "User-Agent": "KoffersPersonalFinance/2.1 (Cloudflare-Worker)",
+        "Accept-Language": "fr,nl,en"
+      },
+      signal: abort.signal
+    });
+    if (!resp.ok) return none;
+    const places = (await resp.json()).filter((place) => {
+      const found = comparable(place.name);
+      return `${found} `.startsWith(`${wanted} `) || isExact(found);
+    }).map((place) => ({ name: String(place.name), type: String(place.type || "") }));
+    const categories = new Set(places.map((place) => OSM_CATEGORY.get(place.type.split(";")[0]) || ""));
+    const agreed = categories.size === 1 && places.some((place) => isExact(comparable(place.name)));
+    return { places, category: agreed ? [...categories][0] : "" };
+  } catch {
+    return none;
+  } finally { clearTimeout(timer); }
 }
 
-async function lookupOpenStreetMapBE(cleanName) {
-  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=be&extratags=1&limit=3&q=${encodeURIComponent(cleanName)}`;
-  const resp = await fetch(url, {
-    headers: {
-      "User-Agent": "KoffersPersonalFinance/2.1 (Cloudflare-Worker)",
-      "Accept-Language": "fr,nl,en"
-    }
-  });
-  if (!resp.ok) return null;
-  const results = await resp.json();
-  if (!Array.isArray(results) || results.length === 0) return null;
-
-  for (const place of results) {
-    const cat = mapOsmResultToCategory(place);
-    if (cat) {
-      return {
-        category: cat,
-        confidence: 0.85,
-        source: "osm_belgium",
-        cleanName,
-        matchedKeyword: cleanName.toLowerCase(),
-        detail: `${place.type || place.class} (${place.display_name?.split(",")[0] || cleanName})`
-      };
-    }
-  }
-  return null;
+async function lookupOpenStreetMapBE(cleanName, categories) {
+  const { places, category } = await findOnMap(cleanName);
+  if (!category) return null;
+  const theme = THEMES[category];
+  const own = theme && categories.find((c) => bearsLabel(theme, c));
+  // A theme the user has no category for stays "Other", so that a suggestion can propose it.
+  const known = !theme || own;
+  return {
+    category: known ? own || category : "Other",
+    confidence: known ? 0.85 : 0.25,
+    source: known ? "osm_belgium" : "fallback",
+    cleanName,
+    matchedKeyword: known ? cleanName.toLowerCase() : null,
+    detail: `${places[0].type} (${places[0].name})`
+  };
 }
 
 // Map Wikidata entity descriptions to Koffers categories
@@ -525,7 +545,7 @@ export async function classifyMerchantIntelligent(item, env, userRules = [], { a
     onLookup();
     let found = null;
     try {
-      found = await lookupOpenStreetMapBE(cleanName);
+      found = await lookupOpenStreetMapBE(cleanName, categories);
     } catch (_) { }
 
     if (!found) {

@@ -949,6 +949,8 @@ tbody tr:hover { background: #f4f6ef; }
 .limit-proposal small { flex-basis: 100%; }
 .history-window { padding: 12px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .history-window small { width: 100%; color: var(--text-muted); font-size: 12px; }
+.history-window .guide-check { width: 100%; }
+.history-window .guide-check small { display: block; }
 .limit-comparison { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin: 18px 0; }
 .limit-comparison div { padding: 12px; font-size: 13px; border-radius: 12px; background: var(--surface-soft); }
 .limit-comparison div:last-child { background: var(--primary-soft); color: var(--primary); }

@@ -23,7 +23,7 @@ The dashboard should answer three questions. What can I spend, what changed, and
 ## 2. Adaptive limits
 
 - [x] Offer an understandable benchmark next to each category. Compare it with the current limit before applying. Keep manual and accepted limits fixed until the user changes them. Preserve existing limits as defaults and store edits by account view.
-- [x] Sort fines, taxes and unknown merchants into their own categories. On request, Workers AI proposes new categories from merchant names only; nothing changes until each one is accepted.
+- [x] Sort fines, taxes and unknown merchants into their own categories. On request, merchant names are checked one by one on OpenStreetMap, then by Workers AI, which may propose new categories; nothing changes until you accept, merchant by merchant, and what you refuse is not proposed again.
 - [x] Flag possible monthly charges using repeat observations. Never label a match as a confirmed subscription.
 - [x] Let users confirm, dismiss or add subscriptions, and warn when a cancelled one is charged again. They inform and never reduce flexible spending twice.
 - [x] Propose bills that vary, let users leave one-off purchases out of benchmarks and recurring detection, and keep an exam, semester and season calendar that adjusts suggestions and simulations without changing the plan or stored limits. A goal can have a deadline and be kept in limit proposals.
