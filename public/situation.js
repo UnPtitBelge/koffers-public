@@ -1,0 +1,223 @@
+// Student hours, subscriptions and Overview order. Pure calculations: no page access, no text to translate.
+window.KoffersSituation = (function () {
+  "use strict";
+
+  const MAX_SHIFT_MINUTES = 24 * 60;
+
+  function isDate(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return false;
+    const time = Date.parse(value + "T00:00:00Z");
+    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+  }
+  const text = value => typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, 80) : "";
+  const list = value => Array.isArray(value) ? value : [];
+  const number = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+  function cleanShift(raw) {
+    if (!raw || !raw.id || !isDate(raw.date) || !Number.isInteger(raw.minutes) ||
+        raw.minutes <= 0 || raw.minutes > MAX_SHIFT_MINUTES) return null;
+    return {
+      id: String(raw.id), date: raw.date, minutes: raw.minutes, employer: text(raw.employer),
+      rate: number(raw.rate) && raw.rate > 0 ? raw.rate : null, student: raw.student !== false
+    };
+  }
+
+  function cleanSubscription(raw) {
+    if (!raw || !raw.id || !text(raw.name) || !Number.isSafeInteger(raw.cents) || raw.cents <= 0 ||
+        !["month", "year"].includes(raw.period)) return null;
+    return {
+      id: String(raw.id), name: text(raw.name), cents: raw.cents, period: raw.period,
+      nextDate: isDate(raw.nextDate) ? raw.nextDate : "", merchant: text(raw.merchant),
+      accountId: raw.accountId ? String(raw.accountId) : "", cancelledOn: isDate(raw.cancelledOn) ? raw.cancelledOn : ""
+    };
+  }
+
+  // Fields added to an older budget, with anything unusable left out.
+  function cleanSituation(budget) {
+    const b = budget || {}, official = b.officialHours, opening = b.hoursOpening;
+    return {
+      shifts: list(b.shifts).map(cleanShift).filter(Boolean),
+      hoursOpening: opening && Number.isInteger(opening.year) && number(opening.hours)
+        ? { year: opening.year, hours: opening.hours } : null,
+      officialHours: official && isDate(official.date) && number(official.remaining)
+        ? { date: official.date, remaining: official.remaining } : null,
+      subscriptions: list(b.subscriptions).map(cleanSubscription).filter(Boolean),
+      dismissedCharges: list(b.dismissedCharges).filter(key => typeof key === "string")
+    };
+  }
+
+  const daysBetween = (from, to) => (Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000;
+  const round = hours => Math.round(hours * 100) / 100;
+
+  // The balance copied from Student@work leads. Employers declare planned hours in advance,
+  // so shifts worked after it was read may already be deducted. Never subtract them again.
+  function hoursSummary(budget, today) {
+    const quota = Number(budget.hoursQuota) || 0;
+    if (budget.studies === "notStudying") return null;
+    if (["hourly", "separate"].includes(budget.tracking)) {
+      // Older trackers only know a total for the month and one for earlier months.
+      const current = Number(budget.tracking === "hourly" ? budget.hoursMonth : budget.studentHours) || 0;
+      const used = current + (Number(budget.hoursYtdPrior) || 0);
+      return { left: Math.max(0, round(quota - used)), source: "count", date: "", quota, used, loggedMinutes: Math.round(used * 60),
+        monthMinutes: Math.round(current * 60), payCents: 0, unpaid: 0, gap: null, stale: false };
+    }
+    if (budget.tracking !== "shifts") return null;
+    const year = today.slice(0, 4), month = today.slice(0, 7);
+    const shifts = list(budget.shifts).filter(s => s.date.startsWith(year) && s.date <= today);
+    const student = shifts.filter(s => s.student), inMonth = shifts.filter(s => s.date.startsWith(month));
+    const sum = items => items.reduce((all, s) => all + s.minutes, 0);
+    const opening = budget.hoursOpening?.year === Number(year) ? budget.hoursOpening.hours : 0;
+    const loggedMinutes = sum(student) + Math.round(opening * 60);
+    const counted = Math.max(0, round(quota - loggedMinutes / 60));
+    const official = budget.officialHours?.date.startsWith(year) && budget.officialHours.date <= today ? budget.officialHours : null;
+    const left = official ? official.remaining : counted;
+    return {
+      left, source: official ? "official" : "count", date: official?.date || "", quota,
+      used: official ? Math.max(0, round(quota - left)) : round(loggedMinutes / 60), loggedMinutes,
+      monthMinutes: sum(inMonth),
+      payCents: inMonth.reduce((all, s) => all + Math.round((s.rate || 0) * 100 * s.minutes / 60), 0),
+      unpaid: inMonth.filter(s => !s.rate).length,
+      gap: official && loggedMinutes ? round(quota - loggedMinutes / 60 - left) : null,
+      stale: Boolean(official) && daysBetween(official.date, today) > 30 && student.some(s => s.date > official.date)
+    };
+  }
+
+  // Older trackers hold totals without dates. Their hours become this year's starting point.
+  function startShifts(budget, openingHours, year) {
+    const hours = Math.max(0, Number(openingHours) || 0);
+    return { ...budget, tracking: "shifts", hoursOpening: hours ? { year, hours } : null };
+  }
+
+  // Accepts a decimal comma. Returns null for anything that is not a plain positive number or zero.
+  function decimal(value) {
+    const clean = String(value ?? "").trim().replace(",", ".");
+    return /^\d+(\.\d+)?$/.test(clean) ? Number(clean) : null;
+  }
+  const blankAsZero = value => String(value ?? "").trim() === "" ? 0 : decimal(value);
+
+  function readShift(form, today) {
+    if (!isDate(form.date) || form.date > today) return { error: "date" };
+    const hours = blankAsZero(form.hours), extra = blankAsZero(form.minutes);
+    const minutes = hours === null || extra === null ? 0 : Math.round(hours * 60 + extra);
+    if (minutes <= 0 || minutes > MAX_SHIFT_MINUTES) return { error: "duration" };
+    const rate = blankAsZero(form.rate);
+    if (rate === null) return { error: "rate" };
+    return { shift: { date: form.date, minutes, employer: text(form.employer), rate: rate || null, student: Boolean(form.student) } };
+  }
+
+  function readBalance(form, today) {
+    const remaining = decimal(form.remaining);
+    if (remaining === null) return { error: "remaining" };
+    if (!isDate(form.date) || form.date > today) return { error: "date" };
+    return { balance: { date: form.date, remaining } };
+  }
+
+  const sameShift = (shifts, shift) => shifts.some(s => s.id !== shift.id && s.date === shift.date &&
+    s.minutes === shift.minutes && s.employer.toLowerCase() === shift.employer.toLowerCase());
+
+  // ---------- Subscriptions ----------
+  const PRICE_TOLERANCE = 0.2, CANCELLED_WATCH_DAYS = 60;
+  const same = value => text(value).toLowerCase();
+  const chargeKey = (merchant, cents) => `${same(merchant)}|${cents}`;
+  const nearAmount = (cents, reference) => Math.abs(cents - reference) <= reference * PRICE_TOLERANCE;
+
+  // Confirmed charges know their merchant. A manual entry matches its name inside the bank label.
+  const words = value => same(value).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  function sameCompany(sub, merchant) {
+    if (sub.merchant) return same(merchant) === same(sub.merchant);
+    return Boolean(words(sub.name)) && ` ${words(merchant)} `.includes(` ${words(sub.name)} `);
+  }
+
+  // Each payment belongs to one subscription at most. Exact amounts go first. A close amount is a price change
+  // only when that subscription was not already paid in the same period: otherwise it is another service.
+  function assignPayments(subs, payments) {
+    const paid = new Map(subs.map(sub => [sub, []])), rest = [];
+    const byStatus = [...subs].sort((a, b) => Boolean(a.cancelledOn) - Boolean(b.cancelledOn));
+    for (const payment of payments) {
+      const exact = byStatus.find(sub => sub.cents === payment.cents && sameCompany(sub, payment.merchant));
+      if (exact) paid.get(exact).push(payment); else rest.push(payment);
+    }
+    for (const payment of rest) {
+      const near = byStatus.find(sub => {
+        const period = payment.date.slice(0, sub.period === "year" ? 4 : 7);
+        return nearAmount(payment.cents, sub.cents) && sameCompany(sub, payment.merchant) &&
+          !paid.get(sub).some(p => p.cents === sub.cents && p.date.startsWith(period));
+      });
+      if (near) paid.get(near).push(payment);
+    }
+    return paid;
+  }
+
+  function addMonths(date, months, day) {
+    const [year, month] = date.split("-").map(Number);
+    const last = new Date(Date.UTC(year, month - 1 + months + 1, 0));
+    last.setUTCDate(Math.min(day, last.getUTCDate()));
+    return last.toISOString().slice(0, 10);
+  }
+
+  // Dates are estimates: banks move payments around weekends and holidays.
+  function nextDate(sub, payments, today) {
+    if (sub.nextDate >= today) return sub.nextDate;
+    const dates = payments.map(p => p.date).sort();
+    const from = dates.at(-1) || sub.nextDate;
+    if (!from) return "";
+    // The end of a short month hides the usual day, so look at earlier payments too.
+    const endOfMonth = addMonths(from, 0, 31) === from;
+    const day = Math.max(...(endOfMonth && dates.length ? dates.slice(-3) : [from]).map(d => Number(d.slice(8))));
+    const step = sub.period === "year" ? 12 : 1;
+    let date = from;
+    for (let n = step; date < today || date === from; n += step) date = addMonths(from, n, day);
+    return date;
+  }
+
+  // payments: the user's own outgoing payments, as { date, cents, merchant }.
+  function subscriptionSummary(budget, payments, candidates, today) {
+    const all = list(budget.subscriptions), dismissed = new Set(list(budget.dismissedCharges));
+    const assigned = assignPayments(all, payments.filter(p => p.date <= today)), paid = sub => assigned.get(sub);
+    const known = new Set([...assigned.values()].flat().map(p => chargeKey(p.merchant, p.cents)));
+    const active = all.filter(s => !s.cancelledOn).map(sub => {
+      const own = paid(sub), latest = [...own].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+      return { sub, nextDate: nextDate(sub, own, today), newCents: latest && latest.cents !== sub.cents ? latest.cents : null };
+    });
+    const yearlyCents = active.reduce((sum, { sub }) => sum + sub.cents * (sub.period === "year" ? 1 : 12), 0);
+    const upcoming = active.filter(a => a.nextDate).sort((a, b) => a.nextDate.localeCompare(b.nextDate))[0];
+    return {
+      monthlyCents: Math.round(yearlyCents / 12), yearlyCents, active,
+      next: upcoming ? { name: upcoming.sub.name, date: upcoming.nextDate } : null,
+      toConfirm: candidates.filter(c => !dismissed.has(chargeKey(c.merchant, c.cents)) &&
+        !known.has(chargeKey(c.merchant, c.cents)) && !all.some(sub => sub.cents === c.cents && sameCompany(sub, c.merchant))),
+      changed: active.filter(a => a.newCents).map(a => ({ id: a.sub.id, cents: a.newCents })),
+      chargedAfterCancel: all.filter(s => s.cancelledOn).flatMap(sub => {
+        const late = paid(sub).filter(p => p.date > sub.cancelledOn && daysBetween(p.date, today) <= CANCELLED_WATCH_DAYS)
+          .sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+        return late ? [{ id: sub.id, name: sub.name, date: late.date, cents: late.cents }] : [];
+      })
+    };
+  }
+
+  function readSubscription(form) {
+    const name = text(form.name), amount = decimal(form.amount), cents = Math.round((amount || 0) * 100);
+    if (!name) return { error: "name" };
+    if (cents <= 0 || !Number.isSafeInteger(cents)) return { error: "amount" };
+    return { subscription: { name, cents, period: form.period === "year" ? "year" : "month", nextDate: isDate(form.nextDate) ? form.nextDate : "" } };
+  }
+
+  // ---------- Overview ----------
+  // Situations combine, so each block depends on one fact and not on a named profile.
+  function overviewBlocks(state, scope, { subscriptions = false, invests = false } = {}) {
+    const b = state.budget, personal = scope === "personal";
+    const usual = ["networth", "month", "history", "accounts", "priorities", personal && subscriptions && "subscriptions", "recent"];
+    if (!personal) return usual.filter(Boolean);
+    if (b.studies === "studying") {
+      return ["month", b.tracking !== "off" && "hours", "subscriptions", (state.holdings.length > 0 || invests) && "investments",
+        "priorities", "accounts", "recent", "networth", "history"].filter(Boolean);
+    }
+    const ask = b.studies === "unspecified" && !state.studiesAsked && state.guide !== "new" && !state.guideStep;
+    return [ask && "studies", ...usual].filter(Boolean);
+  }
+
+  // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
+  const asksOpening = budget => !list(budget.shifts).length;
+
+  return { asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+})();

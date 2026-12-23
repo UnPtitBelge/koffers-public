@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+const source = ["situation.js", "app.js"].map(f => readFileSync(new URL("../public/" + f, import.meta.url), "utf8")).join("\n");
 
 // Run the production closure with browser IO stubbed, without publishing test globals.
 function app(fetch = async () => ({ ok: false }), saved = null) {
@@ -173,7 +173,8 @@ test("K06 real ledger click changes both the rendered row and the dashboard", ()
     elements[id] = {
       style: {}, value: "", options: [], handlers: {}, setAttribute() {},
       dataset: {}, classList: { toggle() {} }, add(option) { this.options.push(option); },
-      addEventListener(event, fn) { this.handlers[event] = fn; }, querySelectorAll: () => []
+      addEventListener(event, fn) { this.handlers[event] = fn; }, querySelectorAll: () => [],
+      children: [], append() {}
     };
   }
   let start;
@@ -681,7 +682,7 @@ test("Guide answers fill the budget, clear unticked income and keep other settin
   assert.equal(b.salary, 0);
   assert.equal(b.independent, 0);
   assert.equal(b.hourlyRate * b.hoursMonth, 700);
-  assert.equal(b.tracking, "hourly");
+  assert.equal(b.tracking, "shifts");
   assert.equal(b.bufferBalance, 500);
   assert.equal(a.state.budget.salary, 800, "nothing changes before saving");
   const worker = a.applyGuideBudget(b, { studies: "notStudying", trackHours: true, sources: { salary: true }, salary: 2000, survivalBaseline: 700 });

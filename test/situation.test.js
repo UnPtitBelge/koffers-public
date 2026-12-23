@@ -1,0 +1,405 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const read = f => readFileSync(new URL("../public/" + f, import.meta.url), "utf8");
+const context = vm.createContext({ window: {} });
+vm.runInContext(read("situation.js"), context);
+const S = context.window.KoffersSituation;
+const plain = value => JSON.parse(JSON.stringify(value));
+
+// The real app closure, with browser storage stubbed.
+function app(saved = null, fetch = async () => ({ ok: false })) {
+  const context = vm.createContext({
+    crypto, fetch,
+    document: { getElementById: () => null, addEventListener() {} },
+    window: { addEventListener() {}, confirm: () => true },
+    localStorage: {
+      getItem: key => key === "koffers_state_v2" ? saved : null,
+      setItem: (_, value) => { saved = value; }, removeItem() {}
+    },
+    setTimeout: () => 1, clearTimeout() {}
+  });
+  vm.runInContext((read("situation.js") + read("app.js")).replace(/\}\)\(\);\s*$/, `
+    renderAll = () => {}; showToast = () => {};
+    globalThis.api = {
+      get state() { return state; }, get conflict() { return conflict; },
+      cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
+      hasMeaningfulState, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
+    };
+  })();`), context);
+  return Object.assign(context.api, { saved: () => saved });
+}
+
+const shift = { id: "s1", date: "2026-03-10", minutes: 330, employer: "Café Test", rate: 13.5, student: true };
+
+test("a vault from before the student view keeps every budget value", () => {
+  const budget = { studies: "studying", tracking: "separate", studentHours: 9, hoursYtdPrior: 22, hoursQuota: 600, salary: 400 };
+  const state = app(JSON.stringify({ version: 2, budget })).state;
+  for (const [key, value] of Object.entries(budget)) assert.equal(state.budget[key], value);
+  assert.deepEqual(plain(state.budget.shifts), []);
+  assert.deepEqual(plain(state.budget.subscriptions), []);
+  assert.equal(state.budget.officialHours, null);
+  assert.equal(state.studiesAsked, false);
+});
+
+test("a vault holding only shifts, a balance or subscriptions is not empty", () => {
+  for (const budget of [{ shifts: [shift] }, { officialHours: { date: "2026-03-01", remaining: 0 } },
+    { subscriptions: [{ id: "a", name: "Music", cents: 1099, period: "month" }] }]) {
+    const a = app(JSON.stringify({ version: 2, budget }));
+    assert.equal(a.hasMeaningfulState(a.state), true, Object.keys(budget)[0]);
+  }
+});
+
+test("malformed entries are dropped and valid ones survive a reload", () => {
+  const budget = {
+    shifts: [shift, null, { ...shift, id: "s2", minutes: 0 }, { ...shift, id: "s3", minutes: 1441 }, { ...shift, id: "s4", date: "2026-02-31" }],
+    officialHours: { date: "2026-03-01", remaining: -4 },
+    hoursOpening: { year: 2026, hours: 40 },
+    subscriptions: [{ id: "a", name: "Music", cents: 1099, period: "month" }, { id: "b", name: "", cents: 5, period: "month" },
+      { id: "c", name: "Cloud", cents: 1200, period: "week" }],
+    dismissedCharges: ["key", 4]
+  };
+  const first = app(JSON.stringify({ version: 2, budget }));
+  assert.deepEqual(plain(first.state.budget.shifts), [shift]);
+  assert.equal(first.state.budget.officialHours, null);
+  assert.deepEqual(plain(first.state.budget.hoursOpening), { year: 2026, hours: 40 });
+  assert.deepEqual(first.state.budget.subscriptions.map(s => s.id).join(), "a");
+  assert.deepEqual(plain(first.state.budget.dismissedCharges), ["key"]);
+  first.saveState();
+  assert.deepEqual(plain(app(first.saved()).state.budget), plain(first.state.budget));
+});
+
+test("a shift added on two devices raises a conflict and keeps the local one", async () => {
+  const phone = { version: 2, budget: { shifts: [{ ...shift, id: "phone" }] } };
+  const a = app(null, async () => Response.json({ revision: "new", data: { state: phone } }));
+  a.cloud("old");
+  a.state.budget.shifts.push({ ...shift, id: "laptop" });
+  a.saveState();
+  await a.reconcileVault();
+  assert.equal(a.conflict, true);
+  assert.equal(a.state.budget.shifts[0].id, "laptop");
+});
+
+const worked = (date, hours, more = {}) => ({ id: date + hours, date, minutes: hours * 60, employer: "Café Test", rate: 10, student: true, ...more });
+const hours = (budget, today = "2026-06-15") =>
+  S.hoursSummary({ studies: "studying", tracking: "shifts", hoursQuota: 650, ...S.cleanSituation(budget), ...budget }, today);
+
+test("without an official balance the quota minus the user's own count is the main figure", () => {
+  const h = hours({ shifts: [worked("2026-05-02", 8), worked("2026-06-03", 5.5)], hoursOpening: { year: 2026, hours: 100 } });
+  assert.equal(h.source, "count");
+  assert.equal(h.left, 536.5);
+  assert.equal(h.loggedMinutes, 113.5 * 60);
+  assert.equal(h.monthMinutes, 330);
+  assert.equal(h.payCents, 5500);
+  assert.equal(h.gap, null);
+  assert.equal(h.stale, false);
+});
+
+test("the official balance leads and later shifts are never subtracted from it", () => {
+  const h = hours({ officialHours: { date: "2026-06-01", remaining: 500 }, shifts: [worked("2026-06-03", 8)] });
+  assert.deepEqual([h.source, h.left, h.date], ["official", 500, "2026-06-01"]);
+  assert.equal(h.gap, 142);
+  assert.equal(h.stale, false);
+});
+
+test("a balance over 30 days old asks for a new check only after a student shift", () => {
+  const officialHours = { date: "2026-05-15", remaining: 500 };
+  assert.equal(hours({ officialHours, shifts: [worked("2026-05-20", 4)] }, "2026-06-14").stale, false);
+  assert.equal(hours({ officialHours, shifts: [worked("2026-05-20", 4)] }).stale, true);
+  assert.equal(hours({ officialHours, shifts: [worked("2026-05-20", 4, { student: false })] }).stale, false);
+  assert.equal(hours({ officialHours }).stale, false);
+});
+
+test("a new year resets shifts, hours already worked and the official balance", () => {
+  const h = hours({ shifts: [worked("2025-12-31", 8), worked("2026-01-01", 3)],
+    hoursOpening: { year: 2025, hours: 300 }, officialHours: { date: "2025-12-30", remaining: 12 } }, "2026-01-01");
+  assert.deepEqual([h.source, h.left, h.monthMinutes], ["count", 647, 180]);
+});
+
+test("other work counts in the month but not in the quota, and missing pay is reported", () => {
+  const h = hours({ shifts: [worked("2026-06-01", 4), worked("2026-06-02", 6, { student: false }), worked("2026-06-03", 2, { rate: null })] });
+  assert.deepEqual([h.left, h.monthMinutes, h.payCents, h.unpaid], [644, 720, 10000, 1]);
+});
+
+test("a balance of zero, or above the quota, stays readable", () => {
+  assert.deepEqual([0, 700].map(remaining => {
+    const h = hours({ officialHours: { date: "2026-06-01", remaining } });
+    return [h.left, h.used];
+  }), [[0, 650], [700, 0]]);
+});
+
+test("hours are only summarised for people who follow them", () => {
+  assert.equal(hours({ tracking: "off" }), null);
+  assert.equal(hours({ studies: "notStudying" }), null);
+});
+
+test("moving an older tracker to shifts never counts its hours twice", () => {
+  for (const old of [{ tracking: "hourly", hoursMonth: 20, hoursYtdPrior: 100 }, { tracking: "separate", studentHours: 20, hoursYtdPrior: 100 }]) {
+    const a = app(JSON.stringify({ version: 2, budget: { studies: "studying", hourlyRate: 10, ...old } }));
+    const before = a.studentHoursUsed(a.state.budget), income = a.monthlyPlan().totalIncome;
+    assert.equal(before, 120);
+    a.state.budget = S.startShifts(a.state.budget, before, 2026);
+    a.state.budget.shifts.push(worked("2026-06-03", 5));
+    assert.equal(S.hoursSummary(a.state.budget, "2026-06-15").used, 125);
+    assert.equal(a.monthlyPlan().totalIncome, income);
+  }
+});
+
+test("the quota warning follows the official balance", () => {
+  const a = app(JSON.stringify({ version: 2, budget: { studies: "studying", tracking: "shifts", survivalBaseline: 1, salary: 900 } }));
+  const kinds = () => a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(), a.spendingHistory()).map(i => i.kind);
+  assert.ok(!kinds().includes("hours"));
+  a.state.budget.officialHours = { date: new Date().toISOString().slice(0, 4) + "-01-01", remaining: 100 };
+  assert.ok(kinds().includes("hours"));
+});
+
+const entry = (more = {}) => S.readShift({ date: "2026-06-03", hours: "5", minutes: "30", employer: " Café  Test ", rate: "12,50", student: true, ...more }, "2026-06-15");
+
+test("a shift accepts hours, minutes and a pay written with a comma", () => {
+  assert.deepEqual(plain(entry()), { shift: { date: "2026-06-03", minutes: 330, employer: "Café Test", rate: 12.5, student: true } });
+  assert.equal(entry({ hours: "7,5", minutes: "" }).shift.minutes, 450);
+  assert.equal(entry({ rate: "" }).shift.rate, null);
+  assert.equal(entry({ hours: "24", minutes: "0" }).shift.minutes, 1440);
+});
+
+test("impossible shifts are refused with the field to correct", () => {
+  for (const [change, error] of [[{ hours: "0", minutes: "0" }, "duration"], [{ hours: "-2" }, "duration"], [{ hours: "24", minutes: "1" }, "duration"],
+    [{ hours: "abc" }, "duration"], [{ date: "2026-06-16" }, "date"], [{ date: "" }, "date"], [{ rate: "ten" }, "rate"], [{ rate: "-3" }, "rate"]]) {
+    assert.deepEqual(plain(entry(change)), { error }, JSON.stringify(change));
+  }
+});
+
+test("an identical shift is noticed, except when editing that same shift", () => {
+  const one = { ...worked("2026-06-03", 5), id: "a" };
+  assert.equal(S.sameShift([one], { ...one, id: "", employer: "café test" }), true);
+  assert.equal(S.sameShift([one], one), false);
+  assert.equal(S.sameShift([one], { ...one, id: "", minutes: 200 }), false);
+});
+
+test("a balance is read with a comma, and refuses text or a future date", () => {
+  assert.deepEqual(plain(S.readBalance({ remaining: "238,5", date: "2026-06-12" }, "2026-06-15")), { balance: { date: "2026-06-12", remaining: 238.5 } });
+  assert.deepEqual(plain(S.readBalance({ remaining: "", date: "2026-06-12" }, "2026-06-15")), { error: "remaining" });
+  assert.deepEqual(plain(S.readBalance({ remaining: "5", date: "2026-07-01" }, "2026-06-15")), { error: "date" });
+});
+
+test("the shift list shows an employer's name as text and survives being emptied", () => {
+  const a = app();
+  const html = a.shiftListHtml([worked("2026-06-03", 5, { employer: "<img src=x onerror=1>" })]);
+  assert.ok(!html.includes("<img"));
+  assert.ok(html.includes("&lt;img"));
+  assert.ok(a.shiftListHtml([]).length > 0);
+  assert.equal(hours({ shifts: [] }).left, 650);
+});
+
+const sub = (more = {}) => ({ id: "a", name: "Music", cents: 1099, period: "month", nextDate: "", merchant: "Music BV", accountId: "", cancelledOn: "", ...more });
+const paid = (date, cents = 1099, merchant = "Music BV") => ({ date, cents, merchant });
+const subs = (subscriptions, payments = [], candidates = [], today = "2026-06-15", dismissedCharges = []) =>
+  S.subscriptionSummary({ subscriptions, dismissedCharges }, payments, candidates, today);
+
+test("totals add monthly amounts and a twelfth of yearly ones, without cancelled subscriptions", () => {
+  const s = subs([sub(), sub({ id: "b", name: "Cloud", cents: 2400, period: "year" }), sub({ id: "c", name: "Gym", cents: 3000, cancelledOn: "2026-01-01" })]);
+  assert.deepEqual([s.monthlyCents, s.yearlyCents], [1299, 15588]);
+});
+
+test("the next date follows the last payment and stays inside short months", () => {
+  const next = (payments, today, more) => subs([sub(more)], payments, [], today).next?.date;
+  assert.equal(next([paid("2026-05-28")], "2026-06-15"), "2026-06-28");
+  assert.equal(next([paid("2026-01-31")], "2026-02-10"), "2026-02-28");
+  assert.equal(next([paid("2026-01-31"), paid("2026-02-28")], "2026-03-10"), "2026-03-31");
+  assert.equal(next([paid("2024-02-29", 1099)], "2025-01-10", { period: "year" }), "2025-02-28");
+  assert.equal(next([paid("2026-04-10")], "2026-06-15"), "2026-07-10");
+  assert.equal(next([], "2026-06-15"), undefined);
+  assert.equal(next([], "2026-06-15", { nextDate: "2026-07-03" }), "2026-07-03");
+  assert.equal(next([], "2026-08-15", { nextDate: "2026-07-31" }), "2026-08-31");
+});
+
+test("a price change of up to 20% is offered and never applied silently", () => {
+  const list = [sub()];
+  assert.deepEqual(plain(subs(list, [paid("2026-05-28"), paid("2026-06-12", 1199)]).changed), [{ id: "a", cents: 1199 }]);
+  assert.equal(list[0].cents, 1099);
+  assert.deepEqual(plain(subs(list, [paid("2026-06-12", 1400)]).changed), []);
+});
+
+test("a charge after cancellation is flagged, an earlier one is not", () => {
+  const list = [sub({ cancelledOn: "2026-06-01" })];
+  assert.deepEqual(plain(subs(list, [paid("2026-06-10")]).chargedAfterCancel), [{ id: "a", name: "Music", date: "2026-06-10", cents: 1099 }]);
+  assert.equal(subs(list, [paid("2026-05-28")]).chargedAfterCancel.length, 0);
+});
+
+test("a double or late payment never changes the total", () => {
+  const s = subs([sub()], [paid("2026-06-02"), paid("2026-06-02"), paid("2026-04-02")]);
+  assert.equal(s.monthlyCents, 1099);
+  assert.equal(s.next.date, "2026-07-02");
+});
+
+test("dismissed or confirmed charges are not offered again, but a new amount is", () => {
+  const found = [{ merchant: "Music BV", cents: 1099 }, { merchant: "Rent", cents: 40000 }, { merchant: "Video", cents: 899 }];
+  const names = (dismissed, candidates = found) => subs([sub()], [], candidates, "2026-06-15", dismissed).toConfirm.map(c => c.merchant).join();
+  assert.equal(names([]), "Rent,Video");
+  assert.equal(names([S.chargeKey("rent", 40000)]), "Video");
+  assert.equal(names([S.chargeKey("Rent", 40000)], [{ merchant: "Rent", cents: 41000 }]), "Rent");
+});
+
+test("a subscription form accepts a comma and refuses an empty name or amount", () => {
+  const form = { name: " Music ", amount: "10,99", period: "month", nextDate: "" };
+  assert.deepEqual(plain(S.readSubscription(form)), { subscription: { name: "Music", cents: 1099, period: "month", nextDate: "" } });
+  assert.equal(S.readSubscription({ ...form, name: " " }).error, "name");
+  assert.equal(S.readSubscription({ ...form, amount: "0" }).error, "amount");
+  assert.equal(S.readSubscription({ ...form, amount: "x" }).error, "amount");
+});
+
+test("real monthly charges become candidates and confirming them leaves the budget unchanged", () => {
+  const a = app(JSON.stringify({ version: 2, budget: { salary: 900, survivalBaseline: 400 } }));
+  const today = new Date();
+  for (let back = 0; back < 4; back++) {
+    const date = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - back, 1)).toISOString().slice(0, 10);
+    a.state.transactions.push({ id: "t" + back, date, account: "A", accountId: "x", amount: -10.99, merchant: "Music BV", category: "Subscriptions", ownership: "personal" });
+  }
+  const before = plain([a.monthlyPlan(), a.getCurrentMonthStats()]);
+  const [found] = a.subscriptionState().toConfirm;
+  assert.deepEqual([found.merchant, found.cents], ["Music BV", 1099]);
+  a.state.budget.subscriptions.push(sub());
+  assert.equal(a.subscriptionState().toConfirm.length, 0);
+  assert.equal(a.subscriptionState().monthlyCents, 1099);
+  assert.deepEqual(plain([a.monthlyPlan(), a.getCurrentMonthStats()]), before);
+});
+
+test("a charge after cancellation becomes a priority", () => {
+  const a = app(JSON.stringify({ version: 2, budget: { salary: 900, survivalBaseline: 400 } }));
+  const day = offset => new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10);
+  a.state.transactions.push({ id: "t", date: day(2), account: "A", amount: -10.99, merchant: "Music BV", category: "Subscriptions", ownership: "personal" });
+  a.state.budget.subscriptions.push(sub({ cancelledOn: day(10) }));
+  const idea = a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(), a.spendingHistory()).find(i => i.kind === "recurring");
+  assert.equal(idea?.priority, 4);
+  assert.match(idea.title, /cancel/i);
+});
+
+const TODAY_ORDER = "networth,month,history,accounts,priorities,recent";
+const blocks = (budget = {}, scope = "personal", subscriptions = false, more = {}) =>
+  S.overviewBlocks({ guide: "hidden", studiesAsked: true, holdings: [], ...more, budget: { studies: "studying", tracking: "off", ...budget } }, scope, { subscriptions, invests: false }).join();
+
+test("a student sees the month, hours, subscriptions and investments before net worth", () => {
+  assert.equal(blocks({ tracking: "shifts" }, "personal", true, { holdings: [{}] }),
+    "month,hours,subscriptions,investments,priorities,accounts,recent,networth,history");
+  assert.equal(blocks(), "month,subscriptions,priorities,accounts,recent,networth,history");
+  assert.equal(blocks({ tracking: "shifts", independent: 500 }), "month,hours,subscriptions,priorities,accounts,recent,networth,history");
+  assert.ok(blocks({ tracking: "separate" }).includes("hours"));
+});
+
+test("other profiles and other account views keep today's order", () => {
+  assert.equal(blocks({ studies: "notStudying" }), TODAY_ORDER);
+  assert.equal(blocks({ studies: "notStudying" }, "personal", true), "networth,month,history,accounts,priorities,subscriptions,recent");
+  assert.equal(blocks({ studies: "unspecified" }), TODAY_ORDER);
+  for (const scope of ["my_share", "shared", "all"]) assert.equal(blocks({ tracking: "shifts" }, scope, true), TODAY_ORDER);
+});
+
+test("the study question appears once, and never over a new or unfinished guide", () => {
+  const ask = more => blocks({ studies: "unspecified" }, "personal", false, { studiesAsked: false, ...more }).startsWith("studies,");
+  assert.equal(ask({}), true);
+  assert.equal(ask({ studiesAsked: true }), false);
+  assert.equal(ask({ guide: "new" }), false);
+  assert.equal(ask({ guide: "later", guideStep: "income" }), false);
+  assert.equal(blocks({}, "personal", false, { studiesAsked: false }).includes("studies"), false);
+});
+
+test("older trackers show their total in the hours block", () => {
+  const h = S.hoursSummary({ studies: "studying", tracking: "separate", studentHours: 20, hoursYtdPrior: 100, hoursQuota: 650 }, "2026-06-15");
+  assert.deepEqual([h.left, h.loggedMinutes, h.monthMinutes, h.source], [530, 7200, 1200, "count"]);
+});
+
+test("invested this month and top categories use personal payments of this month only", () => {
+  const a = app(JSON.stringify({ version: 2 })), date = new Date().toISOString().slice(0, 8) + "01";
+  const pay = (amount, category, more) => a.state.transactions.push({ id: String(Math.random()), date, amount, category, merchant: "X", ownership: "personal", ...more });
+  pay(-50, "Savings & Investing"); pay(-9, "Savings & Investing", { ownership: "shared" }); pay(-7, "Savings & Investing", { date: "2020-01-01" });
+  pay(-30, "Groceries"); pay(-80, "Shopping"); pay(-10, "Travel"); pay(-5, "Healthcare");
+  assert.equal(a.investedThisMonth(), 50);
+  assert.deepEqual(plain(a.topCategories(a.getCurrentMonthStats())), [["Shopping", 80], ["Groceries", 30], ["Travel", 10]]);
+});
+
+test("the guide offers hours tracking to a student without any income source", () => {
+  const a = app(), answers = { studies: "studying", trackHours: true, sources: {}, officialRemaining: "420.5" };
+  const b = a.applyGuideBudget(a.state.budget, answers);
+  assert.equal(b.tracking, "shifts");
+  assert.equal(b.officialHours.remaining, 420.5);
+  assert.ok(a.guideSteps(answers, b).includes("amounts"));
+  assert.equal(a.applyGuideBudget(b, { ...answers, officialRemaining: "" }).officialHours.remaining, 420.5, "a blank answer keeps the balance");
+  assert.equal(a.applyGuideBudget(b, { ...answers, trackHours: false }).tracking, "off");
+});
+
+test("the guide leaves non-students, older trackers and later answers alone", () => {
+  const a = app();
+  const worker = a.applyGuideBudget(a.state.budget, { studies: "notStudying", trackHours: true, sources: { salary: true }, salary: 2000, officialRemaining: "10" });
+  assert.deepEqual([worker.tracking, worker.officialHours], ["off", null]);
+  assert.equal(a.guideSteps({ studies: "notStudying", sources: {} }, worker).includes("amounts"), false);
+  const old = { ...a.state.budget, studies: "studying", tracking: "hourly", hoursMonth: 20, hoursYtdPrior: 100, hourlyRate: 10 };
+  const kept = a.applyGuideBudget(old, { studies: "studying", trackHours: true, sources: { hourlyRate: true }, hourlyRate: 10, hoursMonth: 20 });
+  assert.deepEqual([kept.tracking, kept.hoursYtdPrior], ["hourly", 100]);
+  const student = a.applyGuideBudget(a.state.budget, { studies: "studying", trackHours: true, sources: {} });
+  assert.equal(a.applyGuideBudget(student, { essentials: ["300"] }).tracking, "shifts");
+});
+
+test("no gap is shown before the user has logged any hours to compare", () => {
+  assert.equal(hours({ officialHours: { date: "2026-06-01", remaining: 420 } }).gap, null);
+});
+
+test("hours already worked are confirmed before the first shift, even when one was carried over", () => {
+  const moved = S.startShifts({ studies: "studying", ...S.cleanSituation() }, 140, 2026);
+  assert.equal(S.asksOpening(moved), true);
+  assert.equal(S.asksOpening({ ...moved, shifts: [worked("2026-06-03", 5)] }), false);
+});
+
+test("a new plan at the same company is not a charge on the cancelled one", () => {
+  const list = [sub({ cents: 1499, cancelledOn: "2026-06-01" }), sub({ id: "b", cents: 1299 })];
+  const s = subs(list, [paid("2026-06-10", 1299)]);
+  assert.equal(s.chargedAfterCancel.length, 0);
+  assert.equal(s.next.date, "2026-07-10");
+});
+
+test("two subscriptions of one company stay separate", () => {
+  const payments = ["2026-03", "2026-04", "2026-05"].flatMap(m => [paid(m + "-05", 999), paid(m + "-09", 1099)]);
+  const one = subs([sub({ cents: 999 })], payments, [{ merchant: "Music BV", cents: 999 }, { merchant: "Music BV", cents: 1099 }]);
+  assert.deepEqual(plain(one.changed), []);
+  assert.deepEqual(one.toConfirm.map(c => c.cents).join(), "1099");
+  assert.deepEqual(plain(subs([sub({ cents: 999 }), sub({ id: "b", cents: 1099 })], payments).changed), []);
+});
+
+test("a manual name matches a bank label with punctuation, without offering it again", () => {
+  const manual = [sub({ name: "Netflix", merchant: "" })];
+  const s = subs(manual, [paid("2026-05-28", 1099, "NETFLIX.COM")], [{ merchant: "Netflix.com", cents: 1099 }]);
+  assert.equal(s.next.date, "2026-06-28");
+  assert.equal(s.toConfirm.length, 0);
+  assert.equal(subs([sub({ name: "+++", merchant: "" })], [paid("2026-05-28")]).next, null);
+});
+
+test("the guide keeps shift tracking when it did not ask about it", () => {
+  const a = app(), current = { ...a.state.budget, tracking: "shifts", shifts: [worked("2026-06-03", 5)] };
+  const unasked = a.applyGuideBudget(current, { studies: "unspecified", trackHours: true, sources: { salary: true }, salary: 900 });
+  assert.equal(unasked.tracking, "shifts");
+  assert.equal(a.applyGuideBudget(current, { studies: "studying", trackHours: false, sources: {} }).tracking, "off");
+});
+
+test("a new price offer is hidden in privacy mode", () => {
+  const a = app(), date = new Date().toISOString().slice(0, 10);
+  a.state.budget.subscriptions.push(sub());
+  a.state.transactions.push({ id: "t", date, account: "A", amount: -11.99, merchant: "Music BV", category: "Subscriptions", ownership: "personal" });
+  const button = a.subscriptionListHtml(a.subscriptionState()).match(/<button[^>]*data-reprice-sub[^>]*>/)[0];
+  assert.match(button, /class="[^"]*sensitive/);
+});
+
+test("the quota warning says where an official figure comes from", () => {
+  const a = app(JSON.stringify({ version: 2, budget: { studies: "studying", tracking: "shifts", survivalBaseline: 1, salary: 900 } }));
+  a.state.budget.officialHours = { date: new Date().toISOString().slice(0, 4) + "-01-01", remaining: 100 };
+  const idea = a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(), a.spendingHistory()).find(i => i.kind === "hours");
+  assert.match(idea.detail, /100 .*left/);
+  assert.doesNotMatch(idea.detail, /logged/);
+});
+
+test("the gap stays exact when the user's count passes the quota", () => {
+  assert.equal(hours({ officialHours: { date: "2026-06-01", remaining: 20 }, hoursOpening: { year: 2026, hours: 708 } }).gap, -78);
+});
+
+test("an absurd subscription amount is refused", () => {
+  assert.equal(S.readSubscription({ name: "Music", amount: "999999999999999999", period: "month" }).error, "amount");
+});

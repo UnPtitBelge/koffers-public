@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 import worker, { Vault } from "../src/index.js";
 
-const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+const source = ["situation.js", "app.js"].map(f => readFileSync(new URL("../public/" + f, import.meta.url), "utf8")).join("\n");
 const PASS = "a long fictional phrase", SECRET = "Fictional Bakery";
 
 // The production Worker and vault, with every request body and stored byte kept for inspection.

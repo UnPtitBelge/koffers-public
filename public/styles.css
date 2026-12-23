@@ -990,6 +990,35 @@ tbody tr:hover { background: #f4f6ef; }
 .ideas-card details { margin-top: 6px; color: var(--text-muted); overflow-wrap: anywhere; }
 .ideas-card summary { font-weight: 600; cursor: pointer; }
 .idea-link { border: 0; background: transparent; padding: 6px 0; color: var(--primary); cursor: pointer; font: inherit; font-weight: 700; }
+.top-cats { margin-top: 10px; font-size: 13px; }
+.top-cats > div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.with-subscriptions > #blockRecent { grid-column: span 12; }
+#view-overview .student-view > .card { grid-column: span 12; order: 0 !important; }
+#view-overview #blockStudies { order: -1 !important; }
+@media (min-width:700px) {
+  #view-overview .student-view > :is(#blockMonth,#blockHours,#blockSubscriptions,#blockInvestments) { grid-column: span 6; }
+  #view-overview .student-view.odd-blocks > #blockMonth { grid-column: span 12; }
+}
+@media (max-width:960px) { #view-overview .with-subscriptions > #blockSubscriptions { order: 1; } }
+.hours-bar { margin: 10px 0; }
+.hours-note { margin: 8px 0 0; }
+.hours-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.hours-actions .btn { min-height: 44px; }
+.shift-month { border-top: 1px solid var(--border); }
+.shift-month summary { padding: 12px 0; cursor: pointer; font-weight: 600; }
+.sub-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--border); }
+.sub-row > span { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
+.sub-row small { display: block; color: var(--text-muted); }
+.sub-row > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.sub-row .btn { min-height: 44px; }
+.shift-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
+.shift-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.shift-row small { display: block; color: var(--text-muted); }
+.shift-row .btn { min-width: 44px; min-height: 44px; }
+#shiftForm .form-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+#shiftForm .form-grid > .entry-half { grid-column: auto !important; }
+:is(#ovHours,#budgetHours,#ovSubscriptions,#subscriptionList,#blockInvestments) { font-size: 14px; }
+#view-overview .with-subscriptions > #blockSubscriptions { align-self: start; }
 .idea-link:hover { text-decoration: underline; }
 #askIdeas { margin-top: 12px; width: 100%; }
 #ideaPayload { font-size: 12px; line-height: 1.4; max-height: 25vh; overflow: auto; padding: 12px; background: var(--surface-soft); border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

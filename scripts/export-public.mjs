@@ -10,12 +10,12 @@ const files = [
   "docs/images/plans.png", "docs/images/guide.png", "docs/roadmap.md",
   ".dev.vars.example", ".gitignore", ".node-version", "LICENSE", "README.md", "SECURITY.md",
   "package.json", "package-lock.json", "wrangler.jsonc", "samples/belgian-bank-sample.csv",
-  "public/app.js", "public/fr.js", "public/favicon.svg", "public/index.html", "public/styles.css", "public/valley.svg",
+  "public/app.js", "public/situation.js", "public/fr.js", "public/favicon.svg", "public/index.html", "public/styles.css", "public/valley.svg",
   "public/vendor/chart.umd.min.js", "public/fonts/OFL.txt",
   "public/fonts/jetbrains-mono-latin-wght-normal.woff2", "public/fonts/jetbrains-mono-latin-ext-wght-normal.woff2",
   "public/fonts/plus-jakarta-sans-latin-wght-normal.woff2", "public/fonts/plus-jakarta-sans-latin-ext-wght-normal.woff2",
   "src/budgetFocus.js", "src/categorizer.js", "src/enableBanking.js", "src/index.js", "src/security.js", "src/vault.js",
-  "test/app.test.js", "test/vault.test.js", "test/config.test.js", "test/privacy.test.js", "test/language.test.js", "test/backup.test.js", "test/encrypted-vault.test.js", "test/security.test.js", "test/banking.test.js", "test/account.test.js", "test/hosted.test.js",
+  "test/app.test.js", "test/vault.test.js", "test/config.test.js", "test/privacy.test.js", "test/language.test.js", "test/backup.test.js", "test/encrypted-vault.test.js", "test/security.test.js", "test/banking.test.js", "test/account.test.js", "test/hosted.test.js", "test/situation.test.js",
   "scripts/configure.mjs", "scripts/members.mjs", "scripts/export-public.mjs"
 ];
 const destination = resolve(process.argv[2] || "../koffers-public");

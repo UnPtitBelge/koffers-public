@@ -2,6 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "koffers_state_v2";
+  const Situation = window.KoffersSituation;
 
   // English is the source text. Stored values such as categories stay in English.
   const LANG = localStorage.getItem("koffers_lang") ||
@@ -85,6 +86,8 @@
       guide: "new",
       // Where to resume a guide left halfway, or empty.
       guideStep: "",
+      // The "Are you studying?" card on Overview was answered or put aside.
+      studiesAsked: false,
       // Sending unknown merchant names to outside services is opt-in.
       merchantLookup: false,
       accounts: [],
@@ -120,7 +123,8 @@
           "Study & Books": 0,
           "Shopping": 0,
           "Subscriptions": 0
-        }
+        },
+        ...Situation.cleanSituation()
       },
       rules: [
         { keyword: "delhaize", category: "Groceries" },
@@ -180,6 +184,7 @@
         // Keep the old hours tracker for existing hourly plans without inferring student status.
         tracking: raw.budget?.hoursMonth || raw.budget?.hoursYtdPrior ? "hourly" : "off",
         ...(raw.budget || {}),
+        ...Situation.cleanSituation(raw.budget),
         goal: { ...base.budget.goal, ...raw.budget?.goal },
         envelopes: { ...base.budget.envelopes, ...((raw.budget && raw.budget.envelopes) || {}) }
       },
@@ -216,6 +221,7 @@
     if (!b) return false;
     const keys = ["salary", "independent", "studentHours", "hourlyRate", "hoursMonth", "fixedSupport", "survivalBaseline", "bufferBalance", "hoursYtdPrior"];
     if (keys.some((k) => Number(b[k]) > 0)) return true;
+    if (b.shifts?.length || b.subscriptions?.length || b.officialHours || b.hoursOpening) return true;
     if (b.goal?.name || Number(b.goal?.target) > 0 || Number(b.goal?.saved) > 0) return true;
     return Object.values(b.envelopes || {}).some(v => Number(v) > 0) ||
       Object.values(b.limitsByScope || {}).some(limits => Object.values(limits).some(v => Number(v) > 0));
@@ -959,9 +965,95 @@
   }
 
   function studentHoursUsed(b) {
+    if (b.tracking === "shifts") return Situation.hoursSummary(b, belgianDate())?.used ?? null;
     if (b.studies === "notStudying" || !["hourly", "separate"].includes(b.tracking)) return null;
     const current = b.tracking === "hourly" ? b.hoursMonth : b.studentHours;
     return (Number(b.hoursYtdPrior) || 0) + (Number(current) || 0);
+  }
+
+  const fmtHours = hours => new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 2, useGrouping: false }).format(hours);
+  const fmtDay = date => new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(date + "T00:00:00Z"));
+  const fmtMonth = month => new Intl.DateTimeFormat(LOCALE, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(month + "-01T00:00:00Z"));
+
+  // Shared by Overview and Budget, so both always show the same balance.
+  function hoursHtml(h) {
+    const share = h.quota > 0 ? Math.min(100, h.used / h.quota * 100) : 0;
+    const month = h.monthMinutes
+      ? h.payCents ? L`This month: ${fmtHours(h.monthMinutes / 60)} h, about ${fmtEUR(h.payCents / 100)}` : L`This month: ${fmtHours(h.monthMinutes / 60)} h`
+      : L("No shift this month");
+    const notes = [];
+    if (h.unpaid && h.payCents) notes.push(L("Shifts without a pay rate are left out of the estimate."));
+    if (h.gap) notes.push(L`${fmtHours(Math.abs(h.gap))} h apart from your own count. Employers may have reserved hours, a shift may be missing, or the balance may be older.`);
+    if (h.stale) notes.push(L("This balance is over 30 days old. Check Student@work again."));
+    return `<div class="kpi-value">${L`${fmtHours(h.left)} h left`}</div>
+      <div class="muted">${h.source === "official" ? L`Student@work, ${fmtDay(h.date)}` : L("By your count")}</div>
+      <div class="bar-track hours-bar"><div class="bar-fill ${share >= 95 ? "over" : share >= 80 ? "warn" : ""}" style="width:${share.toFixed(1)}%"></div></div>
+      <div>${L`Your entries: ${fmtHours(h.loggedMinutes / 60)} of ${fmtHours(h.quota)} h`}</div>
+      <div class="sensitive">${month}</div>
+      ${notes.map(note => `<p class="muted hours-note">${note}</p>`).join("")}`;
+  }
+
+  function shiftListHtml(shifts) {
+    if (!shifts.length) return `<p class="muted">${L("Your shifts will appear here.")}</p>`;
+    const months = new Map();
+    for (const s of [...shifts].sort((a, b) => b.date.localeCompare(a.date))) {
+      const month = s.date.slice(0, 7);
+      if (!months.has(month)) months.set(month, []);
+      months.get(month).push(s);
+    }
+    return [...months].map(([month, items], index) => `<details class="shift-month" ${index ? "" : "open"}>
+      <summary>${escapeHtml(fmtMonth(month))} · ${L`${fmtHours(items.reduce((sum, s) => sum + s.minutes, 0) / 60)} h`}</summary>
+      ${items.map(s => `<div class="shift-row">
+        <span><strong>${fmtDay(s.date)} · ${L`${fmtHours(s.minutes / 60)} h`}</strong>
+          <small class="sensitive">${[s.employer, s.rate ? fmtEUR(s.rate * s.minutes / 60) : "", s.student ? "" : L("Not student work")].filter(Boolean).map(escapeHtml).join(" · ")}</small></span>
+        <button class="btn btn-sm" type="button" data-shift="${escapeHtml(s.id)}">${L("Edit")}</button>
+        <button class="btn btn-sm btn-danger" type="button" data-del-shift="${escapeHtml(s.id)}" aria-label="${L("Remove shift")}">×</button>
+      </div>`).join("")}</details>`).join("");
+  }
+
+  // Only the user's own outgoing payments. Transfers between accounts are not subscriptions.
+  function personalPayments() {
+    return state.transactions.filter(tx => tx.date && tx.amount < 0 && !isExcluded(tx) && getTxWeight(tx, "personal") > 0)
+      .map(tx => ({ date: tx.date, cents: Math.round(Math.abs(Number(tx.amount)) * 100), merchant: tx.merchant || "" }));
+  }
+
+  function subscriptionState(history = spendingHistory(belgianDate(), "personal")) {
+    return Situation.subscriptionSummary(state.budget, personalPayments(), history.recurring, belgianDate());
+  }
+
+  const perPeriod = (cents, period) => period === "year" ? L`${fmtEUR(cents / 100)} a year` : L`${fmtEUR(cents / 100)} a month`;
+
+  // Shared by Overview and Budget.
+  function subscriptionTotalsHtml(s) {
+    if (!s.active.length) return "";
+    return `<div class="kpi-value sensitive">${perPeriod(s.monthlyCents, "month")}</div>
+      <div class="muted sensitive">${perPeriod(s.yearlyCents, "year")}</div>
+      ${s.next ? `<div class="sensitive">${L`Next: ${escapeHtml(s.next.name)}, around ${fmtDay(s.next.date)}`}</div>` : ""}`;
+  }
+
+  function subscriptionListHtml(s) {
+    const button = (attribute, id, label, extra = "") => `<button class="btn btn-sm ${extra}" type="button" ${attribute}="${escapeHtml(id)}">${label}</button>`;
+    const late = s.chargedAfterCancel.map(c => `<p class="insight-item warn sensitive">${L`${escapeHtml(c.name)} charged ${fmtEUR(c.cents / 100)} on ${fmtDay(c.date)}, after you cancelled it.`}</p>`).join("");
+    const found = s.toConfirm.length ? `<h3 class="card-label">${L("To confirm")}</h3>` + s.toConfirm.map(c => `<div class="sub-row">
+        <span class="sensitive"><strong>${escapeHtml(c.merchant)}</strong><small>${perPeriod(c.cents, "month")}</small></span>
+        <div>${button("data-confirm-sub", Situation.chargeKey(c.merchant, c.cents), L("Confirm"))}
+        ${button("data-dismiss-sub", Situation.chargeKey(c.merchant, c.cents), L("Not a subscription"))}</div>
+      </div>`).join("") : "";
+    const active = s.active.map(({ sub, nextDate, newCents }) => `<div class="sub-row">
+        <span class="sensitive"><strong>${escapeHtml(sub.name)}</strong>
+          <small>${perPeriod(sub.cents, sub.period)}${nextDate ? " · " + L`around ${fmtDay(nextDate)}` : ""}</small></span>
+        <div>${newCents ? button("data-reprice-sub", sub.id, L`Update to ${fmtEUR(newCents / 100)}`, "sensitive") : ""}
+        ${button("data-sub", sub.id, L("Edit"))}
+        ${button("data-cancel-sub", sub.id, L("I cancelled it"))}</div>
+      </div>`).join("");
+    const ended = state.budget.subscriptions.filter(sub => sub.cancelledOn);
+    const cancelled = ended.length ? `<details class="shift-month"><summary>${L`Cancelled (${ended.length})`}</summary>${ended.map(sub => `<div class="sub-row">
+        <span class="sensitive"><strong>${escapeHtml(sub.name)}</strong><small>${fmtDay(sub.cancelledOn)}</small></span>
+        <div>${button("data-restore-sub", sub.id, L("Restore"))}
+        <button class="btn btn-sm btn-danger" type="button" data-del-sub="${escapeHtml(sub.id)}" aria-label="${L("Remove subscription")}">×</button></div>
+      </div>`).join("")}</details>` : "";
+    return subscriptionTotalsHtml(s) + late + found + active + cancelled ||
+      `<p class="muted">${L("Add a subscription, or import statements covering three full months to find them.")}</p>`;
   }
 
   function incomeSources(b) {
@@ -1063,6 +1155,191 @@
     renderAll();
   }
 
+  // ---------- STUDENT SHIFTS ----------
+  const belgianYear = () => Number(belgianDate().slice(0, 4));
+  const currentOpening = b => b.hoursOpening?.year === belgianYear() ? b.hoursOpening.hours : 0;
+
+  // Keep the hours of an older tracker. Shifts already entered come with their own starting point.
+  function beginShifts() {
+    const b = state.budget;
+    if (b.tracking === "shifts") return;
+    state.budget = b.shifts.length || b.hoursOpening ? { ...b, tracking: "shifts" } : Situation.startShifts(b, studentHoursUsed(b) || 0, belgianYear());
+  }
+
+  function bindShifts() {
+    const el = id => document.getElementById(id);
+    let editing = null, confirmed = "";
+    const notice = (id, message) => { el(id).textContent = message; el(id).hidden = !message; };
+    const changed = message => { saveState(); renderAll(); showToast(message); };
+
+    function openShift(id) {
+      const b = state.budget, shift = b.shifts.find(s => s.id === id);
+      const last = [...b.shifts].sort((x, y) => x.date.localeCompare(y.date)).at(-1);
+      editing = shift?.id || null;
+      confirmed = "";
+      el("shiftModalTitle").textContent = shift ? L("Edit shift") : L("Add shift");
+      el("sDate").value = shift?.date || belgianDate();
+      el("sDate").max = belgianDate();
+      el("sHours").value = shift ? Math.floor(shift.minutes / 60) : "";
+      el("sMinutes").value = shift ? shift.minutes % 60 : "";
+      el("sEmployer").value = (shift || last)?.employer || "";
+      const rate = shift ? shift.rate : last ? last.rate : b.hourlyRate;
+      el("sRate").value = rate ? String(rate).replace(".", LANG === "fr" ? "," : ".") : "";
+      el("sStudent").checked = shift ? shift.student : true;
+      el("employers").innerHTML = [...new Set(b.shifts.map(s => s.employer).filter(Boolean))].map(name => `<option value="${escapeHtml(name)}"></option>`).join("");
+      // Asked once, so hours worked before Koffers are neither lost nor counted twice.
+      el("sOpeningField").hidden = Boolean(shift) || !Situation.asksOpening(b);
+      el("sOpening").value = fmtHours(b.tracking === "shifts" ? currentOpening(b) : studentHoursUsed(b) || 0).replace(/\s/g, "");
+      notice("shiftNotice", "");
+      el("shiftModal").showModal();
+      el("sHours").focus();
+    }
+
+    el("shiftForm").addEventListener("submit", event => {
+      event.preventDefault();
+      const { shift, error } = Situation.readShift({
+        date: el("sDate").value, hours: el("sHours").value, minutes: el("sMinutes").value,
+        employer: el("sEmployer").value, rate: el("sRate").value, student: el("sStudent").checked
+      }, belgianDate());
+      const opening = el("sOpeningField").hidden ? null : Situation.decimal(el("sOpening").value || "0");
+      if (error || (opening === null && !el("sOpeningField").hidden)) {
+        notice("shiftNotice", error === "date" ? L("Choose a date up to today.")
+          : error === "duration" ? L("Enter a duration of up to 24 hours.")
+            : error === "rate" ? L("Enter the hourly pay as a number, or leave it empty.") : L("Enter the hours already worked as a number."));
+        return el({ date: "sDate", duration: "sHours", rate: "sRate" }[error] || "sOpening").focus();
+      }
+      const candidate = { id: editing || crypto.randomUUID(), ...shift }, key = JSON.stringify(shift);
+      if (confirmed !== key && Situation.sameShift(state.budget.shifts, candidate)) {
+        confirmed = key;
+        return notice("shiftNotice", L("You already entered this shift. Save again to keep both."));
+      }
+      if (opening !== null) state.budget = Situation.startShifts(state.budget, opening, belgianYear());
+      else beginShifts();
+      state.budget.shifts = [...state.budget.shifts.filter(s => s.id !== candidate.id), candidate];
+      el("shiftModal").close();
+      changed(L("Shift saved."));
+    });
+
+    el("balanceForm").addEventListener("submit", event => {
+      event.preventDefault();
+      const { balance, error } = Situation.readBalance({ remaining: el("oRemaining").value, date: el("oDate").value }, belgianDate());
+      if (error) {
+        notice("balanceNotice", error === "date" ? L("Choose a date up to today.") : L("Enter the hours left as a number."));
+        return el(error === "date" ? "oDate" : "oRemaining").focus();
+      }
+      beginShifts();
+      state.budget.officialHours = balance;
+      el("balanceModal").close();
+      changed(L("Balance saved."));
+    });
+    el("btnClearBalance").addEventListener("click", () => {
+      state.budget.officialHours = null;
+      el("balanceModal").close();
+      changed(L("Balance removed. Koffers uses your own count."));
+    });
+    el("bHoursOpening").addEventListener("change", event => {
+      const hours = Situation.decimal(event.target.value.replace(/\s/g, "") || "0");
+      if (hours === null) {
+        event.target.value = fmtHours(currentOpening(state.budget));
+        return showToast(L("Enter the hours already worked as a number."));
+      }
+      state.budget.hoursOpening = hours ? { year: belgianYear(), hours } : null;
+      saveState();
+      renderAll();
+    });
+    document.addEventListener("click", event => {
+      const open = event.target.closest?.("[data-shift]"), remove = event.target.closest?.("[data-del-shift]");
+      if (open) return openShift(open.dataset.shift);
+      if (event.target.closest?.("[data-balance]")) {
+        const saved = state.budget.officialHours;
+        el("oRemaining").value = "";
+        el("oDate").value = el("oDate").max = belgianDate();
+        el("btnClearBalance").hidden = !saved;
+        notice("balanceNotice", "");
+        el("balanceModal").showModal();
+        return el("oRemaining").focus();
+      }
+      if (remove && window.confirm(L("Remove this shift?"))) {
+        state.budget.shifts = state.budget.shifts.filter(s => s.id !== remove.dataset.delShift);
+        changed(L("Shift removed."));
+      }
+    });
+  }
+
+  // ---------- SUBSCRIPTIONS ----------
+  function bindSubscriptions() {
+    const el = id => document.getElementById(id);
+    let editing = null;
+    const find = id => state.budget.subscriptions.find(s => s.id === id);
+    const changed = message => { saveState(); renderAll(); showToast(message); };
+
+    function openSubscription(id) {
+      const sub = find(id);
+      editing = sub?.id || null;
+      el("subModalTitle").textContent = sub ? L("Edit subscription") : L("Add subscription");
+      el("uName").value = sub?.name || "";
+      el("uAmount").value = sub ? (sub.cents / 100).toFixed(2).replace(".", LANG === "fr" ? "," : ".") : "";
+      el("uPeriod").value = sub?.period || "month";
+      el("uNext").value = sub?.nextDate || "";
+      el("subNotice").hidden = true;
+      el("subModal").showModal();
+      el("uName").focus();
+    }
+
+    el("subForm").addEventListener("submit", event => {
+      event.preventDefault();
+      const { subscription, error } = Situation.readSubscription({
+        name: el("uName").value, amount: el("uAmount").value, period: el("uPeriod").value, nextDate: el("uNext").value
+      });
+      if (error) {
+        el("subNotice").textContent = error === "name" ? L("Enter a name.") : L("Enter an amount above zero.");
+        el("subNotice").hidden = false;
+        return el(error === "name" ? "uName" : "uAmount").focus();
+      }
+      const existing = find(editing);
+      if (existing) Object.assign(existing, subscription);
+      else state.budget.subscriptions.push(Situation.cleanSubscription({ id: crypto.randomUUID(), ...subscription }));
+      el("subModal").close();
+      changed(L("Subscription saved."));
+    });
+
+    document.addEventListener("click", event => {
+      const button = event.target.closest?.("[data-sub],[data-confirm-sub],[data-dismiss-sub],[data-reprice-sub],[data-cancel-sub],[data-restore-sub],[data-del-sub]");
+      if (!button) return;
+      const { sub, confirmSub, dismissSub, repriceSub, cancelSub, restoreSub, delSub } = button.dataset;
+      if (sub) return openSubscription(sub);
+      if (confirmSub) {
+        const found = subscriptionState().toConfirm.find(c => Situation.chargeKey(c.merchant, c.cents) === confirmSub);
+        if (!found) return;
+        state.budget.subscriptions.push(Situation.cleanSubscription({
+          id: crypto.randomUUID(), name: found.merchant, merchant: found.merchant, cents: found.cents, period: "month"
+        }));
+        return changed(L("Subscription saved."));
+      }
+      if (dismissSub) {
+        state.budget.dismissedCharges.push(dismissSub);
+        return changed(L("This charge will not be suggested again."));
+      }
+      if (repriceSub) {
+        const update = subscriptionState().changed.find(c => c.id === repriceSub);
+        if (update) find(repriceSub).cents = update.cents;
+        return changed(L("Subscription saved."));
+      }
+      if (cancelSub) {
+        find(cancelSub).cancelledOn = belgianDate();
+        return changed(L("Marked as cancelled. Koffers will tell you if it is charged again."));
+      }
+      if (restoreSub) {
+        find(restoreSub).cancelledOn = "";
+        return changed(L("Subscription saved."));
+      }
+      if (delSub && window.confirm(L("Remove this subscription?"))) {
+        state.budget.subscriptions = state.budget.subscriptions.filter(s => s.id !== delSub);
+        changed(L("Subscription removed."));
+      }
+    });
+  }
+
   // ---------- FIRST-LAUNCH GUIDE ----------
   // A new browser looks empty until the cloud copy is read. Never open the guide before that.
   function guideNeeded() {
@@ -1103,7 +1380,7 @@
   // Skip the questions that do not apply.
   function guideSteps(answers, budget) {
     const plan = monthlyPlan(budget), sources = Object.values(answers.sources || {});
-    return GUIDE_STEPS.filter(name => name === "amounts" ? sources.some(Boolean) : name === "split" ? plan.surplus > 0 : true);
+    return GUIDE_STEPS.filter(name => name === "amounts" ? answers.studies === "studying" || sources.some(Boolean) : name === "split" ? plan.surplus > 0 : true);
   }
 
   // Returns a new budget and only changes what was answered. Unticked sources are cleared so they never count twice.
@@ -1112,7 +1389,10 @@
     const next = { ...budget };
     if (answers.sources) {
       const on = answers.sources;
-      const tracked = answers.trackHours && on.hourlyRate && answers.studies !== "notStudying";
+      const asked = answers.studies === "studying" || (on.hourlyRate && answers.studies !== "notStudying");
+      const tracked = answers.trackHours && asked;
+      const kept = answers.studies !== "notStudying" && (budget.tracking === "separate" || (budget.tracking === "shifts" && !asked));
+      const official = tracked && Situation.decimal(answers.officialRemaining);
       Object.assign(next, {
         studies: answers.studies,
         salary: on.salary ? amount(answers.salary) : 0,
@@ -1120,8 +1400,14 @@
         hourlyRate: on.hourlyRate ? amount(answers.hourlyRate) : 0,
         hoursMonth: on.hourlyRate ? amount(answers.hoursMonth) : 0,
         fixedSupport: on.fixedSupport ? amount(answers.fixedSupport) : 0,
-        tracking: tracked ? "hourly" : budget.tracking === "separate" && answers.studies !== "notStudying" ? "separate" : "off"
+        // A tracker already in use keeps working as it is.
+        tracking: tracked ? (budget.tracking === "off" ? "shifts" : budget.tracking)
+          : kept ? budget.tracking : "off"
       });
+      if (Number.isFinite(official)) {
+        if (next.tracking !== "shifts") Object.assign(next, Situation.startShifts(next, studentHoursUsed(next) || 0, belgianYear()));
+        next.officialHours = { date: belgianDate(), remaining: official };
+      }
     }
     if (answers.survivalBaseline !== undefined) next.survivalBaseline = amount(answers.survivalBaseline);
     if (answers.essentials) next.survivalBaseline = answers.essentials.reduce((sum, n) => sum + Math.round(amount(n) * 100), 0) / 100;
@@ -1166,8 +1452,10 @@
       }
       const hours = studentHoursUsed(b);
       if (hours !== null && b.hoursQuota > 0 && hours >= 0.8 * b.hoursQuota) {
+        const official = Situation.hoursSummary(b, belgianDate())?.source === "official" ? b.officialHours : null;
         add("hours", hours >= b.hoursQuota ? 5 : 3, 0, L("Check your student hours"),
-          L`${hours} of ${Number(b.hoursQuota)} hours logged. Verify the balance with Student@work.`,
+          official ? L`${fmtHours(official.remaining)} hours left on Student@work, read on ${fmtDay(official.date)}.`
+            : L`${hours} of ${Number(b.hoursQuota)} hours logged. Verify the balance with Student@work.`,
           L("View hours"), "studentTracker",
           L("Confirm that only student hours are included in this tracker."),
           L("Check upcoming shifts against the official balance before updating your income plan."));
@@ -1213,7 +1501,18 @@
           L("Compare repeat purchases with occasional ones before changing your budget."), category);
       }
     }
-    const pending = history.recurring.filter(r => !r.paid);
+    const subscriptions = scope === "personal" ? subscriptionState() : null;
+    if (subscriptions?.chargedAfterCancel.length) {
+      const late = subscriptions.chargedAfterCancel[0];
+      add("recurring", 4, late.cents / 100, L("Still charged after cancellation"),
+        L`${late.name}: ${fmtEUR(late.cents / 100)} on ${fmtDay(late.date)}.`,
+        L("View subscriptions"), "subscriptionsCard",
+        L("Check that the payment belongs to the cancelled subscription and not to a final bill."),
+        L("Contact the company with your cancellation confirmation."));
+    }
+    const dismissed = new Set(state.budget.dismissedCharges);
+    const pending = history.recurring.filter(r => !r.paid && !dismissed.has(Situation.chargeKey(r.merchant, r.cents)) &&
+      !state.budget.subscriptions.some(s => s.cancelledOn && s.merchant.toLowerCase() === r.merchant.toLowerCase()));
     if (pending.length) {
       const amount = pending.reduce((sum, r) => sum + r.cents, 0) / 100;
       add("recurring", 2, amount, L("Check recurring payments"),
@@ -1229,6 +1528,56 @@
     // Keep distinct topics when several categories breach their limits.
     const sorted = ideas.sort((a, b) => b.priority - a.priority || b.impact - a.impact);
     return sorted.filter((idea, i) => sorted.findIndex(other => other.kind === idea.kind) === i).slice(0, 3);
+  }
+
+  const OVERVIEW_IDS = {
+    studies: "blockStudies", networth: "blockNetWorth", month: "blockMonth", history: "historyPanel", hours: "blockHours",
+    subscriptions: "blockSubscriptions", investments: "blockInvestments", accounts: "blockAccounts",
+    priorities: "blockPriorities", recent: "blockRecent"
+  };
+
+  function investedThisMonth() {
+    const month = belgianDate().slice(0, 7);
+    return state.transactions.filter(tx => tx.date?.startsWith(month) && tx.amount < 0 &&
+      tx.category === "Savings & Investing" && getTxWeight(tx, "personal") > 0)
+      .reduce((sum, tx) => sum + Math.round(-tx.amount * 100), 0) / 100;
+  }
+
+  const topCategories = stats => Object.entries(stats.byCat).sort((a, b) => b[1] - a[1]).slice(0, 3);
+
+  // Sections move in the page itself, so the keyboard follows the same order as the screen.
+  function renderOverviewBlocks(plan, stats) {
+    const el = id => document.getElementById(id);
+    const subscriptions = subscriptionState();
+    const names = Situation.overviewBlocks(state, activeScope, {
+      subscriptions: subscriptions.active.length > 0 || subscriptions.toConfirm.length > 0, invests: plan.toInvest > 0
+    });
+    const grid = el("overviewGrid"), student = names[0] === "month";
+    const wanted = names.map(name => el(OVERVIEW_IDS[name]));
+    const hidden = Object.values(OVERVIEW_IDS).map(el).filter(node => !wanted.includes(node));
+    if ([...wanted, ...hidden].some((node, i) => grid.children[i] !== node)) grid.append(...wanted, ...hidden);
+    // The history panel keeps its own open or closed state.
+    for (const node of wanted) if (node !== el("historyPanel")) node.hidden = false;
+    for (const node of hidden) node.hidden = true;
+    grid.classList.toggle("student-view", student);
+    grid.classList.toggle("odd-blocks", names.indexOf("priorities") % 2 === 1);
+    grid.classList.toggle("with-subscriptions", !student && names.includes("subscriptions"));
+
+    const top = topCategories(stats);
+    el("ovTopCats").hidden = !student || !top.length;
+    el("ovTopCats").innerHTML = top.map(([category, amount]) => `<div><span>${escapeHtml(L(category))}</span><strong>${fmtEUR(amount)}</strong></div>`).join("");
+    const hours = names.includes("hours") && Situation.hoursSummary(state.budget, belgianDate());
+    if (hours) el("ovHours").innerHTML = hoursHtml(hours);
+    if (names.includes("subscriptions")) {
+      const count = subscriptions.toConfirm.length;
+      el("ovSubscriptions").innerHTML = subscriptionTotalsHtml(subscriptions) + (count ? `<p>${L`${count} to confirm`}</p>` : "") ||
+        `<p class="muted">${L("Add your subscriptions to see what they cost each month and year.")}</p>`;
+    }
+    if (names.includes("investments")) {
+      el("ovInvestments").textContent = fmtEUR(calcPortfolioTotal("personal"));
+      el("ovInvested").textContent = plan.toInvest > 0
+        ? L`Invested this month: ${fmtEUR(investedThisMonth())} of ${fmtEUR(plan.toInvest)} planned` : L`Invested this month: ${fmtEUR(investedThisMonth())}`;
+    }
   }
 
   let visibleIdeas = [];
@@ -1344,6 +1693,7 @@
     }
 
     renderIdeas(budgetIdeas(wf, stats, historyData));
+    renderOverviewBlocks(wf, stats);
 
     // Recent transactions filtered by activeScope
     const recent = [...getVisibleTransactions(activeScope)].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
@@ -1916,7 +2266,8 @@
     document.getElementById("trackingHint").textContent = tracking
       ? b.tracking === "hourly"
         ? L("All hourly work counts toward your tracker. For mixed work, enter student hours separately.")
-        : L("These student hours affect the tracker only. Enter the corresponding pay once below.")
+        : b.tracking === "shifts" ? L("Shifts update your hours only. Your planned income stays what you enter below.")
+          : L("These student hours affect the tracker only. Enter the corresponding pay once below.")
       : L("Your study status does not change your income.");
     const profile = b.studies === "studying" ? L("Student") : b.studies === "notStudying" ? L("Not studying") : "";
     document.getElementById("profileSummary").textContent =
@@ -1936,6 +2287,16 @@
     setVal("bTargetRunwayMonths", b.targetRunwayMonths);
     setVal("bHoursYtdPrior", b.hoursYtdPrior);
     setVal("bHoursQuota", b.hoursQuota);
+    document.getElementById("subscriptionsCard").hidden = activeScope !== "personal";
+    document.getElementById("subscriptionList").innerHTML = subscriptionListHtml(subscriptionState());
+    const summary = b.tracking === "shifts" && Situation.hoursSummary(b, belgianDate());
+    for (const id of ["shiftTracker", "openingField", "shiftList"]) document.getElementById(id).hidden = !summary;
+    for (const id of ["priorField", "oldHoursBar", "hoursQuotaNote"]) document.getElementById(id).hidden = Boolean(summary);
+    if (summary) {
+      document.getElementById("budgetHours").innerHTML = hoursHtml(summary);
+      document.getElementById("shiftList").innerHTML = shiftListHtml(b.shifts);
+      setVal("bHoursOpening", fmtHours(currentOpening(b)));
+    }
 
     document.getElementById("planIncome").textContent = fmtEUR(wf.totalIncome);
     document.getElementById("allocatorBody").innerHTML = allocationBreakdown([
@@ -2865,7 +3226,7 @@
     let step = "welcome", added = [], resumable = false;
 
     const income = () => ({
-      studies: el("gStudies").value, trackHours: el("gTrack").checked,
+      studies: el("gStudies").value, trackHours: el("gTrack").checked, officialRemaining: el("gOfficial").value,
       sources: Object.fromEntries(Object.keys(SOURCES).map(key => [key, el("g-" + key).checked])),
       salary: el("gSalary").value, independent: el("gIndependent").value, hourlyRate: el("gRate").value,
       hoursMonth: el("gHours").value, fixedSupport: el("gSupport").value
@@ -2895,7 +3256,9 @@
           el(id).disabled = !sources[key];
         }
       }
-      el("gTrackField").hidden = studies === "notStudying" || !sources.hourlyRate;
+      el("gTrackField").hidden = studies === "notStudying" || (studies !== "studying" && !sources.hourlyRate);
+      el("gOfficialField").hidden = el("gOfficial").disabled = el("gTrackField").hidden || !el("gTrack").checked;
+      el("gIncomeResult").hidden = !Object.values(sources).some(Boolean);
       const budget = draft(), plan = monthlyPlan(budget);
       el("gIncomeResult").textContent = plan.totalIncome ? L`${fmtEUR(plan.totalIncome)} of income in a normal month.` : L("Enter at least one amount to see your total.");
       el("gResult").textContent = !plan.totalIncome || !plan.baseline ? L("Add an income and your essentials to see what is left.")
@@ -2979,7 +3342,8 @@
       // Reopening a finished setup to change one answer must not mark it as unfinished.
       resumable = state.guide !== "hidden" && setupUnfinished();
       el("gStudies").value = b.studies;
-      el("gTrack").checked = b.tracking === "hourly";
+      el("gTrack").checked = ["hourly", "shifts"].includes(b.tracking);
+      el("gOfficial").value = "";
       for (const [id, key] of [["gSalary", "salary"], ["gIndependent", "independent"], ["gRate", "hourlyRate"],
         ["gHours", "hoursMonth"], ["gSupport", "fixedSupport"], ["gOther", "survivalBaseline"]]) el(id).value = b[key] || "";
       for (const id of ESSENTIALS.slice(0, -1)) el(id).value = "";
@@ -3027,6 +3391,7 @@
         for (const f of limitFields) if ((Number(f.value) || 0) !== (Number(before[f.dataset.limit]) || 0)) setLimit(f.dataset.limit, Number(f.value) || 0, "personal");
       }
       if (state.guide === "new") state.guide = "started";
+      if (step === "income") state.studiesAsked = true;
       saveState();
       renderAll();
       return true;
@@ -3358,13 +3723,33 @@
     });
     for (const [id, key] of [["bStudies", "studies"], ["bTrack", "tracking"]]) {
       document.getElementById(id).addEventListener("change", event => {
-        state.budget[key] = event.target.value;
+        if (event.target.value === "shifts") beginShifts();
+        else state.budget[key] = event.target.value;
         if (state.budget.studies === "notStudying") state.budget.tracking = "off";
         saveState();
         renderBudget();
         renderOverview();
       });
     }
+    document.getElementById("overviewGrid").addEventListener("click", event => {
+      const answer = event.target.closest("[data-studies]")?.dataset.studies;
+      const section = event.target.closest("[data-section]")?.dataset.section;
+      if (answer) {
+        state.studiesAsked = true;
+        state.budget.studies = answer;
+        if (answer === "studying" && state.budget.tracking === "off") beginShifts();
+        if (answer === "notStudying") state.budget.tracking = "off";
+        saveState();
+        renderAll();
+        document.getElementById("pageTitle").focus({ preventScroll: true });
+      }
+      if (section) {
+        switchView("budget");
+        document.getElementById(section).scrollIntoView({ block: "start" });
+      }
+    });
+    bindShifts();
+    bindSubscriptions();
     const budgetFieldMap = {
       bSalary: "salary",
       bIndependent: "independent",

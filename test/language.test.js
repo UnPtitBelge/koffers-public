@@ -16,7 +16,7 @@ function app(lang, navigator) {
     localStorage: { getItem: key => key === "koffers_lang" ? lang : null, setItem() {}, removeItem() {} },
     setTimeout() {}, clearTimeout() {}
   });
-  vm.runInContext(source.replace(/\}\)\(\);\s*$/, `
+  vm.runInContext((read("situation.js") + source).replace(/\}\)\(\);\s*$/, `
     globalThis.api = { L, LANG, get state() { return state; }, firstSteps, autoCategorize, limitsFor };
   })();`), context);
   return context.api;

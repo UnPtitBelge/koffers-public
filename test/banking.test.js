@@ -105,7 +105,7 @@ test("disconnecting everything keeps only the connections that failed", async t 
 
 // The production client. respond answers each request it makes.
 function browser(respond, answers = []) {
-  const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const source = ["situation.js", "app.js"].map(f => readFileSync(new URL("../public/" + f, import.meta.url), "utf8")).join("\n");
   const messages = [], questions = [], requests = [];
   const context = vm.createContext({
     crypto, TextEncoder, TextDecoder, atob, btoa, messages, setTimeout: () => 1, clearTimeout() {},

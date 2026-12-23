@@ -9,7 +9,7 @@ import { join } from "node:path";
 import vm from "node:vm";
 import worker, { Vault } from "../src/index.js";
 
-const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+const source = ["situation.js", "app.js"].map(f => readFileSync(new URL("../public/" + f, import.meta.url), "utf8")).join("\n");
 const TEAM = "https://hosted-test.cloudflareaccess.com", ORIGIN = "https://beta.example";
 const ALICE = "alice@example.org", BOB = "bob@example.org", PASS = "a long fictional phrase";
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });

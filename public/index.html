@@ -6,10 +6,11 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>Koffers — Personal Finance &amp; Portfolio</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=passphrase-1" />
+  <link rel="stylesheet" href="/styles.css?v=student-1" />
   <script src="/vendor/chart.umd.min.js" defer></script>
-  <script src="/fr.js?v=passphrase-1" defer></script>
-  <script src="/app.js?v=passphrase-1" defer></script>
+  <script src="/fr.js?v=student-1" defer></script>
+  <script src="/situation.js?v=student-1" defer></script>
+  <script src="/app.js?v=student-1" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -77,8 +78,17 @@
           <ol id="firstStepsList"></ol>
           <button class="idea-link" id="hideFirstSteps" type="button">Hide this list</button>
         </div>
-        <div class="bento-grid">
-          <div class="card span-8 landscape">
+        <div class="bento-grid" id="overviewGrid">
+          <div class="card span-12" id="blockStudies" hidden>
+            <h2 class="card-title">Are you studying?</h2>
+            <p class="muted">Koffers can put your student hours, subscriptions and spending first. You can change this in Budget.</p>
+            <div class="hours-actions">
+              <button class="btn btn-primary" type="button" data-studies="studying">Yes</button>
+              <button class="btn" type="button" data-studies="notStudying">No</button>
+              <button class="btn" type="button" data-studies="unspecified">Not now</button>
+            </div>
+          </div>
+          <div class="card span-8 landscape" id="blockNetWorth">
             <div class="card-header">
               <div>
                 <div class="card-label">Net worth</div>
@@ -92,7 +102,7 @@
             </div>
           </div>
 
-          <div class="card span-4 flow">
+          <div class="card span-4 flow" id="blockMonth">
             <div class="card-header">
               <h2 class="card-title">This month</h2>
               <span class="pill pill-info" id="ovMonthLabel">This Month</span>
@@ -103,6 +113,7 @@
                 <div class="kpi-value mono sensitive" id="ovSafeToSpend">€0,00</div>
                 <progress class="sensitive" id="flexProgress" aria-label="Flexible budget spent" hidden></progress>
                 <div class="muted sensitive" id="ovSafeNote">After essentials and savings</div>
+                <div class="top-cats sensitive" id="ovTopCats" hidden></div>
               </div>
               <div class="flow-pair">
                 <button class="account-tile flow-link" id="incomeLink">
@@ -121,11 +132,34 @@
             </div>
           </div>
 
+          <div class="card span-6" id="blockHours" hidden>
+            <div class="card-header">
+              <h2 class="card-title">Student hours</h2>
+              <button class="btn btn-primary btn-sm" type="button" data-shift="new">+ Add shift</button>
+            </div>
+            <div id="ovHours"></div>
+            <button class="idea-link" type="button" data-section="studentTracker">View my shifts ›</button>
+          </div>
+          <div class="card span-7" id="blockSubscriptions" hidden>
+            <div class="card-header">
+              <h2 class="card-title">Subscriptions</h2>
+              <button class="btn btn-sm" type="button" data-sub="new">+ Add subscription</button>
+            </div>
+            <div id="ovSubscriptions"></div>
+            <button class="idea-link" type="button" data-section="subscriptionsCard">View subscriptions ›</button>
+          </div>
+          <div class="card span-6" id="blockInvestments" hidden>
+            <div class="card-header"><h2 class="card-title">Investments</h2></div>
+            <div class="kpi-value sensitive" id="ovInvestments"></div>
+            <div class="sensitive" id="ovInvested"></div>
+            <p class="muted hours-note">Counts this month’s payments sorted under Savings &amp; Investing.</p>
+            <button class="idea-link" type="button" data-goto="investments">View investments ›</button>
+          </div>
           <div class="card span-12" id="historyPanel" hidden>
             <div class="card-header"><h2 class="card-title">Net worth history</h2></div>
             <div class="chart-wrap sensitive"><canvas id="netWorthChart"></canvas></div>
           </div>
-          <div class="card span-12">
+          <div class="card span-12" id="blockAccounts">
             <div class="card-header">
               <h2 class="card-title">Accounts</h2>
               <div style="display:flex;gap:8px;">
@@ -136,7 +170,7 @@
             <div class="accounts-strip" id="ovAccounts"></div>
           </div>
 
-          <div class="card span-5 ideas-card">
+          <div class="card span-5 ideas-card" id="blockPriorities">
             <div class="card-header">
               <h2 class="card-title">Budget priorities</h2>
               <button class="btn btn-sm" data-goto="budget">Edit budget</button>
@@ -145,7 +179,7 @@
             <button class="btn btn-sm" hidden id="askIdeas">Choose a focus with AI</button>
           </div>
 
-          <div class="card span-7 recent-card">
+          <div class="card span-7 recent-card" id="blockRecent">
             <div class="card-header">
               <h2 class="card-title">Recent activity</h2>
               <button class="btn btn-sm" data-goto="transactions">See all</button>
@@ -289,6 +323,7 @@
                   <label class="field" id="trackField">Student@work hours
                     <select id="bTrack">
                       <option value="off">Do not track</option>
+                      <option value="shifts">One entry per shift</option>
                       <option value="hourly">Use hourly work below</option>
                       <option value="separate">Enter separately</option>
                     </select>
@@ -405,8 +440,18 @@
             </div>
             <div class="card" id="studentTracker" hidden>
               <div class="card-header"><h2 class="card-title">Student@work hours</h2></div>
+              <div id="shiftTracker" hidden>
+                <div id="budgetHours"></div>
+                <div class="hours-actions">
+                  <button class="btn btn-primary btn-sm" type="button" data-shift="new">+ Add shift</button>
+                  <button class="btn btn-sm" type="button" data-balance>Update official balance</button>
+                </div>
+              </div>
               <div class="form-grid" style="margin-bottom:10px;">
-                <label class="field">Prior student hours
+                <label class="field" id="openingField" hidden>Hours worked this year before your first entry
+                  <input type="text" inputmode="decimal" id="bHoursOpening" />
+                </label>
+                <label class="field" id="priorField">Prior student hours
                   <input type="number" id="bHoursYtdPrior" step="0.25" min="0" />
                 </label>
                 <label class="field">Annual quota (h)
@@ -414,7 +459,7 @@
                 </label>
               </div>
 
-              <div class="envelope" style="margin-bottom:8px;">
+              <div class="envelope" id="oldHoursBar" style="margin-bottom:8px;">
                 <div class="envelope-head">
                   <span><strong>Hours used</strong></span>
                   <span class="mono" id="hoursQuotaText">0 / 650 h</span>
@@ -424,6 +469,16 @@
                 </div>
               </div>
               <div class="muted" id="hoursQuotaNote">Check your official balance on studentatwork.be.</div>
+              <div id="shiftList"></div>
+            </div>
+
+            <div class="card" id="subscriptionsCard">
+              <div class="card-header">
+                <h2 class="card-title">Subscriptions</h2>
+                <button class="btn btn-sm" type="button" data-sub="new">+ Add subscription</button>
+              </div>
+              <div id="subscriptionList"></div>
+              <p class="muted">For information only. Real payments already count in your spending.</p>
             </div>
 
             <!-- Intelligent Brand, Business & Market Categorizer -->
@@ -727,7 +782,8 @@
         <label class="field">Net self-employment (€)<input type="number" id="gIndependent" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
         <label class="field">Support or other (€)<input type="number" id="gSupport" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
       </div>
-      <label class="guide-check" id="gTrackField" hidden><input type="checkbox" id="gTrack"> Count these hours towards my Student@work quota</label>
+      <label class="guide-check" id="gTrackField" hidden><input type="checkbox" id="gTrack"> Follow my Student@work hours</label>
+      <label class="field" id="gOfficialField" hidden>Hours left on Student@work today (optional)<input type="number" id="gOfficial" inputmode="decimal" step="any" min="0" /></label>
       <p class="insight-item sensitive" id="gIncomeResult" role="status"></p>
     </section>
     <section data-guide-step="essentials" hidden>
@@ -967,6 +1023,79 @@
       <div class="entry-actions">
         <button type="button" class="btn" data-close-modal="txModal">Cancel</button>
         <button class="btn btn-primary" type="submit" id="btnSaveTx">Add expense</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: Student shift -->
+  <dialog class="modal" id="shiftModal" aria-labelledby="shiftModalTitle">
+    <form id="shiftForm" novalidate>
+      <div class="card-header">
+        <h2 class="card-title" id="shiftModalTitle">Add shift</h2>
+        <button type="button" class="btn btn-sm" data-close-modal="shiftModal" aria-label="Close">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="field entry-wide">Date <input type="date" id="sDate" /></label>
+        <label class="field entry-half">Hours <input type="text" inputmode="decimal" id="sHours" placeholder="0" /></label>
+        <label class="field entry-half">Minutes <input type="text" inputmode="numeric" id="sMinutes" placeholder="0" /></label>
+        <label class="field entry-wide">Employer <input type="text" class="sensitive" id="sEmployer" maxlength="80" list="employers" autocomplete="off" /></label>
+        <datalist id="employers"></datalist>
+        <label class="field entry-wide">Net hourly pay (€, optional)
+          <input type="text" inputmode="decimal" class="sensitive" id="sRate" />
+        </label>
+      </div>
+      <label class="guide-check"><input type="checkbox" id="sStudent" checked> Worked under a student contract</label>
+      <p class="muted">A shift that ends after midnight belongs to the day it started.</p>
+      <label class="field" id="sOpeningField" hidden>Student hours already worked this year, without this shift
+        <input type="text" inputmode="decimal" id="sOpening" />
+      </label>
+      <p class="insight-item warn" id="shiftNotice" role="alert" hidden></p>
+      <div class="entry-actions">
+        <button type="button" class="btn" data-close-modal="shiftModal">Cancel</button>
+        <button class="btn btn-primary" type="submit" id="btnSaveShift">Save shift</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: Student@work balance -->
+  <dialog class="modal" id="balanceModal" aria-labelledby="balanceModalTitle">
+    <form id="balanceForm" novalidate>
+      <div class="card-header">
+        <h2 class="card-title" id="balanceModalTitle">Student@work balance</h2>
+        <button type="button" class="btn btn-sm" data-close-modal="balanceModal" aria-label="Close">×</button>
+      </div>
+      <p class="muted">Copy the hours left shown on <a href="https://www.studentatwork.be" target="_blank" rel="noopener noreferrer">studentatwork.be</a>. Koffers does not connect to it.</p>
+      <div class="form-grid">
+        <label class="field entry-wide">Hours left <input type="text" inputmode="decimal" id="oRemaining" /></label>
+        <label class="field entry-wide">Read on <input type="date" id="oDate" /></label>
+      </div>
+      <p class="insight-item warn" id="balanceNotice" role="alert" hidden></p>
+      <div class="entry-actions">
+        <button type="button" class="btn" id="btnClearBalance">Remove balance</button>
+        <button class="btn btn-primary" type="submit">Save balance</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: Subscription -->
+  <dialog class="modal" id="subModal" aria-labelledby="subModalTitle">
+    <form id="subForm" novalidate>
+      <div class="card-header">
+        <h2 class="card-title" id="subModalTitle">Add subscription</h2>
+        <button type="button" class="btn btn-sm" data-close-modal="subModal" aria-label="Close">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="field entry-wide">Name <input type="text" class="sensitive" id="uName" maxlength="80" placeholder="e.g. Spotify" /></label>
+        <label class="field entry-wide">Amount (€) <input type="text" inputmode="decimal" class="sensitive" id="uAmount" /></label>
+        <label class="field entry-wide">Paid
+          <select id="uPeriod"><option value="month">Every month</option><option value="year">Every year</option></select>
+        </label>
+        <label class="field entry-wide">Next payment (optional) <input type="date" id="uNext" /></label>
+      </div>
+      <p class="insight-item warn" id="subNotice" role="alert" hidden></p>
+      <div class="entry-actions">
+        <button type="button" class="btn" data-close-modal="subModal">Cancel</button>
+        <button class="btn btn-primary" type="submit">Save subscription</button>
       </div>
     </form>
   </dialog>

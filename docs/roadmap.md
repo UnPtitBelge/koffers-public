@@ -15,13 +15,17 @@ The dashboard should answer three questions. What can I spend, what changed, and
 - [x] Make Student@work tracking optional. Count the hourly input only when selected, or track student hours separately without generating income. Stopping studies disables the tracker and keeps previous amounts. Older hourly plans retain their tracker with study status unspecified.
 - [x] Keep existing categories on historical records. Use neutral income for unknown new credits and distinguish salary from explicitly identified student work.
 - [x] Let users mark sources as variable and preview a lean month with fewer hours. Count unmarked sources in full. Never infer employment stability from study status.
+- [x] Log one entry per shift with its duration, employer and pay. Show the balance copied from Student@work first, and the user's own count next to it. Estimated pay never changes the income plan.
+- [x] Order Overview from the person's situation, students first. Other profiles and shared views keep their order.
+- [ ] Follow the yearly thresholds of students who are also self-employed.
 - [ ] Identify seasonal lean months from confirmed statements and let the user set separate assumptions per source.
 
 ## 2. Adaptive limits
 
 - [x] Offer an understandable benchmark next to each category. Compare it with the current limit before applying. Keep manual and accepted limits fixed until the user changes them. Preserve existing limits as defaults and store edits by account view.
 - [x] Flag possible monthly charges using repeat observations. Never label a match as a confirmed subscription.
-- [ ] Add user-confirmed recurring bills, one-off exclusions, semester and exam calendars, seasonal adjustments, and optional goal constraints.
+- [x] Let users confirm, dismiss or add subscriptions, and warn when a cancelled one is charged again. They inform and never reduce flexible spending twice.
+- [ ] Add variable recurring bills, one-off exclusions, semester and exam calendars, seasonal adjustments, and optional goal constraints.
 - [x] Offer an income-aware alternative for personal flexible limits. Keep planned reserve and investing contributions fixed. Check the combined allocation in cents, explain shortfalls and never raise a positive cap.
 - [ ] Add independent household income plans before proposing income-aware limits for shared views.
 
