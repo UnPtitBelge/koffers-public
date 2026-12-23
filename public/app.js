@@ -48,6 +48,7 @@
     "Shopping",
     "Subscriptions",
     "Healthcare",
+    "Insurance",
     "Travel",
     "Taxes & Fines",
     "Other",
@@ -68,8 +69,41 @@
     "Groceries",
     "Transportation",
     "Study & Books",
-    "Healthcare"
+    "Healthcare",
+    "Insurance"
   ]);
+
+  // Names an own category may have had for what is now the built-in "Insurance".
+  const INSURANCE_NAMES = ["insurance", "insurances", "assurance", "assurances", "verzekering", "verzekeringen"];
+
+  // Moves what an own insurance category holds to the built-in one, without touching `raw`.
+  function adoptInsurance(raw) {
+    const old = new Set(Situation.cleanCategories(raw.categories).filter((name) => INSURANCE_NAMES.includes(name.toLowerCase())));
+    if (!old.size) return raw;
+    const rename = (entry) => old.has(entry?.category) ? { ...entry, category: "Insurance" } : entry;
+    const moveLimit = (limits) => {
+      const moved = { ...limits };
+      for (const name of old) {
+        if (name === "Insurance" || !Object.hasOwn(moved, name)) continue;
+        // The user's own limit wins, but an empty one does not erase a built-in limit.
+        if (Number(moved[name]) > 0 || !(Number(moved.Insurance) > 0)) moved.Insurance = moved[name];
+        delete moved[name];
+      }
+      return moved;
+    };
+    const budget = raw.budget && { ...raw.budget, envelopes: moveLimit(raw.budget.envelopes) };
+    if (budget?.limitsByScope) {
+      budget.limitsByScope = Object.fromEntries(Object.entries(budget.limitsByScope).map(([scope, limits]) => [scope, moveLimit(limits)]));
+    }
+    return {
+      ...raw,
+      budget,
+      categories: Situation.cleanCategories(raw.categories).filter((name) => !old.has(name)),
+      transactions: Array.isArray(raw.transactions) ? raw.transactions.map(rename) : raw.transactions,
+      rules: Array.isArray(raw.rules) ? raw.rules.map(rename) : raw.rules,
+      refusals: Situation.cleanRefusals(raw.refusals).map(rename)
+    };
+  }
 
   const BELGIAN_BANKS = [
     { name: "KBC", aspsp: "KBC", type: L("Retail Bank"), auth: "KBC Mobile / itsme®" },
@@ -187,6 +221,7 @@
   function migrateState(raw) {
     const base = createEmptyState();
     if (!raw || typeof raw !== "object") return base;
+    raw = adoptInsurance(raw);
     const categories = Situation.cleanCategories(raw.categories, CATEGORIES);
     const migrated = {
       ...base,
@@ -3422,7 +3457,8 @@
     const name = Situation.cleanCategoryName(typed);
     if (!name) return L("Give the category a name of 2 to 30 characters.");
     const lower = name.toLowerCase();
-    let category = allCategories().find((c) => c.toLowerCase() === lower || L(c).toLowerCase() === lower);
+    let category = INSURANCE_NAMES.includes(lower) ? "Insurance"
+      : allCategories().find((c) => c.toLowerCase() === lower || L(c).toLowerCase() === lower);
     if (category === "Other" || NOT_SPENDING.includes(category)) return L("This category cannot be used here. Choose another name.");
     if (!category) {
       if (state.categories.length >= Situation.MAX_CATEGORIES) return L("You already have 20 categories of your own. Remove one in Budget first.");

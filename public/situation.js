@@ -277,7 +277,7 @@ window.KoffersSituation = (function () {
   const nearVariable = (cents, reference) => Math.abs(cents - reference) * 2 <= reference;
   // The amount of a variable bill changes, so its dismissal cannot depend on it.
   const candidateKey = c => chargeKey(c.merchant, c.variable ? "variable" : c.cents);
-  const VARIABLE_CATEGORIES = ["Utilities & Telecom", "Kot / Housing", "Healthcare", "Subscriptions"];
+  const VARIABLE_CATEGORIES = ["Utilities & Telecom", "Kot / Housing", "Healthcare", "Insurance", "Subscriptions"];
 
   // payments: one merchant's, as { date, cents, category }. months: the last three closed ones.
   // Returns the median of a bill that varies, or null.

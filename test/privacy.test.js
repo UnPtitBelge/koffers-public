@@ -356,3 +356,41 @@ test("sorting with online lookup follows the map, and a theme never becomes Shop
   t.mock.method(globalThis, "fetch", async () => Response.json([place(UNKNOWN + " Gare", "bakery")]));
   assert.equal((await classifyMerchantIntelligent({ merchant: UNKNOWN, amount: -5 }, {}, [], { allowExternal: true })).category, "Other");
 });
+
+test("insurers and insurance labels are Insurance, mutual funds stay Healthcare", () => {
+  for (const merchant of ["AG Insurance", "Ethias", "Police d'assurance AXA", "Brandverzekering KBC", "Assurance habitation X", "DKV Belgium",
+    "Allianz Benelux", "P&V Assurances", "Europ Assistance"]) assert.equal(categoryOf(merchant), "Insurance", merchant);
+  for (const merchant of ["Mutualité chrétienne assurance", "Partenamut", "Solidaris", "Helan zorgverzekering"]) {
+    assert.equal(categoryOf(merchant), "Healthcare", merchant);
+  }
+  for (const merchant of ["Syndic Dupont", "Caution kot"]) assert.equal(categoryOf(merchant), "Kot / Housing", merchant);
+  for (const merchant of ["Maxi Zoo", UNKNOWN]) assert.equal(categoryOf(merchant), undefined, merchant);
+  // Insurance words come last, and "MC" is also Mastercard on a statement.
+  for (const [merchant, category] of [["MC FNAC", "Study & Books"], ["MC ZARA", "Shopping"], ["MC DONALDS NAMUR", "Dining & Cafés"], ["Mc Donald's", "Dining & Cafés"],
+    ["Assurance épargne-pension", "Savings & Investing"], ["Loyer et assurance", "Kot / Housing"], ["CM Brussel", "Healthcare"], ["MC Zorgkas", "Healthcare"]]) {
+    assert.equal(categoryOf(merchant), category, merchant);
+  }
+  for (const mcc of ["5960", "6300"]) assert.equal(categoryOf("Zyxwv", -10, mcc), "Insurance", mcc);
+});
+
+test("vets, Médecins Sans Frontières and bpost bank get no catalog match", () => {
+  for (const merchant of ["Médecins Sans Frontières", "MEDECINS SANS FRONTIERES", "Clinique vétérinaire du Parc", "Dierenkliniek Gent",
+    "Dierenarts Claessens", "Veterinaire kliniek Zyxwv", "Bpost Banque", "BPOST BANK NV"]) assert.equal(categoryOf(merchant), undefined, merchant);
+  for (const merchant of ["Clinique Saint-Jean", "Dr. Janssens"]) assert.equal(categoryOf(merchant), "Healthcare", merchant);
+  assert.equal(categoryOf("bpost"), "Utilities & Telecom");
+  // A rule of the user and a bank code still decide.
+  assert.equal(classifyLocal({ merchant: "Dierenarts Claessens", amount: -10, userRules: [{ keyword: "claessens", category: "Pets" }] }).category, "Pets");
+  assert.equal(categoryOf("Dierenarts Claessens", -10, "8099"), "Healthcare");
+});
+
+test("an insurance place on the map is the built-in category without AI", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const places = q => [place(q, "insurance")];
+  const options = { categories: ["Vélo"], places, answer: () => assert.fail("called") };
+  assert.deepEqual((await ask(t, ["Zyxwv"], options)).results, [{ item: 0, category: "Insurance", confirmed: true }]);
+  t.mock.restoreAll();
+  // Refused as a theme before Insurance was built in: neither the map nor the AI brings it back.
+  const refused = await ask(t, [named("Zyxwv", ["Assurances"])], { places, answer: () => "Insurance" });
+  assert.deepEqual(refused.results, []);
+  assert.equal(refused.users[0].allowed.includes("Insurance"), false);
+});

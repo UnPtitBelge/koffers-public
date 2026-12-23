@@ -100,3 +100,15 @@ test("an encrypted backup restores shifts, the official balance, subscriptions a
   assert.deepEqual(JSON.parse(JSON.stringify(b.state.refusals)), [{ key: "toutou salon", category: "Pets" }]);
   assert.equal(b.state.budget.envelopes.Pets, 25);
 });
+
+test("a backup holding an own insurance category restores it as the built-in one", async () => {
+  const a = app();
+  a.state.categories = ["Assurances"];
+  a.state.transactions = [{ id: "1", date: "2026-12-01", merchant: "Zyxwv", amount: -50, category: "Assurances" }];
+  a.state.rules = [{ keyword: "zyxwv", category: "Assurances", learned: true }];
+  a.state.budget.envelopes.Assurances = 60;
+  const saved = await a.save(), b = app();
+  await b.restore(saved);
+  assert.deepEqual([[...b.state.categories], b.state.transactions[0].category, b.state.rules[0].category, b.state.budget.envelopes.Insurance],
+    [[], "Insurance", "Insurance", 60]);
+});

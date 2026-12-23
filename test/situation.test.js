@@ -2405,3 +2405,95 @@ test("a vault holding only own categories is not empty", () => {
   assert.equal(a.hasMeaningfulState(a.state), true);
   assert.equal(a.state.guide, "hidden");
 });
+
+// ---------- INSURANCE ----------
+const policy = (id, merchant, more) => ({ id, date: "2026-10-12", amount: -50, merchant, category: "Insurance", ownership: "personal", ...more });
+const lists = a => plain([a.state.categories, a.state.transactions.map(t => t.category), a.state.rules.map(r => r.category),
+  a.state.refusals.map(r => r.category), a.state.budget.envelopes.Insurance, a.state.budget.limitsByScope?.shared?.Insurance]);
+const ownInsurance = (name, envelopes, shared) => ({
+  categories: [name, "Pets"],
+  transactions: [policy("1", "Zyxwv", { category: name }), policy("2", "Toutou", { category: "Pets" })],
+  rules: [{ keyword: "zyxwv", category: name, learned: true }],
+  refusals: [{ key: "toutou", category: name }],
+  advice: { allowed: true, entries: [{ id: "h1", date: "2026-10-01", version: 1, scope: "personal", kind: "limit", subject: name, cents: 5000, decision: "accepted" }] },
+  budget: { salary: 900, envelopes: { Pets: 10, ...envelopes }, limitsByScope: { shared } }
+});
+
+test("an own insurance category becomes the built-in one with everything it holds", () => {
+  for (const name of ["Assurances", "verzekering", "insurance"]) {
+    const vault = ownInsurance(name, { [name]: 60 }, { [name]: 25 });
+    const a = app(JSON.stringify({ version: 2, ...vault }));
+    assert.deepEqual(lists(a), [["Pets"], ["Insurance", "Pets"], ["Insurance"], ["Insurance"], 60, 25], name);
+    assert.equal(Object.hasOwn(a.state.budget.envelopes, name), false);
+    assert.equal(Object.hasOwn(a.state.budget.limitsByScope.shared, name), false);
+    assert.deepEqual(plain(a.state.advice.entries), []);
+    assert.deepEqual([a.state.budget.salary, a.state.budget.envelopes.Pets], [900, 10]);
+    a.saveState();
+    const saved = a.saved();
+    const again = app(saved);
+    again.saveState();
+    assert.deepEqual({ ...JSON.parse(again.saved()), updatedAt: 0 }, { ...JSON.parse(saved), updatedAt: 0 });
+  }
+});
+
+test("the own limit wins over a built-in one, an empty one does not erase it", () => {
+  const limit = (own, builtin) => {
+    const a = app(JSON.stringify({ version: 2, ...ownInsurance("Assurances", { Assurances: own, Insurance: builtin }, { Assurances: own, Insurance: builtin }) }));
+    return lists(a).slice(4);
+  };
+  assert.deepEqual(limit(60, 40), [60, 60]);
+  assert.deepEqual(limit(0, 40), [40, 40]);
+});
+
+test("a vault without an own insurance category keeps its categories and limits", () => {
+  const budget = { envelopes: { Pets: 10 }, limitsByScope: { shared: { Pets: 5 } } };
+  const a = app(JSON.stringify({ version: 2, categories: ["Pets"], refusals: [{ key: "x", category: "Assurances" }], budget }));
+  assert.deepEqual(plain([a.state.categories, a.state.refusals.map(r => r.category), a.state.budget.limitsByScope]), [["Pets"], ["Assurances"], budget.limitsByScope]);
+  assert.equal(Object.hasOwn(a.state.budget.envelopes, "Insurance"), false);
+});
+
+test("an accepted premium lowers the money left before the migration only", () => {
+  // "Verzekerd" is not in the list: it stands for the own category before it was migrated.
+  const stats = ["Verzekerd", "Assurances"].map(name => {
+    const a = app(JSON.stringify({ version: 2, categories: [name], transactions: [policy("1", "Zyxwv", { category: name, date: TODAY })] }), undefined, TODAY);
+    return [a.getCurrentMonthStats().spend, a.getCurrentMonthStats().discretionarySpend];
+  });
+  assert.deepEqual(stats, [[50, 50], [50, 0]]);
+});
+
+test("insurance is essential month by month and gets no flexible limit", () => {
+  const months = ["2026-08", "2026-09", "2026-10"];
+  const a = page({ transactions: months.flatMap(m => [received(m, 1000), policy("p" + m, "Ethias", { date: m + "-02" })]),
+    budget: { confirmedMonths: months, envelopes: { Insurance: 80, Shopping: 100 } } });
+  a.renderBudget();
+  assert.match(a.elements.monthlyBody.innerHTML.replace(/[\u00a0\u202f]/g, " "), /Usual essentials<\/span>\s*<strong class="sensitive">50,00 €/);
+  const scenario = a.flexibleScenario(a.monthlyPlan(), a.spendingHistory(TODAY), a.getCurrentMonthStats(), a.limitsFor(), {}, 100);
+  assert.deepEqual(plain(scenario.rows.map(r => r.category)), ["Shopping"]);
+});
+
+test("sorting again moves a catalog premium out of housing without changing any total", async () => {
+  const moved = (id, merchant, catSource) => policy(id, merchant, { date: TODAY, category: "Kot / Housing", catSource });
+  const a = page({ transactions: [moved("1", "Ethias", "be_brand_catalog"), moved("2", "Ethias", "learned"),
+    { ...moved("3", "Ethias"), manualInclusion: true }] }, async (url, init) => Response.json(url !== "/api/categorize" ? { ok: true }
+    : { results: JSON.parse(init.body).items.map(item => ({ id: item.id, ...classifyLocal(item) })) }));
+  const before = spendTotals(a);
+  a.fire("btnSmartSortLedger", "click", {});
+  await new Promise(setImmediate);
+  assert.deepEqual(plain(a.state.transactions.map(t => t.category)), ["Insurance", "Kot / Housing", "Kot / Housing"]);
+  assert.deepEqual(spendTotals(a), before);
+});
+
+test("every name of insurance typed as a new category is the built-in one", async () => {
+  for (const name of ["Insurance", "insurances", "Assurance", "ASSURANCES", "verzekering", "Verzekeringen"]) {
+    const a = await suggest({ "Toutou Salon": "Pets" });
+    await a.ask();
+    a.rename(name);
+    a.accept();
+    assert.deepEqual([a.row("1").category, plain(a.state.categories)], ["Insurance", []], name);
+  }
+});
+
+test("a premium that varies is still proposed as a monthly bill", () => {
+  const payments = [["2026-08-01", 5000], ["2026-09-01", 5200], ["2026-10-01", 5100]].map(([date, cents]) => ({ date, cents, category: "Insurance" }));
+  assert.equal(S.variableCharge(payments, ["2026-08", "2026-09", "2026-10"]), 5100);
+});
