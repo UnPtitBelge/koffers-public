@@ -28,13 +28,36 @@ export const VALID_CATEGORIES = [
   "Subscriptions",
   "Healthcare",
   "Travel",
+  "Taxes & Fines",
+  "Other",
   "Savings & Investing",
   "Internal Transfer"
 ];
 
+// What a merchant lookup by AI may answer, apart from the user's own categories and "Other".
+export const NOT_SPENDING = [
+  "Income", "Salary", "Self-employment", "Student Paycheck", "Allowance / Support",
+  "Savings & Investing", "Internal Transfer", "Other"
+];
+export const SPENDING_CATEGORIES = VALID_CATEGORIES.filter((c) => !NOT_SPENDING.includes(c));
+
+export const AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+
 // Comprehensive Belgian & European brand/business/market catalog
 // Sorted by specificity; checked against normalized, noise-stripped descriptors.
 export const BELGIAN_BRAND_CATALOG = [
+  // --- TAXES & FINES ---
+  // First, and never the bare word "police": in French it is also an insurance policy.
+  {
+    category: "Taxes & Fines", keywords: [
+      "fod", "spf", "justonweb", "amende", "boete", "verkeersboete", "gas-boete",
+      "perception immediate", "perception immédiate", "onmiddellijke inning", "politiezone",
+      "lokale politie", "federale politie", "zone de police", "police locale", "police federale", "police fédérale",
+      "taxe", "belasting", "impot", "impôt", "precompte", "précompte", "voorheffing", "vlabel",
+      "douane", "huissier", "gerechtsdeurwaarder"
+    ]
+  },
+
   // --- GROCERIES & MARKETS ---
   {
     category: "Groceries", keywords: [
@@ -49,7 +72,7 @@ export const BELGIAN_BRAND_CATALOG = [
       "viswinkel", "fromagerie", "kaaswinkel", "primeur", "groenten", "fruitwinkel",
       "epicerie", "épicerie", "supermarche", "supermarché", "supermarkt", "voeding",
       "alimentation", "night shop", "nightshop", "mini market", "minimarket",
-      "marche", "marché", "markt", "bioshop", "biowinkel", "organic market",
+      "marche", "marché", "markt", "zondagsmarkt", "weekmarkt", "avondmarkt", "bioshop", "biowinkel", "organic market",
       "kam yuen", "jin long", "tagawa", "shilla", "freshmed", "fresh med", "exotic market"
     ]
   },
@@ -69,7 +92,7 @@ export const BELGIAN_BRAND_CATALOG = [
       "sushi", "makisu", "poke", "poké", "hawaiian poke", "wok", "ramen", "noodle",
       "brasserie", "bistro", "bistrot", "trattoria", "osteria", "pizzeria", "restaurant",
       "resto", "resto u", "alma ", "cantine", "taverne", "eetcafe", "eetcafé",
-      "cafe", "café", "koffie", "bar ", "pub ", "guinguette", "taproom", "brewery",
+      "cafe", "café", "cafetaria", "cafeteria", "cafétéria", "koffie", "koffiehuis", "bar ", "pub ", "guinguette", "taproom", "brewery",
       "chocolatier", "neuhaus", "leonidas", "galler", "marcolini", "glacier", "gelato", "ijssalon",
       "dunkin", "waffle", "gaufre", "creperie", "crêperie", "sandwich", "broodjes"
     ]
@@ -105,7 +128,7 @@ export const BELGIAN_BRAND_CATALOG = [
   // --- KOT / HOUSING ---
   {
     category: "Kot / Housing", keywords: [
-      "loyer", "huur", "kot", "upkot", "xior", "brik", "kots", "studentenkamers",
+      "loyer", "huur", "huurgeld", "huishuur", "kot", "upkot", "xior", "brik", "kots", "studentenkamers",
       "syndic", "immoweb", "century 21", "era immo", "trevi", "caution", "waarborg",
       "assurance habitation", "brandverzekering", "ethias", "ag insurance", "axa", "baloise", "kbc verzekeringen", "flora "
     ]
@@ -116,7 +139,7 @@ export const BELGIAN_BRAND_CATALOG = [
     category: "Study & Books", keywords: [
       "standaard boekhandel", "fnac", "club ", "filigranes", "waterstones", "tropismes",
       "acco", "story-scientia", "presses universitaires", "pub ulb", "duc ",
-      "copycenter", "copy center", "mister copy", "mr copy", "print", "repro", "papeterie", "ava ",
+      "copycenter", "copy center", "mister copy", "mr copy", "print", "printshop", "copyshop", "repro", "reprograph", "papeterie", "ava ",
       "ulb", "vub", "uclouvain", "ku leuven", "kuleuven", "ugent", "uantwerpen", "uliege", "unamur",
       "umons", "uhasselt", "usaintlouis", "ephec", "ichec", "odisee", "hogent", "artevelde", "thomas more", "kdg",
       "minerval", "studiegeld", "tuition", "inscription", "inschrijving",
@@ -134,7 +157,7 @@ export const BELGIAN_BRAND_CATALOG = [
       "basic-fit", "basic fit", "jims", "aspria", "david lloyd", "stadium", "climb up", "arkose", "petite ile",
       "microsoft 365", "office 365", "adobe", "canva", "dropbox", "nordvpn", "proton", "1password", "bitwarden",
       "duolingo", "strava", "headspace", "calm", "audible", "kindle unlimited",
-      "playstation", "sony interactive", "steam", "steampowered", "xbox", "nintendo", "twitch", "patreon", "substack",
+      "playstation", "sony interactive", "steam", "steampowered", "steamgames", "xbox", "nintendo", "twitch", "patreon", "substack",
       "de tijd", "l'echo", "le soir", "la libre", "de standaard", "de morgen", "hln", "nieuwsblad", "knack", "economist", "nytimes"
     ]
   },
@@ -165,7 +188,8 @@ export const BELGIAN_BRAND_CATALOG = [
       "partenamut", "helan", "mc ", "neutre", "liberale mutualiteit", "hziv", "caami",
       "dokter", "medecin", "médecin", "dr ", "dr.", "dentiste", "tandarts", "orthodont",
       "hopital", "hôpital", "ziekenhuis", "uz ", "chu ", "clinique", "kliniek", "erasme", "saint-luc", "brugmann", "chirec",
-      "kine", "kiné", "physio", "osteo", "ostéo", "psy", "laboratoire", "labo ",
+      "kine", "kiné", "kinesist", "kinesith", "kinésith", "physio", "physiother", "osteo", "ostéo", "osteopath", "ostéopath",
+      "psy", "psycholog", "psycholoog", "osteopaat", "kinepraxis", "kinépraxis", "kinésist", "psychother", "psychiat", "laboratoire", "laborator", "labo ",
       "opticien", "pearle", "hans anders", "grandoptical", "ace & tate"
     ]
   },
@@ -207,7 +231,7 @@ export const BELGIAN_BRAND_CATALOG = [
     category: "Salary", keywords: [
       "interim", "randstad", "adecco", "manpower", "synergie", "accent jobs", "tempo-team",
       "start people", "nowjobs", "young talents", "konvert", "unique ", "asap ",
-      "salary", "salaire", "salaris", "loon", "wedde", "bezoldiging", "remuneration", "rémunération", "payroll",
+      "salary", "salaire", "salaris", "loon", "loonbetaling", "maandloon", "wedde", "bezoldiging", "remuneration", "rémunération", "payroll",
       "sd worx", "securex", "partena", "liantis", "acerta", "group s", "attentia"
     ]
   },
@@ -232,23 +256,46 @@ const MCC_TO_CATEGORY = {
   "4511": "Travel", "7011": "Travel", "4722": "Travel",
   "5311": "Shopping", "5651": "Shopping", "5691": "Shopping", "5712": "Shopping", "5732": "Shopping", "5941": "Shopping",
   "7997": "Subscriptions", "5815": "Subscriptions", "5816": "Subscriptions", "5817": "Subscriptions", "5818": "Subscriptions",
-  "6211": "Savings & Investing", "6513": "Kot / Housing"
+  "6211": "Savings & Investing", "6513": "Kot / Housing",
+  "9211": "Taxes & Fines", "9222": "Taxes & Fines", "9311": "Taxes & Fines", "9399": "Taxes & Fines"
 };
+
+// Short keywords must be whole words ("action" is not in "transaction").
+// Longer ones also match inside a word, for Dutch compounds such as "Dorpsbakkerij".
+const CATALOG = BELGIAN_BRAND_CATALOG.map(({ category, keywords }) => ({
+  category,
+  keywords: keywords.map((kw) => {
+    const word = kw.trim();
+    if (word.length > 6) return { word, test: (text) => text.includes(kw) };
+    const exact = new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:s|'s)?(?![\\p{L}\\p{N}])`, "u");
+    return { word, test: (text) => exact.test(text) };
+  })
+}));
+
+// Amounts, dates, accounts, phone numbers and references never leave the instance: every number goes,
+// except short digits that belong to a name (Q8, N26, 1Password). Keep in step with dropNumbers in public/app.js.
+function dropNumbers(text) {
+  return text
+    // IBANs, in one piece or in groups.
+    .replace(/\b[A-Z]{2}\d{2}(?:[A-Z0-9]{10,28}|(?:\s?[A-Z]{4})?(?:\s?\d{2,4}){3,})\b/gi, " ")
+    // Amounts with cents, even stuck to a word.
+    .replace(/(?:€|(?<!\p{L})eur(?:os?)?)?\s*(?:(?<![\p{L}\p{N}])\d{1,3}(?:[.'\s]\d{3})+|\d+)[.,]\d{2}(?!\d)\s*(?:€|eur(?:os?)?(?!\p{L}))?/giu, " ")
+    // Whole amounts, with the currency on either side.
+    .replace(/(?:€|(?<!\p{L})eur(?:os?)?)\s*\d[\d.,']*|(?<![\p{L}\p{N}])\d[\d.,']*\s*(?:€|eur(?:os?)?(?!\p{L}))|\d+(?:€|eur(?:os?)?(?!\p{L}))/giu, " ")
+    // "LIDL0423" keeps its name, any other word holding four digits is a reference.
+    .replace(/(\p{L}{4,})\d{4,}(?![\p{L}\p{N}])/gu, "$1 ")
+    .replace(/[\p{L}\p{N}]*\d{4,}[\p{L}\p{N}]*/gu, " ")
+    .replace(/(?<![\p{L}\p{N}])\d[\d\s.,:/'-]*(?![\p{L}\p{N}])/gu, " ")
+    .replace(/(?:^|\s)[-.,:+]+(?=\s|$)/g, " ").replace(/^[\s\-.,:+]+/, "");
+}
 
 /**
  * Strips Belgian/EU bank statement noise so raw descriptors like
  * "BCMC * SUMUP * DELHAIZE ETTERBEEK 1040 BE 19/12" become "delhaize".
  */
 export function cleanBankDescriptor(raw) {
-  let s = String(raw || "").trim();
+  let s = dropNumbers(String(raw || "")).trim();
   if (!s) return "";
-
-  // Remove IBANs, card numbers, long reference codes, dates, euro amounts
-  s = s
-    .replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{10,28}\b/gi, " ")
-    .replace(/\b\d{2}[\/\-.]\d{2}(?:[\/\-.]\d{2,4})?\b/g, " ")
-    .replace(/\b\d{4,}\b/g, " ")
-    .replace(/€\s?[\d.,]+/g, " ");
 
   // Remove common Belgian/European payment network prefixes
   const noisePrefixes = [
@@ -312,7 +359,8 @@ export function classifyLocal({ merchant, amount = 0, mcc = "", userRules = [] }
 
   // Tier 2a: MCC code if provided by PSD2 bank
   const mccStr = String(mcc || "").trim();
-  if (mccStr && MCC_TO_CATEGORY[mccStr]) {
+  // An incoming refund from an authority is not a fine or a tax.
+  if (mccStr && MCC_TO_CATEGORY[mccStr] && !(amount > 0 && MCC_TO_CATEGORY[mccStr] === "Taxes & Fines")) {
     return {
       category: MCC_TO_CATEGORY[mccStr],
       confidence: 0.92,
@@ -323,9 +371,9 @@ export function classifyLocal({ merchant, amount = 0, mcc = "", userRules = [] }
   }
 
   // Tier 2b: Comprehensive Belgian & European brand/market catalog
-  for (const group of BELGIAN_BRAND_CATALOG) {
-    for (const kw of group.keywords) {
-      if (rawLower.includes(kw) || cleanLower.includes(kw)) {
+  for (const group of CATALOG) {
+    for (const { word, test } of group.keywords) {
+      if (test(rawLower) || test(cleanLower)) {
         // Avoid classifying positive salary transfers as shopping/etc. unless explicit
         if (amount > 0 && !["Salary", "Student Paycheck", "Allowance / Support", "Internal Transfer", "Savings & Investing"].includes(group.category)) {
           continue;
@@ -335,7 +383,7 @@ export function classifyLocal({ merchant, amount = 0, mcc = "", userRules = [] }
           confidence: 0.95,
           source: "be_brand_catalog",
           cleanName: cleaned || merchant,
-          matchedKeyword: kw.trim()
+          matchedKeyword: word
         };
       }
     }
@@ -374,6 +422,9 @@ function mapOsmResultToCategory(place) {
   }
   if (["hotel", "hostel", "motel", "guest_house", "apartment", "camp_site"].includes(tourism) || shop === "travel_agency") {
     return "Travel";
+  }
+  if ((cls === "office" && type === "government") || ["police", "courthouse", "townhall"].includes(amenity)) {
+    return "Taxes & Fines";
   }
   if (shop) {
     return "Shopping";
@@ -453,7 +504,7 @@ async function lookupWikidataBrand(cleanName) {
 /**
  * Full 3-tier classification for a single transaction or merchant test query.
  */
-export async function classifyMerchantIntelligent(item, env, userRules = [], { allowExternal = false, onLookup = () => {} } = {}) {
+export async function classifyMerchantIntelligent(item, env, userRules = [], { allowExternal = false, categories = [], onLookup = () => {} } = {}) {
   const merchant = String(item.merchant || "").trim();
   const amount = Number(item.amount) || 0;
   const mcc = item.mcc || "";
@@ -486,17 +537,18 @@ export async function classifyMerchantIntelligent(item, env, userRules = [], { a
     // Optional Cloudflare Workers AI fallback if user adds `"ai": { "binding": "AI" }` to wrangler.jsonc
     if (!found && env.AI) {
       try {
-        const aiRes = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fp8-fast", {
+        const offered = [...SPENDING_CATEGORIES, ...categories];
+        const aiRes = await env.AI.run(AI_MODEL, {
           messages: [
             {
               role: "system",
-              content: `Classify a Belgian bank transaction merchant into exactly ONE of these categories: ${VALID_CATEGORIES.join(", ")}. Reply with ONLY the exact category name.`
+              content: `Classify a Belgian bank transaction merchant into exactly ONE of these categories: ${[...offered, "Other"].join(", ")}. Answer Other when unsure. Reply with ONLY the exact category name.`
             },
             { role: "user", content: `Merchant: "${cleanName}"` }
           ]
         });
         const guess = String(aiRes?.response || "").trim();
-        const exact = VALID_CATEGORIES.find((c) => c.toLowerCase() === guess.toLowerCase());
+        const exact = offered.find((c) => c.toLowerCase() === guess.toLowerCase());
         if (exact) {
           found = {
             category: exact,
@@ -516,7 +568,7 @@ export async function classifyMerchantIntelligent(item, env, userRules = [], { a
 
   // Safe fallback
   return {
-    category: "Shopping",
+    category: "Other",
     confidence: 0.25,
     source: "fallback",
     cleanName: cleanName || merchant,

@@ -14,7 +14,7 @@ function app(saved = null, fetch = async () => ({ ok: false }), now = null, elem
   let start;
   const clicks = [], confirms = [], toasts = [];
   const context = vm.createContext({
-    toasts, crypto, fetch, URLSearchParams, Option: class {},
+    toasts, crypto, fetch, URLSearchParams, AbortController, Option: class {},
     document: {
       getElementById: id => elements && elements[id], querySelectorAll: () => [], querySelector: () => ({}),
       addEventListener(name, fn) { if (name === "DOMContentLoaded") start = fn; else if (name === "click") clicks.push(fn); }
@@ -592,7 +592,7 @@ test("bad months and shares are dropped on load and valid ones survive a reload"
 });
 
 // The whole page with its listeners, on stand-in elements for every id.
-function page(state) {
+function page(state, fetch = async () => Response.json({ ok: true })) {
   const elements = {};
   for (const [, id] of read("index.html").matchAll(/\bid="([^"]+)"/g)) {
     elements[id] = {
@@ -601,7 +601,7 @@ function page(state) {
       querySelector: () => ({ focus() {} }), addEventListener(event, fn) { this.handlers[event] = fn; }
     };
   }
-  const a = app(JSON.stringify({ version: 2, ...state }), async () => Response.json({ ok: true }), TODAY, elements);
+  const a = app(JSON.stringify({ version: 2, ...state }), fetch, TODAY, elements);
   const fire = (id, event, dataset, more = {}) =>
     elements[id].handlers[event]({ target: { dataset, closest: () => ({ dataset }), ...more } });
   return Object.assign(a, { elements, fire });
@@ -2035,4 +2035,166 @@ test("an accepted limit shows its outcome once the following month is over and c
   assert.doesNotMatch(accepted("2026-09-20", closedBack(12).slice(1)), /Accepted limits/, "October not confirmed");
   assert.doesNotMatch(accepted("2026-09-20", closedBack(12), false), /Accepted limits/);
   assert.match(accepted("2025-12-20"), /accepted in December 2025: 43,00 € spent in January\./);
+});
+
+test("category names keep letters and lose anything that could become markup", () => {
+  assert.equal(S.cleanCategoryName("  Santé\n  &  bien-être  "), "Santé & bien-être");
+  assert.equal(S.cleanCategoryName('<b>"Pets"|\u0007</b>'), "bPets/b");
+  for (const raw of ["x", "a".repeat(31), "<>", "constructor", 7, null]) assert.equal(S.cleanCategoryName(raw), "", String(raw));
+  assert.deepEqual(plain(S.cleanCategories(["Pets", "pets", "shopping", "<", "Dons"], ["Shopping"])), ["Pets", "Dons"]);
+  assert.equal(S.cleanCategories(Array.from({ length: 30 }, (_, i) => "Cat " + i)).length, 20);
+});
+
+const unsorted = (id, merchant, more) => ({ id, date: "2026-11-02", merchant, amount: -20, category: "Other", ownership: "personal", ...more });
+
+// Activity with the suggestion dialog, answering with the given groups.
+async function suggest(groups, state = {}, respond) {
+  const bodies = [];
+  const a = page({ transactions: [unsorted("1", "Toutou Salon"), unsorted("2", "TOUTOU SALON"),
+    unsorted("3", "Virement instantané Maison du Chien"), unsorted("4", "Moved away", { isTransfer: true })], ...state },
+    async (url, init) => {
+      if (url !== "/api/suggest-categories") return Response.json({ ok: true });
+      bodies.push(JSON.parse(init.body));
+      return respond ? respond() : Response.json({ groups });
+    });
+  const dialog = a.elements.categoryReview;
+  dialog.showModal = () => {};
+  a.fire("btnSuggestCategories", "click", {});
+  const press = (dataset, id = "categoryGroups") => a.elements[id].handlers.click({ target: { closest: () => ({ dataset }) } });
+  const ask = () => a.elements.askCategories.handlers.click({});
+  return Object.assign(a, {
+    bodies, ask, press,
+    accept: (i = 0) => press({ acceptCategory: String(i) }), refuse: (i = 0) => press({ refuseCategory: String(i) }),
+    rename: (value, i = 0) => a.elements.categoryGroups.handlers.input({ target: { dataset: { categoryName: String(i) }, value } }),
+    status: () => a.elements.categoryStatus.textContent,
+    row: id => a.state.transactions.find(t => t.id === id)
+  });
+}
+const spendTotals = a => plain([a.getCurrentMonthStats().spend, a.getCurrentMonthStats().discretionarySpend, a.getCurrentMonthStats().excluded]);
+
+test("only ticked merchant names and category names are sent, after the button", async () => {
+  const a = await suggest([]);
+  assert.deepEqual(a.bodies, []);
+  assert.match(a.elements.categoryNames.innerHTML, /Toutou Salon[\s\S]*2 transactions[\s\S]*Maison du Chien[\s\S]*1 transaction/);
+  assert.doesNotMatch(a.elements.categoryNames.innerHTML, /Moved away|Virement/);
+  const tick = (merchant, checked) => a.elements.categoryNames.handlers.change({ target: { dataset: { merchant }, checked } });
+  tick("0", false);
+  tick("1", false);
+  assert.equal(a.elements.askCategories.disabled, true);
+  tick("1", true);
+  await a.ask();
+  assert.deepEqual(a.bodies, [{ names: ["Maison du Chien"], categories: [], lang: "en", consent: true }]);
+  assert.equal(a.status(), "No new category found.");
+});
+
+test("amounts written inside a merchant name are neither shown, sent nor learned", async () => {
+  const labels = ["Toutou 12,50 EUR", "Toutou 1 234,56 €", "TOUTOU 45 euros 05/12/2026", "Toutou BE68 5390 0754 7034", "Virement Toutou 539-0075470-34"];
+  const a = await suggest([{ category: "Pets", items: [0] }], { transactions: labels.map((merchant, i) => unsorted(String(i), merchant)) });
+  await a.ask();
+  assert.deepEqual(a.bodies[0].names, ["Toutou"]);
+  assert.match(a.elements.categoryNames.innerHTML, /Toutou<\/span> · 5 transactions/);
+  a.accept();
+  assert.ok(a.state.transactions.every(t => t.category === "Pets"));
+  assert.deepEqual(plain(a.state.rules.filter(r => r.category === "Pets").map(r => r.keyword)), ["toutou"]);
+});
+
+test("nothing changes before Accept, which keeps the totals and teaches one rule per merchant", async () => {
+  const a = await suggest([{ category: "Pets", items: [0, 1] }]);
+  await a.ask();
+  assert.deepEqual(plain(a.state.categories), []);
+  assert.equal(a.row("1").category, "Other");
+  // Moved elsewhere between the proposal and Accept.
+  Object.assign(a.row("2"), { category: "Groceries", catSource: "learned" });
+  const before = spendTotals(a);
+  a.accept();
+  assert.deepEqual(plain(a.state.categories), ["Pets"]);
+  assert.equal(a.state.budget.envelopes.Pets, 0);
+  assert.deepEqual(["1", "2", "3", "4"].map(id => a.row(id).category), ["Pets", "Groceries", "Pets", "Other"]);
+  assert.deepEqual([a.row("1").catSource, a.row("1").isTransfer], ["learned", false]);
+  assert.deepEqual(plain(a.state.rules.filter(r => r.category === "Pets").map(r => r.keyword).sort()), ["maison du chien", "toutou salon"]);
+  assert.equal(a.toasts.at(-1), "2 transaction(s) moved to Pets.");
+  assert.equal(a.status(), "All suggestions are handled.");
+  assert.deepEqual(spendTotals(a), before);
+  // A later import of the same merchants gets the category.
+  a.commitCsv(a.prepareCsv("Date,Merchant,Amount\n03/11/2026,Virement instantané Maison du Chien,-9\n03/11/2026,Virement instantané Someone,-9"));
+  assert.deepEqual(plain(a.state.transactions.slice(0, 2).map(t => [t.merchant.includes("Chien"), t.category]).sort()), [[false, "Other"], [true, "Pets"]]);
+  // It survives a reload, and removing it leaves no trace.
+  const b = page(JSON.parse(a.saved()));
+  assert.deepEqual(plain(b.state.categories), ["Pets"]);
+  assert.equal(b.setLimit("Pets", 40, "personal"), true);
+  b.state.budget.envelopes.Pets = 30;
+  b.elements.ownCategoryList.handlers.click({ target: { closest: () => ({ dataset: { delCategory: "Pets" } }) } });
+  assert.match(b.confirms.at(-1), /Remove the category Pets\?/);
+  assert.doesNotMatch(JSON.stringify([b.state.categories, b.state.transactions, b.state.rules, b.state.budget]), /Pets/);
+  assert.deepEqual([b.state.transactions.find(t => t.id === "1").category, b.state.transactions.find(t => t.id === "1").catSource], ["Other", "fallback"]);
+});
+
+test("a proposal can be renamed, matched to a translated name, refused or blocked", async () => {
+  const groups = [{ category: "Pets", items: [0] }, { category: "Dons", items: [1] }];
+  const renamed = await suggest(groups);
+  await renamed.ask();
+  renamed.rename("  Animals ");
+  renamed.accept();
+  renamed.refuse();
+  assert.deepEqual(plain(renamed.state.categories), ["Animals"]);
+  assert.deepEqual([renamed.row("1").category, renamed.row("3").category], ["Animals", "Other"]);
+  assert.equal(renamed.status(), "All suggestions are handled.");
+
+  const a = await suggest(groups);
+  await a.ask();
+  for (const [typed, message] of [["<>", /2 to 30/], ["income", /cannot be used/], ["Other", /cannot be used/]]) {
+    a.rename(typed);
+    a.accept();
+    assert.match(a.status(), message, typed);
+  }
+  assert.equal(a.row("1").category, "Other");
+  a.rename("healthcare");
+  a.accept();
+  assert.deepEqual([a.row("1").category, plain(a.state.categories)], ["Healthcare", []]);
+
+  const full = await suggest(groups, { categories: Array.from({ length: 20 }, (_, i) => "Cat " + i) });
+  await full.ask();
+  full.accept();
+  assert.match(full.status(), /20 categories/);
+  assert.equal(full.row("1").category, "Other");
+});
+
+test("a name already existing in French is used instead of a copy", async () => {
+  const french = vm.runInNewContext(read("fr.js") + ";window.KOFFERS_FR", { window: {} });
+  assert.equal(french["Healthcare"] !== "Healthcare", true);
+  const fr = vm.createContext({ crypto, document: { getElementById: () => null, addEventListener() {} },
+    window: { addEventListener() {}, KOFFERS_FR: french }, localStorage: { getItem: k => k === "koffers_lang" ? "fr" : null, setItem() {} },
+    setTimeout: () => 1, clearTimeout() {} });
+  vm.runInContext((read("situation.js") + read("app.js")).replace(/\}\)\(\);\s*$/, `
+    renderAll = saveState = () => {}; showToast = () => {};
+    globalThis.api = { acceptCategory, get state() { return state; } };
+  })();`), fr);
+  fr.api.state.transactions.push(unsorted("1", "Toutou Salon"));
+  assert.equal(fr.api.acceptCategory(french["Healthcare"].toUpperCase(), new Set(["toutou salon"])), "");
+  assert.deepEqual([fr.api.state.transactions[0].category, plain(fr.api.state.categories)], ["Healthcare", []]);
+});
+
+test("a malicious name from the AI never reaches the page as markup", async () => {
+  const a = await suggest([{ category: "<img src=x onerror=alert(1)>", items: [0] }]);
+  await a.ask();
+  assert.doesNotMatch(a.elements.categoryGroups.innerHTML, /<img/);
+  a.rename('<img src=x onerror=alert(1)>');
+  a.accept();
+  a.renderBudget();
+  a.renderTransactions();
+  assert.doesNotMatch(a.state.categories.join(), /[<>"]/);
+  assert.doesNotMatch(a.elements.ownCategoryList.innerHTML + a.elements.rulesBody.innerHTML, /<img/);
+});
+
+test("a failed request says that nothing changed", async () => {
+  const a = await suggest([], {}, () => new Response(null, { status: 503 }));
+  await a.ask();
+  assert.equal(a.status(), "No suggestion available right now. Nothing changed.");
+  assert.equal(a.elements.askCategories.disabled, false);
+});
+
+test("a vault holding only own categories is not empty", () => {
+  const a = app(JSON.stringify({ version: 2, categories: ["Pets"] }));
+  assert.equal(a.hasMeaningfulState(a.state), true);
+  assert.equal(a.state.guide, "hidden");
 });

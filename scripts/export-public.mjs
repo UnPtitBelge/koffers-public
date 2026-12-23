@@ -14,7 +14,7 @@ const files = [
   "public/vendor/chart.umd.min.js", "public/fonts/OFL.txt",
   "public/fonts/jetbrains-mono-latin-wght-normal.woff2", "public/fonts/jetbrains-mono-latin-ext-wght-normal.woff2",
   "public/fonts/plus-jakarta-sans-latin-wght-normal.woff2", "public/fonts/plus-jakarta-sans-latin-ext-wght-normal.woff2",
-  "src/budgetFocus.js", "src/categorizer.js", "src/enableBanking.js", "src/index.js", "src/security.js", "src/vault.js",
+  "src/budgetFocus.js", "src/categorizer.js", "src/categorySuggestions.js", "src/enableBanking.js", "src/index.js", "src/security.js", "src/vault.js",
   "test/app.test.js", "test/vault.test.js", "test/config.test.js", "test/privacy.test.js", "test/language.test.js", "test/backup.test.js", "test/encrypted-vault.test.js", "test/security.test.js", "test/banking.test.js", "test/account.test.js", "test/hosted.test.js", "test/situation.test.js",
   "scripts/configure.mjs", "scripts/members.mjs", "scripts/export-public.mjs"
 ];

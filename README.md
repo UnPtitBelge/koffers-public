@@ -40,6 +40,7 @@ After an €8.50 café visit, **€91.50** remains for flexible spending. The ov
 - Combine a salary, hourly work, self-employment and support. Log shifts and compare them with your Student@work balance.
 - Get spending limits suggested from past months, then decide whether to apply them.
 - See up to three priorities for the month. An optional Workers AI choice receives signal types only, without amounts or merchants.
+- When Workers AI is configured, it can propose new categories for unsorted expenses from merchant names you choose to send; you accept, rename or refuse each one.
 - Follow several savings goals in priority order, typed by hand or from the transfers to a savings account.
 
 A guide opens on first launch. It sets up your income, essentials, accounts, monthly split, goal and spending limits, and explains where each one is used. It resumes where you stopped, also from Overview if you close it. You can reopen it from **My account**.

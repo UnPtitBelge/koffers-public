@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import worker from "../src/index.js";
 
 const source = ["situation.js", "app.js"].map(f => readFileSync(new URL("../public/" + f, import.meta.url), "utf8")).join("\n");
 
@@ -29,7 +30,7 @@ function app(fetch = async () => ({ ok: false }), saved = null) {
       get conflict() { return conflict; },
       budgetIdeas, ideaSignals, spendingHistory, limitsFor, setLimit, portfolioReturn, calcPortfolioTotal, ledgerRows, prepareCsv, commitCsv, mergeEnableBankingPayload, getCurrentMonthStats, belgianDate,
       flexibleScenario, planOutlook, planChange, firstSteps, guideNeeded, setupUnfinished, guideSteps, applyGuideBudget, addAccount, studentHoursUsed, autoCategorize, detectOwnAccountTransfers, monthlyPlan, runSmartCategorizeBatch,
-      logSnapshot, scopedHistory, saveState, reconcileVault, syncVaultToCloud, resetVault
+      learnRuleFromEdit, logSnapshot, scopedHistory, saveState, reconcileVault, syncVaultToCloud, resetVault
     };
   })();`), context);
   return Object.assign(context.api, { timers, messages, saved: () => saved });
@@ -871,4 +872,42 @@ test("Online merchant lookup is off by default, including for existing vaults", 
   a.state.merchantLookup = true;
   await a.runSmartCategorizeBatch(a.state.transactions);
   assert.deepEqual(bodies.map(b => b.allowExternal), [false, true]);
+});
+
+// The real Worker answers, without online lookup.
+const sorter = (bodies = []) => async (path, init) => {
+  bodies.push(JSON.parse(init.body));
+  return worker.fetch(new Request("https://localhost" + path, { ...init, headers: { ...init.headers, Origin: "https://localhost" } }), { REQUIRE_CF_ACCESS: "false" });
+};
+
+test("sorting again replaces only categories nobody chose and that are known to be wrong", async () => {
+  const bodies = [], a = app(sorter(bodies)), date = a.belgianDate();
+  const row = (id, merchant, category, more) => ({ id, date, merchant, category, amount: -10, ownership: "personal", ...more });
+  a.state.categories.push("Pets");
+  a.state.transactions.push(
+    row("ebtx-1", "Zyxwv", "Shopping"), row("csv-2", "Zyxwv", "Shopping", { catSource: "fallback" }),
+    row("ebtx-3", "Transaction Zyxwv", "Shopping", { catSource: "be_brand_catalog" }),
+    row("ebtx-4", "Zyxwv", "Savings & Investing", { catSource: "workers_ai", isTransfer: true }),
+    row("ebtx-fine", "FOD Justitie", "Savings & Investing", { catSource: "workers_ai", isTransfer: true }),
+    row("tx-6", "Zyxwv", "Shopping"), row("ebtx-7", "Zyxwv", "Shopping", { catSource: "learned" }),
+    row("ebtx-8", "Zyxwv", "Internal Transfer", { catSource: "own_transfer", isTransfer: true }),
+    row("ebtx-9", "Zyxwv", "Savings & Investing", { catSource: "workers_ai", manualInclusion: true, isTransfer: false }),
+    row("ebtx-10", "Zyxwv", "Groceries", { catSource: "workers_ai" }));
+  assert.equal(a.getCurrentMonthStats().spend, 70);
+  await a.runSmartCategorizeBatch(a.state.transactions);
+  assert.deepEqual([...a.state.transactions.map(t => t.category)], ["Other", "Other", "Other", "Other", "Taxes & Fines",
+    "Shopping", "Shopping", "Internal Transfer", "Savings & Investing", "Groceries"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(a.state.transactions.slice(0, 4).map(t => [t.catSource, t.isTransfer]))), Array(4).fill(["fallback", false]));
+  assert.equal(a.getCurrentMonthStats().spend, 90);
+  assert.deepEqual([...bodies[0].categories], ["Pets"]);
+});
+
+test("a correction on an instant transfer teaches the name, not the payment words", () => {
+  const a = app();
+  assert.equal(a.autoCategorize("Zyxwv", -5), "Other");
+  a.learnRuleFromEdit("Virement instantané Zyxwv Trading", "Travel");
+  assert.equal(a.state.rules[0].keyword, "zyxwv trading");
+  const count = a.state.rules.length;
+  a.learnRuleFromEdit("Virement européen instantané", "Travel");
+  assert.equal(a.state.rules.length, count);
 });

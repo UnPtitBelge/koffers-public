@@ -248,6 +248,7 @@ test("banks, online lookups and AI are off in the hosted version", async t => {
   const post = (path, body) => cloud.call(ALICE, path, { method: "POST", body: JSON.stringify(body) });
   assert.equal((await post("/api/banking/connect", { aspspName: "x" })).status, 403);
   assert.equal((await post("/api/budget-focus", {})).status, 403);
+  assert.equal((await post("/api/suggest-categories", {})).status, 403);
   const hosts = [], jwks = globalThis.fetch;
   globalThis.fetch = async (url, init) => { hosts.push(new URL(url).host); return jwks(url, init); };
   assert.equal((await post("/api/categorize", { allowExternal: true, items: [{ id: "1", merchant: "Zzyx Unknown 9" }] })).status, 200);
