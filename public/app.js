@@ -965,6 +965,7 @@
   }
 
   function studentHoursUsed(b) {
+    if (b.tracking === "shifts") return Situation.hoursSummary(b, belgianDate())?.used ?? null;
     if (b.studies === "notStudying" || !["hourly", "separate"].includes(b.tracking)) return null;
     const current = b.tracking === "hourly" ? b.hoursMonth : b.studentHours;
     return (Number(b.hoursYtdPrior) || 0) + (Number(current) || 0);

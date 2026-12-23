@@ -46,5 +46,38 @@ window.KoffersSituation = (function () {
     };
   }
 
-  return { isDate, cleanShift, cleanSubscription, cleanSituation };
+  const daysBetween = (from, to) => (Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000;
+  const round = hours => Math.round(hours * 100) / 100;
+
+  // The balance copied from Student@work leads. Employers declare planned hours in advance,
+  // so shifts worked after it was read may already be deducted. Never subtract them again.
+  function hoursSummary(budget, today) {
+    if (budget.studies === "notStudying" || budget.tracking !== "shifts") return null;
+    const year = today.slice(0, 4), month = today.slice(0, 7), quota = Number(budget.hoursQuota) || 0;
+    const shifts = list(budget.shifts).filter(s => s.date.startsWith(year) && s.date <= today);
+    const student = shifts.filter(s => s.student), inMonth = shifts.filter(s => s.date.startsWith(month));
+    const sum = items => items.reduce((all, s) => all + s.minutes, 0);
+    const opening = budget.hoursOpening?.year === Number(year) ? budget.hoursOpening.hours : 0;
+    const loggedMinutes = sum(student) + Math.round(opening * 60);
+    const counted = Math.max(0, round(quota - loggedMinutes / 60));
+    const official = budget.officialHours?.date.startsWith(year) && budget.officialHours.date <= today ? budget.officialHours : null;
+    const left = official ? official.remaining : counted;
+    return {
+      left, source: official ? "official" : "count", date: official?.date || "", quota,
+      used: official ? Math.max(0, round(quota - left)) : round(loggedMinutes / 60), loggedMinutes,
+      monthMinutes: sum(inMonth),
+      payCents: inMonth.reduce((all, s) => all + Math.round((s.rate || 0) * 100 * s.minutes / 60), 0),
+      unpaid: inMonth.filter(s => !s.rate).length,
+      gap: official ? round(counted - left) : null,
+      stale: Boolean(official) && daysBetween(official.date, today) > 30 && student.some(s => s.date > official.date)
+    };
+  }
+
+  // Older trackers hold totals without dates. Their hours become this year's starting point.
+  function startShifts(budget, openingHours, year) {
+    const hours = Math.max(0, Number(openingHours) || 0);
+    return { ...budget, tracking: "shifts", hoursOpening: hours ? { year, hours } : null };
+  }
+
+  return { hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();

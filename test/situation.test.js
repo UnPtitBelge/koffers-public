@@ -26,7 +26,7 @@ function app(saved = null, fetch = async () => ({ ok: false })) {
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
+      hasMeaningfulState, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
     };
   })();`), context);
   return Object.assign(context.api, { saved: () => saved });
@@ -80,4 +80,77 @@ test("a shift added on two devices raises a conflict and keeps the local one", a
   await a.reconcileVault();
   assert.equal(a.conflict, true);
   assert.equal(a.state.budget.shifts[0].id, "laptop");
+});
+
+const worked = (date, hours, more = {}) => ({ id: date + hours, date, minutes: hours * 60, employer: "Café Test", rate: 10, student: true, ...more });
+const hours = (budget, today = "2026-06-15") =>
+  S.hoursSummary({ studies: "studying", tracking: "shifts", hoursQuota: 650, ...S.cleanSituation(budget), ...budget }, today);
+
+test("without an official balance the quota minus the user's own count is the main figure", () => {
+  const h = hours({ shifts: [worked("2026-05-02", 8), worked("2026-06-03", 5.5)], hoursOpening: { year: 2026, hours: 100 } });
+  assert.equal(h.source, "count");
+  assert.equal(h.left, 536.5);
+  assert.equal(h.loggedMinutes, 113.5 * 60);
+  assert.equal(h.monthMinutes, 330);
+  assert.equal(h.payCents, 5500);
+  assert.equal(h.gap, null);
+  assert.equal(h.stale, false);
+});
+
+test("the official balance leads and later shifts are never subtracted from it", () => {
+  const h = hours({ officialHours: { date: "2026-06-01", remaining: 500 }, shifts: [worked("2026-06-03", 8)] });
+  assert.deepEqual([h.source, h.left, h.date], ["official", 500, "2026-06-01"]);
+  assert.equal(h.gap, 142);
+  assert.equal(h.stale, false);
+});
+
+test("a balance over 30 days old asks for a new check only after a student shift", () => {
+  const officialHours = { date: "2026-05-15", remaining: 500 };
+  assert.equal(hours({ officialHours, shifts: [worked("2026-05-20", 4)] }, "2026-06-14").stale, false);
+  assert.equal(hours({ officialHours, shifts: [worked("2026-05-20", 4)] }).stale, true);
+  assert.equal(hours({ officialHours, shifts: [worked("2026-05-20", 4, { student: false })] }).stale, false);
+  assert.equal(hours({ officialHours }).stale, false);
+});
+
+test("a new year resets shifts, hours already worked and the official balance", () => {
+  const h = hours({ shifts: [worked("2025-12-31", 8), worked("2026-01-01", 3)],
+    hoursOpening: { year: 2025, hours: 300 }, officialHours: { date: "2025-12-30", remaining: 12 } }, "2026-01-01");
+  assert.deepEqual([h.source, h.left, h.monthMinutes], ["count", 647, 180]);
+});
+
+test("other work counts in the month but not in the quota, and missing pay is reported", () => {
+  const h = hours({ shifts: [worked("2026-06-01", 4), worked("2026-06-02", 6, { student: false }), worked("2026-06-03", 2, { rate: null })] });
+  assert.deepEqual([h.left, h.monthMinutes, h.payCents, h.unpaid], [644, 720, 10000, 1]);
+});
+
+test("a balance of zero, or above the quota, stays readable", () => {
+  assert.deepEqual([0, 700].map(remaining => {
+    const h = hours({ officialHours: { date: "2026-06-01", remaining } });
+    return [h.left, h.used];
+  }), [[0, 650], [700, 0]]);
+});
+
+test("hours are only summarised for people who follow them", () => {
+  assert.equal(hours({ tracking: "off" }), null);
+  assert.equal(hours({ studies: "notStudying" }), null);
+});
+
+test("moving an older tracker to shifts never counts its hours twice", () => {
+  for (const old of [{ tracking: "hourly", hoursMonth: 20, hoursYtdPrior: 100 }, { tracking: "separate", studentHours: 20, hoursYtdPrior: 100 }]) {
+    const a = app(JSON.stringify({ version: 2, budget: { studies: "studying", hourlyRate: 10, ...old } }));
+    const before = a.studentHoursUsed(a.state.budget), income = a.monthlyPlan().totalIncome;
+    assert.equal(before, 120);
+    a.state.budget = S.startShifts(a.state.budget, before, 2026);
+    a.state.budget.shifts.push(worked("2026-06-03", 5));
+    assert.equal(S.hoursSummary(a.state.budget, "2026-06-15").used, 125);
+    assert.equal(a.monthlyPlan().totalIncome, income);
+  }
+});
+
+test("the quota warning follows the official balance", () => {
+  const a = app(JSON.stringify({ version: 2, budget: { studies: "studying", tracking: "shifts", survivalBaseline: 1, salary: 900 } }));
+  const kinds = () => a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(), a.spendingHistory()).map(i => i.kind);
+  assert.ok(!kinds().includes("hours"));
+  a.state.budget.officialHours = { date: new Date().toISOString().slice(0, 4) + "-01-01", remaining: 100 };
+  assert.ok(kinds().includes("hours"));
 });
