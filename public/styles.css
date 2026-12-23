@@ -1007,15 +1007,17 @@ tbody tr:hover { background: #f4f6ef; }
 .top-cats { margin-top: 10px; font-size: 13px; }
 .top-cats > div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; }
 .with-subscriptions > #blockRecent { grid-column: span 12; }
-#view-overview .student-view > .card { grid-column: span 12; order: 0 !important; }
+#view-overview .month-first > .card { grid-column: span 12; order: 0 !important; }
 #view-overview #blockStudies { order: -1 !important; }
 @media (min-width:700px) {
-  #view-overview .student-view > :is(#blockMonth,#blockHours,#blockSubscriptions,#blockInvestments) { grid-column: span 6; }
-  #view-overview .student-view.odd-blocks > #blockMonth { grid-column: span 12; }
+  #view-overview .month-first > :is(#blockMonth,#blockHours,#blockNextIncome,#blockSubscriptions,#blockInvestments) { grid-column: span 6; }
+  #view-overview .month-first.odd-blocks > #blockMonth { grid-column: span 12; }
 }
 @media (max-width:960px) { #view-overview .with-subscriptions > #blockSubscriptions { order: 1; } }
 .hours-bar { margin: 10px 0; }
 .hours-note { margin: 8px 0 0; }
+/* Lines up with neighbouring titles that sit beside a button. */
+@media (min-width:700px) { #blockNextIncome .card-header { min-height: 35px; } }
 .hours-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .hours-actions .btn { min-height: 44px; }
 .shift-month { border-top: 1px solid var(--border); }
@@ -1031,7 +1033,7 @@ tbody tr:hover { background: #f4f6ef; }
 .shift-row .btn { min-width: 44px; min-height: 44px; }
 #shiftForm .form-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 #shiftForm .form-grid > .entry-half { grid-column: auto !important; }
-:is(#ovHours,#budgetHours,#ovSubscriptions,#subscriptionList,#blockInvestments) { font-size: 14px; }
+:is(#ovHours,#ovNextIncome,#incomeDayForm,#budgetHours,#ovSubscriptions,#subscriptionList,#blockInvestments) { font-size: 14px; }
 #view-overview .with-subscriptions > #blockSubscriptions { align-self: start; }
 .idea-link:hover { text-decoration: underline; }
 .idea-actions { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 12px; }

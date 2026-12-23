@@ -16,7 +16,8 @@ The dashboard should answer three questions. What can I spend, what changed, and
 - [x] Keep existing categories on historical records. Use neutral income for unknown new credits and distinguish salary from explicitly identified student work.
 - [x] Let users mark sources as variable and preview a lean month with fewer hours. Count unmarked sources in full. Never infer employment stability from study status.
 - [x] Log one entry per shift with its duration, employer and pay. Show the balance copied from Student@work first, and the user's own count next to it. Estimated pay never changes the income plan.
-- [x] Order Overview from the person's situation, students first. Other profiles and shared views keep their order.
+- [x] Order Overview from the person's situation: students and anyone with a planned income see this month first. People with neither, and shared views, keep the earlier order.
+- [x] Show on the personal Overview what happens until the next income: its expected date (a day of the month the user types, or payments repeated over three closed months), the bills before it, everyday accounts after them and the amount a day left for flexible spending.
 - [x] Follow the yearly thresholds of students who are also self-employed. Budget estimates this year's income from received payments minus entered professional costs, projects it with planned income, and Overview warns near or past a threshold. Only 2026 amounts are known and contributions are not computed.
 - [x] Point out possible seasonal lean months from the months the user ticks as complete, at least six of the last 24, and let the user keep a separate share of each variable source in the lean-month test.
 
