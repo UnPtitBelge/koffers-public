@@ -77,7 +77,7 @@ window.KoffersSituation = (function () {
       monthMinutes: sum(inMonth),
       payCents: inMonth.reduce((all, s) => all + Math.round((s.rate || 0) * 100 * s.minutes / 60), 0),
       unpaid: inMonth.filter(s => !s.rate).length,
-      gap: official ? round(counted - left) : null,
+      gap: official && loggedMinutes ? round(counted - left) : null,
       stale: Boolean(official) && daysBetween(official.date, today) > 30 && student.some(s => s.date > official.date)
     };
   }

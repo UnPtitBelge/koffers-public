@@ -339,3 +339,7 @@ test("the guide leaves non-students, older trackers and later answers alone", ()
   const student = a.applyGuideBudget(a.state.budget, { studies: "studying", trackHours: true, sources: {} });
   assert.equal(a.applyGuideBudget(student, { essentials: ["300"] }).tracking, "shifts");
 });
+
+test("no gap is shown before the user has logged any hours to compare", () => {
+  assert.equal(hours({ officialHours: { date: "2026-06-01", remaining: 420 } }).gap, null);
+});

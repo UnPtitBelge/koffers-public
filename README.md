@@ -26,7 +26,7 @@ In this fictional student budget, 60 hours at €15 bring in €900. Another €
 After an €8.50 café visit, **€91.50** remains for flexible spending. The overview keeps that figure separate from the total across accounts. You can also switch between personal spending, your share of shared expenses and the full household view.
 
 <p align="center">
-  <img src="docs/images/phone.png" width="31%" alt="Mobile overview with the remaining monthly allowance">
+  <img src="docs/images/phone.png" width="31%" alt="Mobile overview of a student with the remaining monthly allowance and Student@work hours">
   <img src="docs/images/entry.png" width="31%" alt="Adding an €8.50 café expense to the Everyday account">
   <img src="docs/images/activity.png" width="31%" alt="Reviewing purchases and their categories in Activity">
 </p>
@@ -37,7 +37,7 @@ After an €8.50 café visit, **€91.50** remains for flexible spending. The ov
 
 ![Plans view comparing a fictional savings goal over 3, 6 and 12 months](docs/images/plans.png)
 
-- Combine a salary, hourly work, self-employment and support. Track Student@work hours if you need to.
+- Combine a salary, hourly work, self-employment and support. Log shifts and compare them with your Student@work balance.
 - Get spending limits suggested from past months, then decide whether to apply them.
 - See up to three priorities for the month. An optional Workers AI choice receives signal types only, without amounts or merchants.
 - Follow one savings goal with the amount already saved.

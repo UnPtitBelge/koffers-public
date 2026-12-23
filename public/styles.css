@@ -1015,7 +1015,10 @@ tbody tr:hover { background: #f4f6ef; }
 .shift-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .shift-row small { display: block; color: var(--text-muted); }
 .shift-row .btn { min-width: 44px; min-height: 44px; }
-#shiftForm .entry-half { grid-column: auto; }
+#shiftForm .form-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+#shiftForm .form-grid > .entry-half { grid-column: auto !important; }
+:is(#ovHours,#budgetHours,#ovSubscriptions,#subscriptionList,#blockInvestments) { font-size: 14px; }
+#view-overview .with-subscriptions > #blockSubscriptions { align-self: start; }
 .idea-link:hover { text-decoration: underline; }
 #askIdeas { margin-top: 12px; width: 100%; }
 #ideaPayload { font-size: 12px; line-height: 1.4; max-height: 25vh; overflow: auto; padding: 12px; background: var(--surface-soft); border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
