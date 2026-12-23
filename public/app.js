@@ -1132,8 +1132,9 @@
     const settings = state.budget.setAside;
     if (!settings) return { summary: null };
     const account = followedAccount(settings);
-    const paid = state.transactions.filter(tx => tx.date && tx.amount < 0 && tx.category === "Business expenses" &&
-      isExcluded(tx) && getTxWeight(tx, "personal") > 0)
+    // VAT and tax are sorted in Taxes & Fines. The summary keeps only payments to the ministry.
+    const paid = state.transactions.filter(tx => tx.date && tx.amount < 0 && getTxWeight(tx, "personal") > 0 &&
+      (tx.category === "Taxes & Fines" || tx.category === "Business expenses" && isExcluded(tx)))
       .map(tx => ({ date: tx.date, cents: Math.round(-tx.amount * 100), payee: String(tx.merchant || ""), chosen: Boolean(account) && tx.accountId === account.id }));
     return { account, summary: Situation.setAsideSummary({ received, moved: account && accountTransfers(account), paid, settings, today }) };
   }
