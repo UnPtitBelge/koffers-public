@@ -985,9 +985,7 @@ tbody tr:hover { background: #f4f6ef; }
 .source-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); gap: 6px; }
 .source-grid label { display: flex; align-items: center; gap: 9px; background: var(--surface-soft); border-radius: 12px; min-height: 44px; padding: 8px; font-size: 13px; cursor: pointer; }
 #profileSettings .source-grid input { width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: var(--primary); }
-#limitScenario { border: 1px solid var(--border); border-radius: 14px; padding: 0 14px; }
-#limitScenario[open] { padding-bottom: 14px; }
-#limitScenario summary { padding: 14px 0; cursor: pointer; color: var(--primary); font-weight: 600; }
+#leanMonths { margin-bottom: 14px; }
 #variableNote { margin-top: 0; }
 #completeMonths summary { font-family: inherit; font-size: 14px; }
 #variableControls label { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; }
@@ -995,6 +993,7 @@ tbody tr:hover { background: #f4f6ef; }
 #scenarioTotals.shortfall > div:last-child { color: var(--accent); }
 #scenarioRows:not(:empty) { margin-top: 14px; }
 #reviewScenario { width: 100%; }
+#sharedPlans:not([hidden]) { margin-bottom: 13px; }
 
 .ideas-card .card-header { margin-bottom: 12px; }
 .ideas-card .insight-item { padding: 13px 15px 6px; }

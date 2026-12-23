@@ -37,7 +37,7 @@ A possible monthly charge requires exactly one debit per month for the last thre
 
 ### Lean-month scenario
 
-In **Budget → Edit profile**, tick each variable source. The checkboxes persist with the profile. **Personal → Budget → Spending limits → Test a lean month** has one slider per variable source, from 0% to 100% in five-point increments. The share is saved with the budget and starts at 100%. Only marked sources scale down. Hourly projections assume an unchanged rate. No actual income transactions are added to the plan.
+In **Budget → Edit profile**, tick each variable source. The checkboxes persist with the profile. **Personal → Plans → Test a lean month** (also opened by a button under Budget → Spending limits) has one slider per variable source, from 0% to 100% in five-point increments. The share is saved with the budget and starts at 100%. Only marked sources scale down. Hourly projections assume an unchanged rate. No actual income transactions are added to the plan.
 
 In **Spending history → Complete months**, tick the closed months whose statements are all imported. With at least six, a calendar month is a possible lean month when its average income over those months is at most 70% of their median income. Income is every positive personal payment that is not excluded. Two years of data at most means each month is seen once or twice, so this is a hint, not a forecast.
 
@@ -59,7 +59,7 @@ For example, €1,155 retained income less €800 essentials, €300 reserved an
 - [x] Show a change preview before applying a monthly plan. Economy and custom goals use a separate set-aside share. An exam month is a one-off simulation and cannot be applied. No automatic money movement.
 - [x] Save one goal with its name, target and the amount saved so far. Estimate the remaining months from the monthly set-aside share. The user updates the saved amount.
 - [x] Keep up to 12 goals in priority order, with the monthly set-aside serving them in turn. A goal can follow one personal savings account: its progress then adds the recorded transfers dated after the day it was chosen.
-- [ ] Use Budget for limits, Invest for projections and Plans for comparisons. Preserve the compact mobile dashboard.
+- [x] Use Budget for the plan and limits, Plans for comparisons, goals and the lean-month test, and Invest for projections that start from the planned monthly amount. Overview gains no block.
 
 ## First launch
 

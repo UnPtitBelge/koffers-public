@@ -416,74 +416,37 @@
                 <span class="pill pill-neutral" id="paceLabel">Day Pace</span>
               </div>
               <p class="muted">Monthly limits in euros apply to this view. Zero means no limit.</p>
-              <details id="limitScenario">
-                <summary>Test a lean month</summary>
-                <div id="leanMonths"></div>
-                <div id="householdPrompt" hidden>
-                  <p class="muted">Add a household plan to test a lean month for the shared accounts.</p>
-                  <button class="btn btn-sm" type="button" data-member="new">Add the first contribution</button>
-                </div>
-                <div id="scenarioBody">
-                <p id="variableNote" class="muted sensitive"></p>
-                <div id="variableControls" role="group" aria-labelledby="leanShareTitle">
-                  <p id="leanShareTitle" class="card-label">Variable income retained</p>
-                  <div id="share-salary">
-                    <label for="leanShare-salary">Salary <output id="leanOutput-salary" for="leanShare-salary">100%</output></label>
-                    <input type="range" min="0" max="100" step="5" value="100" id="leanShare-salary" data-share="salary">
-                  </div>
-                  <div id="share-independent">
-                    <label for="leanShare-independent">Self-employment <output id="leanOutput-independent" for="leanShare-independent">100%</output></label>
-                    <input type="range" min="0" max="100" step="5" value="100" id="leanShare-independent" data-share="independent">
-                  </div>
-                  <div id="share-hourlyRate">
-                    <label for="leanShare-hourlyRate">Hourly work <output id="leanOutput-hourlyRate" for="leanShare-hourlyRate">100%</output></label>
-                    <input type="range" min="0" max="100" step="1" value="100" id="leanShare-hourlyRate" data-share="hourlyRate">
-                  </div>
-                  <div id="share-fixedSupport">
-                    <label for="leanShare-fixedSupport">Support or other <output id="leanOutput-fixedSupport" for="leanShare-fixedSupport">100%</output></label>
-                    <input type="range" min="0" max="100" step="5" value="100" id="leanShare-fixedSupport" data-share="fixedSupport">
-                  </div>
-                  <div id="householdShares" hidden></div>
-                </div>
-                <div id="scenarioTotals" class="income-breakdown sensitive"></div>
-                <div class="muted">Essentials use the higher of your plan and actual spending. Your planned reserve and investment amounts stay fixed. Remaining money is shared in proportion to unused caps or historical benchmarks.</div>
-                <div id="scenarioRows" class="sensitive"></div>
-                <p class="muted" id="scenarioNote" role="status"></p>
-                <button class="btn btn-primary" id="reviewScenario" hidden>Review personal limits</button>
-                </div>
-              </details>
+              <button class="btn btn-sm" type="button" id="openLeanTest">Test a lean month</button>
               <p id="limitGuide" class="muted"></p>
               <div id="envelopesContainer"></div>
             </div>
 
           </div>
           <div class="dashboard-column span-5">
-            <!-- Student@work Annual Hours + Smoothing Buffer -->
-            <div class="card" id="reserveCard">
+            <div class="card" id="periodsCard">
               <div class="card-header">
-                <h2 class="card-title">Emergency reserve</h2>
+                <h2 class="card-title">Calendar</h2>
+                <button class="btn btn-sm" type="button" data-period="new">+ Add period</button>
               </div>
-
-              <div class="form-grid" style="margin-bottom:12px;">
-                <label class="field">Current reserve (€)
-                  <input type="number" id="bBufferBalance" step="50" min="0" />
-                </label>
-                <label class="field">Target (months)
-                  <input type="number" id="bTargetRunwayMonths" step="0.5" min="1" max="12" />
-                </label>
-              </div>
-
-              <div class="envelope">
-                <div class="envelope-head">
-                  <span><strong>Reserve progress</strong></span>
-                  <span class="mono sensitive" id="bufferProgressText">€0 / €0</span>
-                </div>
-                <div class="bar-track">
-                  <div class="bar-fill good" id="bufferProgressBar" style="width:0%"></div>
-                </div>
-              </div>
-
+              <div id="periodList"></div>
+              <p class="muted">Used for suggestions and simulations. Your saved plan and limits stay as they are.</p>
             </div>
+
+            <div class="card" id="billsCard">
+              <div class="card-header"><h2 class="card-title">Upcoming bills</h2></div>
+              <div id="billList"></div>
+              <p class="muted">Dates are estimates from past payments. Real payments already count in your spending.</p>
+            </div>
+
+            <div class="card" id="subscriptionsCard">
+              <div class="card-header">
+                <h2 class="card-title">Subscriptions</h2>
+                <button class="btn btn-sm" type="button" data-sub="new">+ Add subscription</button>
+              </div>
+              <div id="subscriptionList"></div>
+              <p class="muted">For information only. Real payments already count in your spending.</p>
+            </div>
+
             <div class="card" id="studentTracker" hidden>
               <div class="card-header"><h2 class="card-title">Student@work hours</h2></div>
               <div id="shiftTracker" hidden>
@@ -532,30 +495,31 @@
               <p class="muted"><a href="https://www.inasti.be/fr/cotisations-sociales-en-tant-quetudiant-independant" target="_blank" rel="noopener">Read the INASTI page</a></p>
             </div>
 
-            <div class="card" id="periodsCard">
+            <div class="card" id="reserveCard">
               <div class="card-header">
-                <h2 class="card-title">Calendar</h2>
-                <button class="btn btn-sm" type="button" data-period="new">+ Add period</button>
+                <h2 class="card-title">Emergency reserve</h2>
               </div>
-              <div id="periodList"></div>
-              <p class="muted">Used for suggestions and simulations. Your saved plan and limits stay as they are.</p>
-            </div>
 
-            <div class="card" id="billsCard">
-              <div class="card-header"><h2 class="card-title">Upcoming bills</h2></div>
-              <div id="billList"></div>
-              <p class="muted">Dates are estimates from past payments. Real payments already count in your spending.</p>
-            </div>
-
-            <div class="card" id="subscriptionsCard">
-              <div class="card-header">
-                <h2 class="card-title">Subscriptions</h2>
-                <button class="btn btn-sm" type="button" data-sub="new">+ Add subscription</button>
+              <div class="form-grid" style="margin-bottom:12px;">
+                <label class="field">Current reserve (€)
+                  <input type="number" id="bBufferBalance" step="50" min="0" />
+                </label>
+                <label class="field">Target (months)
+                  <input type="number" id="bTargetRunwayMonths" step="0.5" min="1" max="12" />
+                </label>
               </div>
-              <div id="subscriptionList"></div>
-              <p class="muted">For information only. Real payments already count in your spending.</p>
-            </div>
 
+              <div class="envelope">
+                <div class="envelope-head">
+                  <span><strong>Reserve progress</strong></span>
+                  <span class="mono sensitive" id="bufferProgressText">€0 / €0</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill good" id="bufferProgressBar" style="width:0%"></div>
+                </div>
+              </div>
+
+            </div>
             <!-- Intelligent Brand, Business & Market Categorizer -->
             <details class="card merchant-settings" id="historyDetails">
               <summary>Spending history</summary>
@@ -606,7 +570,7 @@
       <section class="view" id="view-plans">
         <div class="card" id="sharedPlans" hidden>
           <h2 class="card-title">Plans are personal</h2>
-          <p>Shared accounts don’t have their own income plan.</p>
+          <p>Plan comparisons and goals use your personal plan.</p>
           <button class="btn btn-primary" id="plansPersonal">View personal accounts</button>
         </div>
         <div class="bento-grid" id="plansGrid">
@@ -629,7 +593,7 @@
               <input type="number" id="planHours" inputmode="decimal" value="20" step="any" min="0" required />
             </label>
           </form>
-          <div class="card span-7">
+          <div class="card span-7" id="planResult">
             <h2 class="card-title">Compared with now</h2>
             <p class="insight-item sensitive" id="planStatus" role="status"></p>
             <div id="planComparison">
@@ -637,6 +601,7 @@
                 <thead><tr><th scope="col"><span class="sr-only">Balance</span></th><th scope="col">3 months</th><th scope="col">6 months</th><th scope="col">12 months</th></tr></thead>
                 <tbody id="planRows"></tbody>
               </table>
+              <button class="idea-link" type="button" id="growthLink" hidden>See growth in Invest ›</button>
               <details class="budget-settings">
                 <summary>Assumptions</summary>
                 <ul class="muted" id="planAssumptions"></ul>
@@ -644,6 +609,42 @@
             </div>
             <p class="muted">This is a simulation. Your budget changes only if you review and apply the plan.</p>
             <button class="btn btn-primary" id="reviewPlan" type="button" hidden>Review plan</button>
+          </div>
+          <div class="card span-12" id="limitScenario">
+            <h2 class="card-title" tabindex="-1">Test a lean month</h2>
+            <div id="leanMonths"></div>
+            <div id="householdPrompt" hidden>
+              <p class="muted">Add a household plan to test a lean month for the shared accounts.</p>
+              <button class="btn btn-sm" type="button" data-member="new">Add the first contribution</button>
+            </div>
+            <div id="scenarioBody">
+            <p id="variableNote" class="muted sensitive"></p>
+            <div id="variableControls" role="group" aria-labelledby="leanShareTitle">
+              <p id="leanShareTitle" class="card-label">Variable income retained</p>
+              <div id="share-salary">
+                <label for="leanShare-salary">Salary <output id="leanOutput-salary" for="leanShare-salary">100%</output></label>
+                <input type="range" min="0" max="100" step="5" value="100" id="leanShare-salary" data-share="salary">
+              </div>
+              <div id="share-independent">
+                <label for="leanShare-independent">Self-employment <output id="leanOutput-independent" for="leanShare-independent">100%</output></label>
+                <input type="range" min="0" max="100" step="5" value="100" id="leanShare-independent" data-share="independent">
+              </div>
+              <div id="share-hourlyRate">
+                <label for="leanShare-hourlyRate">Hourly work <output id="leanOutput-hourlyRate" for="leanShare-hourlyRate">100%</output></label>
+                <input type="range" min="0" max="100" step="1" value="100" id="leanShare-hourlyRate" data-share="hourlyRate">
+              </div>
+              <div id="share-fixedSupport">
+                <label for="leanShare-fixedSupport">Support or other <output id="leanOutput-fixedSupport" for="leanShare-fixedSupport">100%</output></label>
+                <input type="range" min="0" max="100" step="5" value="100" id="leanShare-fixedSupport" data-share="fixedSupport">
+              </div>
+              <div id="householdShares" hidden></div>
+            </div>
+            <div id="scenarioTotals" class="income-breakdown sensitive"></div>
+            <div class="muted" id="scenarioExplain">Essentials use the higher of your plan and actual spending. Your planned reserve and investment amounts stay fixed. Remaining money is shared in proportion to unused caps or historical benchmarks.</div>
+            <div id="scenarioRows" class="sensitive"></div>
+            <p class="muted" id="scenarioNote" role="status"></p>
+            <button class="btn btn-primary" id="reviewScenario" hidden>Review personal limits</button>
+            </div>
           </div>
           <div class="card span-12" id="goalCard">
             <h2 class="card-title">Your goals</h2>
@@ -695,14 +696,14 @@
             </div>
           </div>
 
-          <div class="card span-12">
+          <div class="card span-12" id="projectionCard">
             <div class="card-header">
-              <h2 class="card-title">Growth projection</h2>
+              <h2 class="card-title" tabindex="-1">Growth projection</h2>
               <span class="muted">Compound growth simulator (informational, not financial advice)</span>
             </div>
             <div class="form-grid-3" style="margin-bottom:14px;">
               <label class="field">Avg Monthly Contribution (€)
-                <input type="number" id="simMonthly" value="150" step="25" min="0" />
+                <input type="number" class="sensitive" id="simMonthly" value="150" step="any" min="0" />
               </label>
               <label class="field">Expected Annual Return (%)
                 <input type="number" id="simRate" value="7" step="0.5" min="0" max="20" />
@@ -711,6 +712,7 @@
                 <input type="number" id="simYears" value="15" step="1" min="1" max="40" />
               </label>
             </div>
+            <p class="muted" id="simPlanNote" hidden><span class="sensitive" id="simPlanText"></span> <button class="idea-link" type="button" id="simReset">Use the planned amount</button></p>
             <div class="projection-result sensitive" id="projectionResult"></div>
             <div class="chart-wrap" id="projectionPlot">
               <canvas id="projChart" aria-label="Portfolio projection and deposits"></canvas>
@@ -840,7 +842,7 @@
     </section>
     <section data-guide-step="amounts" hidden>
       <h2 class="card-title" tabindex="-1">How much in a normal month?</h2>
-      <p class="guide-why">Enter what reaches your account, after tax. If it varies, choose a cautious month. The Budget page can also test a month with less income.</p>
+      <p class="guide-why">Enter what reaches your account, after tax. If it varies, choose a cautious month. The Plans page can also test a month with less income.</p>
       <div class="form-grid">
         <label class="field">Net salary (€)<input type="number" id="gSalary" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
         <label class="field">Hourly pay (€/h)<input type="number" id="gRate" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
