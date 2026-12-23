@@ -10,7 +10,7 @@ const files = [
   "docs/images/plans.png", "docs/images/guide.png", "docs/roadmap.md",
   ".dev.vars.example", ".gitignore", ".node-version", "LICENSE", "README.md", "SECURITY.md",
   "package.json", "package-lock.json", "wrangler.jsonc", "samples/belgian-bank-sample.csv",
-  "public/app.js", "public/situation.js", "public/fr.js", "public/favicon.svg", "public/index.html", "public/styles.css", "public/valley.svg",
+  "public/app.js", "public/situation.js", "public/fr.js", "public/nl.js", "public/favicon.svg", "public/index.html", "public/styles.css", "public/valley.svg",
   "public/vendor/chart.umd.min.js", "public/fonts/OFL.txt",
   "public/fonts/jetbrains-mono-latin-wght-normal.woff2", "public/fonts/jetbrains-mono-latin-ext-wght-normal.woff2",
   "public/fonts/plus-jakarta-sans-latin-wght-normal.woff2", "public/fonts/plus-jakarta-sans-latin-ext-wght-normal.woff2",

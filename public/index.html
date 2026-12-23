@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/styles.css?v=student-1" />
   <script src="/vendor/chart.umd.min.js" defer></script>
   <script src="/fr.js?v=student-1" defer></script>
+  <script src="/nl.js?v=student-1" defer></script>
   <script src="/situation.js?v=student-1" defer></script>
   <script src="/app.js?v=student-1" defer></script>
 </head>
@@ -272,9 +273,9 @@
           </div>
           <div class="dashboard-column span-5">
             <div class="card">
-              <h2 class="card-title">Language / Langue</h2>
-              <label class="field language-field"><span class="sr-only">Language / Langue</span>
-                <select data-language><option value="en">English</option><option value="fr">Français</option></select></label>
+              <h2 class="card-title">Language / Langue / Taal</h2>
+              <label class="field language-field"><span class="sr-only">Language / Langue / Taal</span>
+                <select data-language><option value="en">English</option><option value="fr">Français</option><option value="nl">Nederlands</option></select></label>
               <hr class="divider" />
               <h2 class="card-title">Setup guide</h2>
               <p class="muted">Review your income, add an account and see what each page does.</p>
@@ -492,7 +493,7 @@
               </div>
               <p class="muted">This applies only if your social insurance fund granted you the student self-employed status.</p>
               <p class="muted">Amounts received may include VAT, which is not income. Your planned self-employment income counts for the coming months.</p>
-              <p class="muted"><a href="https://www.inasti.be/fr/cotisations-sociales-en-tant-quetudiant-independant" target="_blank" rel="noopener">Read the INASTI page</a></p>
+              <p class="muted"><a href="https://www.inasti.be/fr/cotisations-sociales-en-tant-quetudiant-independant" data-href-nl="https://www.rsvz.be/nl/sociale-bijdragen-als-student-zelfstandige" target="_blank" rel="noopener">Read the INASTI page</a></p>
             </div>
 
             <div class="card" id="reserveCard">
@@ -809,8 +810,8 @@
     <div class="guide-head"><div class="card-label" id="guideCount"></div><progress id="guideProgress" aria-hidden="true"></progress></div>
     <div class="guide-body">
     <section data-guide-step="welcome">
-      <label class="field language-field">Language / Langue
-        <select data-language><option value="en">English</option><option value="fr">Français</option></select></label>
+      <label class="field language-field">Language / Langue / Taal
+        <select data-language><option value="en">English</option><option value="fr">Français</option><option value="nl">Nederlands</option></select></label>
       <h2 class="card-title" id="guideTitle" tabindex="-1">Know what you can still spend</h2>
       <p>Answer a few short questions and Koffers is ready to use. It takes about five minutes.</p>
       <ul class="guide-list">
