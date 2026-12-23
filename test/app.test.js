@@ -28,7 +28,7 @@ function app(fetch = async () => ({ ok: false }), saved = null) {
       get dirty() { return syncDirty; },
       get conflict() { return conflict; },
       budgetIdeas, ideaSignals, spendingHistory, limitsFor, setLimit, portfolioReturn, calcPortfolioTotal, ledgerRows, prepareCsv, commitCsv, mergeEnableBankingPayload, getCurrentMonthStats, belgianDate,
-      flexibleScenario, planOutlook, planChange, goalProgress, firstSteps, guideNeeded, applyGuideBudget, addAccount, studentHoursUsed, autoCategorize, detectOwnAccountTransfers, monthlyPlan, runSmartCategorizeBatch,
+      flexibleScenario, planOutlook, planChange, goalProgress, firstSteps, guideNeeded, setupUnfinished, guideSteps, applyGuideBudget, addAccount, studentHoursUsed, autoCategorize, detectOwnAccountTransfers, monthlyPlan, runSmartCategorizeBatch,
       logSnapshot, scopedHistory, saveState, reconcileVault, syncVaultToCloud, resetVault
     };
   })();`), context);
@@ -173,7 +173,7 @@ test("K06 real ledger click changes both the rendered row and the dashboard", ()
     elements[id] = {
       style: {}, value: "", options: [], handlers: {}, setAttribute() {},
       dataset: {}, classList: { toggle() {} }, add(option) { this.options.push(option); },
-      addEventListener(event, fn) { this.handlers[event] = fn; }
+      addEventListener(event, fn) { this.handlers[event] = fn; }, querySelectorAll: () => []
     };
   }
   let start;
@@ -689,6 +689,68 @@ test("Guide answers fill the budget, clear unticked income and keep other settin
   assert.equal(worker.hoursMonth, 0);
 });
 
+test("The guide adds up essentials and only asks what applies", () => {
+  const a = planningApp(), sources = { salary: true };
+  const b = a.applyGuideBudget(a.state.budget, { studies: "studying", sources, salary: 1500, essentials: ["500.10", "200.20", "", "-5", "x"] });
+  assert.equal(b.survivalBaseline, 700.3);
+  const all = a.guideSteps({ sources }, b);
+  assert.deepEqual([...all], ["welcome", "income", "amounts", "essentials", "accounts", "split", "goal", "limits", "start"]);
+  assert.equal(a.guideSteps({ sources: {} }, b).includes("amounts"), false);
+  assert.equal(a.guideSteps({ sources }, { ...b, survivalBaseline: 5000 }).includes("split"), false, "nothing is left to split");
+});
+
+test("The guide's split and goal always add up and never exceed what is left", () => {
+  const a = planningApp();
+  const base = a.applyGuideBudget(a.state.budget, { studies: "studying", sources: { salary: true }, salary: 1000, essentials: [700] });
+  for (const split of ["balanced", "reserve", "free"]) {
+    const b = a.applyGuideBudget(base, { split, goal: { name: " Trip ", target: 600, saved: 100, monthly: 50 } });
+    const plan = a.monthlyPlan(b);
+    assert.equal(Math.round((plan.toBuffer + plan.toInvest + plan.toAside + plan.toFun) * 100), 30000, split);
+    assert.equal(plan.toAside, 50, split);
+    assert.equal(b.goal.name, "Trip");
+    assert.equal(b.salary, 1000, "answers that were not asked stay as they are");
+    assert.equal(a.goalProgress(b.goal, plan.toAside * 100).months, 10);
+  }
+  const greedy = a.monthlyPlan(a.applyGuideBudget(base, { split: "balanced", goal: { name: "", target: 600, saved: 0, monthly: 9999 } }));
+  assert.equal(greedy.toFun, 0);
+  assert.equal(greedy.toBuffer, 135);
+  const kept = a.applyGuideBudget({ ...base, sweepBufferPct: 10, sweepInvestPct: 5 }, { split: "" });
+  assert.equal(kept.sweepBufferPct, 10);
+});
+
+test("A guide left halfway resumes at the same step, until it is finished", () => {
+  const a = app();
+  a.state.guide = "started";
+  a.state.guideStep = "accounts";
+  a.state.budget.salary = 1000;
+  a.saveState();
+  const later = app(undefined, a.saved());
+  assert.equal(later.guideNeeded(), false, "wait for the server");
+  later.cloud("r1");
+  assert.equal(later.guideNeeded(), true);
+  assert.equal(later.state.guideStep, "accounts");
+  later.state.guideStep = "";
+  assert.equal(later.guideNeeded(), false);
+  assert.equal(app(undefined, JSON.stringify({ version: 2, guideStep: "<b>" })).state.guideStep, "");
+});
+
+test("A postponed guide stays closed, keeps its step and remains one tap away", () => {
+  const a = app();
+  a.state.guide = "later";
+  a.state.guideStep = "accounts";
+  a.state.budget.salary = 1000;
+  a.saveState();
+  const later = app(undefined, a.saved());
+  later.cloud("r1");
+  assert.equal(later.guideNeeded(), false, "never reopen what was closed on purpose");
+  assert.equal(later.state.guideStep, "accounts");
+  assert.equal(later.setupUnfinished(), true);
+  later.state.guideStep = "";
+  assert.equal(later.setupUnfinished(), true, "essentials are still missing");
+  later.state.budget.survivalBaseline = 500;
+  assert.equal(later.setupUnfinished(), false);
+});
+
 test("An account added from the guide is personal and selected for import", () => {
   const a = app();
   const account = a.addAccount({ bank: "KBC", name: "Everyday", type: "Checking", balance: 12.5 });
@@ -696,6 +758,7 @@ test("An account added from the guide is personal and selected for import", () =
   assert.equal(account.ownership, "personal");
   assert.equal(account.sharePct, 100);
   assert.ok(account.id);
+  assert.notEqual(a.addAccount({ bank: "KBC", name: "Savings", type: "Savings", balance: 1 }).id, account.id);
 });
 
 test("Online merchant lookup is off by default, including for existing vaults", async () => {
