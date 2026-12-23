@@ -614,9 +614,10 @@ window.KoffersSituation = (function () {
     // The money really there comes first: nothing a day when it does not cover the bills.
     let perDayCents = flexibleCents === null || afterCents < 0 ? null : Math.max(0, Math.floor(flexibleCents / daysLeft)), limited = false;
     // Money still to set aside is not money to spend, though no shortage yet.
-    const spendable = afterCents === null ? null : Math.max(0, afterCents - asideCents);
-    if (perDayCents !== null && spendable !== null && days >= 1 && Math.floor(spendable / days) < perDayCents) {
-      perDayCents = Math.floor(spendable / days);
+    // An income due today or late is not there yet: what is left must last at least today.
+    const capCents = afterCents === null ? null : Math.floor(Math.max(0, afterCents - asideCents) / Math.max(1, days));
+    if (perDayCents !== null && capCents !== null && capCents < perDayCents) {
+      perDayCents = capCents;
       limited = true;
     }
     return { days, bills, billCents, monthEnd, afterCents, perDayCents, limited };
