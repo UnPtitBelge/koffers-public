@@ -26,7 +26,7 @@ function app(saved = null, fetch = async () => ({ ok: false })) {
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, shiftListHtml, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
+      hasMeaningfulState, personalPayments, subscriptionState, shiftListHtml, studentHoursUsed, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats
     };
   })();`), context);
   return Object.assign(context.api, { saved: () => saved });
@@ -191,4 +191,87 @@ test("the shift list shows an employer's name as text and survives being emptied
   assert.ok(html.includes("&lt;img"));
   assert.ok(a.shiftListHtml([]).length > 0);
   assert.equal(hours({ shifts: [] }).left, 650);
+});
+
+const sub = (more = {}) => ({ id: "a", name: "Music", cents: 1099, period: "month", nextDate: "", merchant: "Music BV", accountId: "", cancelledOn: "", ...more });
+const paid = (date, cents = 1099, merchant = "Music BV") => ({ date, cents, merchant });
+const subs = (subscriptions, payments = [], candidates = [], today = "2026-06-15", dismissedCharges = []) =>
+  S.subscriptionSummary({ subscriptions, dismissedCharges }, payments, candidates, today);
+
+test("totals add monthly amounts and a twelfth of yearly ones, without cancelled subscriptions", () => {
+  const s = subs([sub(), sub({ id: "b", name: "Cloud", cents: 2400, period: "year" }), sub({ id: "c", name: "Gym", cents: 3000, cancelledOn: "2026-01-01" })]);
+  assert.deepEqual([s.monthlyCents, s.yearlyCents], [1299, 15588]);
+});
+
+test("the next date follows the last payment and stays inside short months", () => {
+  const next = (payments, today, more) => subs([sub(more)], payments, [], today).next?.date;
+  assert.equal(next([paid("2026-05-28")], "2026-06-15"), "2026-06-28");
+  assert.equal(next([paid("2026-01-31")], "2026-02-10"), "2026-02-28");
+  assert.equal(next([paid("2026-01-31"), paid("2026-02-28")], "2026-03-10"), "2026-03-31");
+  assert.equal(next([paid("2024-02-29", 1099)], "2025-01-10", { period: "year" }), "2025-02-28");
+  assert.equal(next([paid("2026-04-10")], "2026-06-15"), "2026-07-10");
+  assert.equal(next([], "2026-06-15"), undefined);
+  assert.equal(next([], "2026-06-15", { nextDate: "2026-07-03" }), "2026-07-03");
+  assert.equal(next([], "2026-08-15", { nextDate: "2026-07-31" }), "2026-08-31");
+});
+
+test("a price change of up to 20% is offered and never applied silently", () => {
+  const list = [sub()];
+  assert.deepEqual(plain(subs(list, [paid("2026-05-28"), paid("2026-06-12", 1199)]).changed), [{ id: "a", cents: 1199 }]);
+  assert.equal(list[0].cents, 1099);
+  assert.deepEqual(plain(subs(list, [paid("2026-06-12", 1400)]).changed), []);
+});
+
+test("a charge after cancellation is flagged, an earlier one is not", () => {
+  const list = [sub({ cancelledOn: "2026-06-01" })];
+  assert.deepEqual(plain(subs(list, [paid("2026-06-10")]).chargedAfterCancel), [{ id: "a", name: "Music", date: "2026-06-10", cents: 1099 }]);
+  assert.equal(subs(list, [paid("2026-05-28")]).chargedAfterCancel.length, 0);
+});
+
+test("a double or late payment never changes the total", () => {
+  const s = subs([sub()], [paid("2026-06-02"), paid("2026-06-02"), paid("2026-04-02")]);
+  assert.equal(s.monthlyCents, 1099);
+  assert.equal(s.next.date, "2026-07-02");
+});
+
+test("dismissed or confirmed charges are not offered again, but a new amount is", () => {
+  const found = [{ merchant: "Music BV", cents: 1099 }, { merchant: "Rent", cents: 40000 }, { merchant: "Video", cents: 899 }];
+  const names = (dismissed, candidates = found) => subs([sub()], [], candidates, "2026-06-15", dismissed).toConfirm.map(c => c.merchant).join();
+  assert.equal(names([]), "Rent,Video");
+  assert.equal(names([S.chargeKey("rent", 40000)]), "Video");
+  assert.equal(names([S.chargeKey("Rent", 40000)], [{ merchant: "Rent", cents: 41000 }]), "Rent");
+});
+
+test("a subscription form accepts a comma and refuses an empty name or amount", () => {
+  const form = { name: " Music ", amount: "10,99", period: "month", nextDate: "" };
+  assert.deepEqual(plain(S.readSubscription(form)), { subscription: { name: "Music", cents: 1099, period: "month", nextDate: "" } });
+  assert.equal(S.readSubscription({ ...form, name: " " }).error, "name");
+  assert.equal(S.readSubscription({ ...form, amount: "0" }).error, "amount");
+  assert.equal(S.readSubscription({ ...form, amount: "x" }).error, "amount");
+});
+
+test("real monthly charges become candidates and confirming them leaves the budget unchanged", () => {
+  const a = app(JSON.stringify({ version: 2, budget: { salary: 900, survivalBaseline: 400 } }));
+  const today = new Date();
+  for (let back = 0; back < 4; back++) {
+    const date = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - back, 1)).toISOString().slice(0, 10);
+    a.state.transactions.push({ id: "t" + back, date, account: "A", accountId: "x", amount: -10.99, merchant: "Music BV", category: "Subscriptions", ownership: "personal" });
+  }
+  const before = plain([a.monthlyPlan(), a.getCurrentMonthStats()]);
+  const [found] = a.subscriptionState().toConfirm;
+  assert.deepEqual([found.merchant, found.cents], ["Music BV", 1099]);
+  a.state.budget.subscriptions.push(sub());
+  assert.equal(a.subscriptionState().toConfirm.length, 0);
+  assert.equal(a.subscriptionState().monthlyCents, 1099);
+  assert.deepEqual(plain([a.monthlyPlan(), a.getCurrentMonthStats()]), before);
+});
+
+test("a charge after cancellation becomes a priority", () => {
+  const a = app(JSON.stringify({ version: 2, budget: { salary: 900, survivalBaseline: 400 } }));
+  const day = offset => new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10);
+  a.state.transactions.push({ id: "t", date: day(2), account: "A", amount: -10.99, merchant: "Music BV", category: "Subscriptions", ownership: "personal" });
+  a.state.budget.subscriptions.push(sub({ cancelledOn: day(10) }));
+  const idea = a.budgetIdeas(a.monthlyPlan(), a.getCurrentMonthStats(), a.spendingHistory()).find(i => i.kind === "recurring");
+  assert.equal(idea?.priority, 4);
+  assert.match(idea.title, /cancel/i);
 });

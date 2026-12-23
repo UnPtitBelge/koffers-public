@@ -1011,6 +1011,51 @@
       </div>`).join("")}</details>`).join("");
   }
 
+  // Only the user's own outgoing payments. Transfers between accounts are not subscriptions.
+  function personalPayments() {
+    return state.transactions.filter(tx => tx.date && tx.amount < 0 && !isExcluded(tx) && getTxWeight(tx, "personal") > 0)
+      .map(tx => ({ date: tx.date, cents: Math.round(Math.abs(Number(tx.amount)) * 100), merchant: tx.merchant || "" }));
+  }
+
+  function subscriptionState(history = spendingHistory(belgianDate(), "personal")) {
+    return Situation.subscriptionSummary(state.budget, personalPayments(), history.recurring, belgianDate());
+  }
+
+  const perPeriod = (cents, period) => period === "year" ? L`${fmtEUR(cents / 100)} a year` : L`${fmtEUR(cents / 100)} a month`;
+
+  // Shared by Overview and Budget.
+  function subscriptionTotalsHtml(s) {
+    if (!s.active.length) return "";
+    return `<div class="kpi-value sensitive">${perPeriod(s.monthlyCents, "month")}</div>
+      <div class="muted sensitive">${perPeriod(s.yearlyCents, "year")}</div>
+      ${s.next ? `<div class="sensitive">${L`Next: ${escapeHtml(s.next.name)}, around ${fmtDay(s.next.date)}`}</div>` : ""}`;
+  }
+
+  function subscriptionListHtml(s) {
+    const button = (attribute, id, label) => `<button class="btn btn-sm" type="button" ${attribute}="${escapeHtml(id)}">${label}</button>`;
+    const late = s.chargedAfterCancel.map(c => `<p class="insight-item warn sensitive">${L`${escapeHtml(c.name)} charged ${fmtEUR(c.cents / 100)} on ${fmtDay(c.date)}, after you cancelled it.`}</p>`).join("");
+    const found = s.toConfirm.length ? `<h3 class="card-label">${L("To confirm")}</h3>` + s.toConfirm.map(c => `<div class="sub-row">
+        <span class="sensitive"><strong>${escapeHtml(c.merchant)}</strong><small>${perPeriod(c.cents, "month")}</small></span>
+        <div>${button("data-confirm-sub", Situation.chargeKey(c.merchant, c.cents), L("Confirm"))}
+        ${button("data-dismiss-sub", Situation.chargeKey(c.merchant, c.cents), L("Not a subscription"))}</div>
+      </div>`).join("") : "";
+    const active = s.active.map(({ sub, nextDate, newCents }) => `<div class="sub-row">
+        <span class="sensitive"><strong>${escapeHtml(sub.name)}</strong>
+          <small>${perPeriod(sub.cents, sub.period)}${nextDate ? " · " + L`around ${fmtDay(nextDate)}` : ""}</small></span>
+        <div>${newCents ? button("data-reprice-sub", sub.id, L`Update to ${fmtEUR(newCents / 100)}`) : ""}
+        ${button("data-sub", sub.id, L("Edit"))}
+        ${button("data-cancel-sub", sub.id, L("I cancelled it"))}</div>
+      </div>`).join("");
+    const ended = state.budget.subscriptions.filter(sub => sub.cancelledOn);
+    const cancelled = ended.length ? `<details class="shift-month"><summary>${L`Cancelled (${ended.length})`}</summary>${ended.map(sub => `<div class="sub-row">
+        <span class="sensitive"><strong>${escapeHtml(sub.name)}</strong><small>${fmtDay(sub.cancelledOn)}</small></span>
+        <div>${button("data-restore-sub", sub.id, L("Restore"))}
+        <button class="btn btn-sm btn-danger" type="button" data-del-sub="${escapeHtml(sub.id)}" aria-label="${L("Remove subscription")}">×</button></div>
+      </div>`).join("")}</details>` : "";
+    return subscriptionTotalsHtml(s) + late + found + active + cancelled ||
+      `<p class="muted">${L("Add a subscription, or import statements covering three full months to find them.")}</p>`;
+  }
+
   function incomeSources(b) {
     const cents = n => Math.round(Math.max(0, Number(n) || 0) * 100);
     return [
@@ -1221,6 +1266,80 @@
     });
   }
 
+  // ---------- SUBSCRIPTIONS ----------
+  function bindSubscriptions() {
+    const el = id => document.getElementById(id);
+    let editing = null;
+    const find = id => state.budget.subscriptions.find(s => s.id === id);
+    const changed = message => { saveState(); renderAll(); showToast(message); };
+
+    function openSubscription(id) {
+      const sub = find(id);
+      editing = sub?.id || null;
+      el("subModalTitle").textContent = sub ? L("Edit subscription") : L("Add subscription");
+      el("uName").value = sub?.name || "";
+      el("uAmount").value = sub ? (sub.cents / 100).toFixed(2).replace(".", LANG === "fr" ? "," : ".") : "";
+      el("uPeriod").value = sub?.period || "month";
+      el("uNext").value = sub?.nextDate || "";
+      el("subNotice").hidden = true;
+      el("subModal").showModal();
+      el("uName").focus();
+    }
+
+    el("subForm").addEventListener("submit", event => {
+      event.preventDefault();
+      const { subscription, error } = Situation.readSubscription({
+        name: el("uName").value, amount: el("uAmount").value, period: el("uPeriod").value, nextDate: el("uNext").value
+      });
+      if (error) {
+        el("subNotice").textContent = error === "name" ? L("Enter a name.") : L("Enter an amount above zero.");
+        el("subNotice").hidden = false;
+        return el(error === "name" ? "uName" : "uAmount").focus();
+      }
+      const existing = find(editing);
+      if (existing) Object.assign(existing, subscription);
+      else state.budget.subscriptions.push(Situation.cleanSubscription({ id: crypto.randomUUID(), ...subscription }));
+      el("subModal").close();
+      changed(L("Subscription saved."));
+    });
+
+    document.addEventListener("click", event => {
+      const button = event.target.closest?.("[data-sub],[data-confirm-sub],[data-dismiss-sub],[data-reprice-sub],[data-cancel-sub],[data-restore-sub],[data-del-sub]");
+      if (!button) return;
+      const { sub, confirmSub, dismissSub, repriceSub, cancelSub, restoreSub, delSub } = button.dataset;
+      if (sub) return openSubscription(sub);
+      if (confirmSub) {
+        const found = subscriptionState().toConfirm.find(c => Situation.chargeKey(c.merchant, c.cents) === confirmSub);
+        if (!found) return;
+        state.budget.subscriptions.push(Situation.cleanSubscription({
+          id: crypto.randomUUID(), name: found.merchant, merchant: found.merchant, cents: found.cents, period: "month"
+        }));
+        return changed(L("Subscription saved."));
+      }
+      if (dismissSub) {
+        state.budget.dismissedCharges.push(dismissSub);
+        return changed(L("This charge will not be suggested again."));
+      }
+      if (repriceSub) {
+        const update = subscriptionState().changed.find(c => c.id === repriceSub);
+        if (update) find(repriceSub).cents = update.cents;
+        return changed(L("Subscription saved."));
+      }
+      if (cancelSub) {
+        find(cancelSub).cancelledOn = belgianDate();
+        return changed(L("Marked as cancelled. Koffers will tell you if it is charged again."));
+      }
+      if (restoreSub) {
+        find(restoreSub).cancelledOn = "";
+        return changed(L("Subscription saved."));
+      }
+      if (delSub && window.confirm(L("Remove this subscription?"))) {
+        state.budget.subscriptions = state.budget.subscriptions.filter(s => s.id !== delSub);
+        changed(L("Subscription removed."));
+      }
+    });
+  }
+
   // ---------- FIRST-LAUNCH GUIDE ----------
   // A new browser looks empty until the cloud copy is read. Never open the guide before that.
   function guideNeeded() {
@@ -1371,7 +1490,18 @@
           L("Compare repeat purchases with occasional ones before changing your budget."), category);
       }
     }
-    const pending = history.recurring.filter(r => !r.paid);
+    const subscriptions = scope === "personal" ? subscriptionState() : null;
+    if (subscriptions?.chargedAfterCancel.length) {
+      const late = subscriptions.chargedAfterCancel[0];
+      add("recurring", 4, late.cents / 100, L("Still charged after cancellation"),
+        L`${late.name}: ${fmtEUR(late.cents / 100)} on ${fmtDay(late.date)}.`,
+        L("View subscriptions"), "subscriptionsCard",
+        L("Check that the payment belongs to the cancelled subscription and not to a final bill."),
+        L("Contact the company with your cancellation confirmation."));
+    }
+    const dismissed = new Set(state.budget.dismissedCharges);
+    const pending = history.recurring.filter(r => !r.paid && !dismissed.has(Situation.chargeKey(r.merchant, r.cents)) &&
+      !state.budget.subscriptions.some(s => s.cancelledOn && s.merchant.toLowerCase() === r.merchant.toLowerCase()));
     if (pending.length) {
       const amount = pending.reduce((sum, r) => sum + r.cents, 0) / 100;
       add("recurring", 2, amount, L("Check recurring payments"),
@@ -2095,6 +2225,8 @@
     setVal("bTargetRunwayMonths", b.targetRunwayMonths);
     setVal("bHoursYtdPrior", b.hoursYtdPrior);
     setVal("bHoursQuota", b.hoursQuota);
+    document.getElementById("subscriptionsCard").hidden = activeScope !== "personal";
+    document.getElementById("subscriptionList").innerHTML = subscriptionListHtml(subscriptionState());
     const summary = Situation.hoursSummary(b, belgianDate());
     for (const id of ["shiftTracker", "openingField", "shiftList"]) document.getElementById(id).hidden = !summary;
     for (const id of ["priorField", "oldHoursBar", "hoursQuotaNote"]) document.getElementById(id).hidden = Boolean(summary);
@@ -3534,6 +3666,7 @@
       });
     }
     bindShifts();
+    bindSubscriptions();
     const budgetFieldMap = {
       bSalary: "salary",
       bIndependent: "independent",

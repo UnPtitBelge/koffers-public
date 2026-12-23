@@ -106,5 +106,71 @@ window.KoffersSituation = (function () {
   const sameShift = (shifts, shift) => shifts.some(s => s.id !== shift.id && s.date === shift.date &&
     s.minutes === shift.minutes && s.employer.toLowerCase() === shift.employer.toLowerCase());
 
-  return { decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  // ---------- Subscriptions ----------
+  const PRICE_TOLERANCE = 0.2, CANCELLED_WATCH_DAYS = 60;
+  const same = value => text(value).toLowerCase();
+  const chargeKey = (merchant, cents) => `${same(merchant)}|${cents}`;
+  const nearAmount = (cents, reference) => Math.abs(cents - reference) <= reference * PRICE_TOLERANCE;
+
+  // Confirmed charges know their merchant. A manual entry matches its name inside the bank label.
+  function isPaymentOf(sub, payment) {
+    if (!nearAmount(payment.cents, sub.cents)) return false;
+    const label = same(payment.merchant);
+    return sub.merchant ? label === same(sub.merchant) : ` ${label} `.includes(` ${same(sub.name)} `);
+  }
+
+  function addMonths(date, months, day) {
+    const [year, month] = date.split("-").map(Number);
+    const last = new Date(Date.UTC(year, month - 1 + months + 1, 0));
+    last.setUTCDate(Math.min(day, last.getUTCDate()));
+    return last.toISOString().slice(0, 10);
+  }
+
+  // Dates are estimates: banks move payments around weekends and holidays.
+  function nextDate(sub, payments, today) {
+    if (sub.nextDate >= today) return sub.nextDate;
+    const dates = payments.map(p => p.date).sort();
+    const from = dates.at(-1) || sub.nextDate;
+    if (!from) return "";
+    // The end of a short month hides the usual day, so look at earlier payments too.
+    const endOfMonth = addMonths(from, 0, 31) === from;
+    const day = Math.max(...(endOfMonth && dates.length ? dates.slice(-3) : [from]).map(d => Number(d.slice(8))));
+    const step = sub.period === "year" ? 12 : 1;
+    let date = from;
+    for (let n = step; date < today || date === from; n += step) date = addMonths(from, n, day);
+    return date;
+  }
+
+  // payments: the user's own outgoing payments, as { date, cents, merchant }.
+  function subscriptionSummary(budget, payments, candidates, today) {
+    const all = list(budget.subscriptions), dismissed = new Set(list(budget.dismissedCharges));
+    const paid = sub => payments.filter(p => p.date <= today && isPaymentOf(sub, p));
+    const active = all.filter(s => !s.cancelledOn).map(sub => {
+      const own = paid(sub), latest = [...own].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+      return { sub, nextDate: nextDate(sub, own, today), newCents: latest && latest.cents !== sub.cents ? latest.cents : null };
+    });
+    const yearlyCents = active.reduce((sum, { sub }) => sum + sub.cents * (sub.period === "year" ? 1 : 12), 0);
+    const upcoming = active.filter(a => a.nextDate).sort((a, b) => a.nextDate.localeCompare(b.nextDate))[0];
+    return {
+      monthlyCents: Math.round(yearlyCents / 12), yearlyCents, active,
+      next: upcoming ? { name: upcoming.sub.name, date: upcoming.nextDate } : null,
+      toConfirm: candidates.filter(c => !dismissed.has(chargeKey(c.merchant, c.cents)) &&
+        !all.some(sub => isPaymentOf(sub, c))),
+      changed: active.filter(a => a.newCents).map(a => ({ id: a.sub.id, cents: a.newCents })),
+      chargedAfterCancel: all.filter(s => s.cancelledOn).flatMap(sub => {
+        const late = paid(sub).filter(p => p.date > sub.cancelledOn && daysBetween(p.date, today) <= CANCELLED_WATCH_DAYS)
+          .sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+        return late ? [{ id: sub.id, name: sub.name, date: late.date, cents: late.cents }] : [];
+      })
+    };
+  }
+
+  function readSubscription(form) {
+    const name = text(form.name), amount = decimal(form.amount), cents = Math.round((amount || 0) * 100);
+    if (!name) return { error: "name" };
+    if (cents <= 0) return { error: "amount" };
+    return { subscription: { name, cents, period: form.period === "year" ? "year" : "month", nextDate: isDate(form.nextDate) ? form.nextDate : "" } };
+  }
+
+  return { chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();

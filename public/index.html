@@ -439,6 +439,15 @@
               <div id="shiftList"></div>
             </div>
 
+            <div class="card" id="subscriptionsCard">
+              <div class="card-header">
+                <h2 class="card-title">Subscriptions</h2>
+                <button class="btn btn-sm" type="button" data-sub="new">+ Add subscription</button>
+              </div>
+              <div id="subscriptionList"></div>
+              <p class="muted">For information only. Real payments already count in your spending.</p>
+            </div>
+
             <!-- Intelligent Brand, Business & Market Categorizer -->
             <details class="card merchant-settings" id="historyDetails">
               <summary>Spending history</summary>
@@ -1030,6 +1039,29 @@
       <div class="entry-actions">
         <button type="button" class="btn" id="btnClearBalance">Remove balance</button>
         <button class="btn btn-primary" type="submit">Save balance</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: Subscription -->
+  <dialog class="modal" id="subModal" aria-labelledby="subModalTitle">
+    <form id="subForm" novalidate>
+      <div class="card-header">
+        <h2 class="card-title" id="subModalTitle">Add subscription</h2>
+        <button type="button" class="btn btn-sm" data-close-modal="subModal" aria-label="Close">×</button>
+      </div>
+      <div class="form-grid">
+        <label class="field entry-wide">Name <input type="text" class="sensitive" id="uName" maxlength="80" placeholder="e.g. Spotify" /></label>
+        <label class="field entry-wide">Amount (€) <input type="text" inputmode="decimal" class="sensitive" id="uAmount" /></label>
+        <label class="field entry-wide">Paid
+          <select id="uPeriod"><option value="month">Every month</option><option value="year">Every year</option></select>
+        </label>
+        <label class="field entry-wide">Next payment (optional) <input type="date" id="uNext" /></label>
+      </div>
+      <p class="insight-item warn" id="subNotice" role="alert" hidden></p>
+      <div class="entry-actions">
+        <button type="button" class="btn" data-close-modal="subModal">Cancel</button>
+        <button class="btn btn-primary" type="submit">Save subscription</button>
       </div>
     </form>
   </dialog>
