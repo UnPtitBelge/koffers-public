@@ -334,6 +334,9 @@ function looksLikePrivateTransfer(raw, cleaned) {
   return false;
 }
 
+// A learned rule matches whole words only. Keep in step with hasWords in public/app.js.
+const hasWords = (text, keyword) => new RegExp(`(?<![\\p{L}\\p{N}])${keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")}(?![\\p{L}\\p{N}])`, "u").test(text);
+
 /**
  * Tier 1 + Tier 2 deterministic matching (runs instantaneously, offline-safe).
  */
@@ -346,7 +349,7 @@ export function classifyLocal({ merchant, amount = 0, mcc = "", userRules = [] }
   for (const r of userRules) {
     const kw = String(r.keyword || "").trim().toLowerCase();
     if (!kw || !r.category) continue;
-    if (rawLower.includes(kw) || cleanLower.includes(kw)) {
+    if ([rawLower, cleanLower].some((text) => r.learned ? hasWords(text, kw) : text.includes(kw))) {
       return {
         category: r.category,
         confidence: 1.0,

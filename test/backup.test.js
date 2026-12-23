@@ -88,6 +88,7 @@ test("an encrypted backup restores shifts, the official balance, subscriptions a
     subject: "Groceries", cents: 4300, decision: "refused" }] };
   a.state.advice = advice;
   a.state.categories = ["Pets"];
+  a.state.rules = [{ keyword: "toutou", category: "Pets", learned: true }];
   a.state.refusals = [{ key: "toutou salon", category: "Pets" }];
   a.state.budget.envelopes.Pets = 25;
   const saved = await a.save(), b = app();
@@ -95,6 +96,7 @@ test("an encrypted backup restores shifts, the official balance, subscriptions a
   for (const [key, value] of Object.entries(kept)) assert.deepEqual(JSON.parse(JSON.stringify(b.state.budget[key])), value);
   assert.deepEqual(JSON.parse(JSON.stringify(b.state.advice)), advice);
   assert.deepEqual([...b.state.categories], ["Pets"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(b.state.rules)), a.state.rules);
   assert.deepEqual(JSON.parse(JSON.stringify(b.state.refusals)), [{ key: "toutou salon", category: "Pets" }]);
   assert.equal(b.state.budget.envelopes.Pets, 25);
 });

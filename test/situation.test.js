@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { classifyLocal } from "../src/categorizer.js";
 
 const read = f => readFileSync(new URL("../public/" + f, import.meta.url), "utf8");
 const context = vm.createContext({ window: {} });
@@ -2312,6 +2313,78 @@ test("when every request fails it says that nothing changed", async () => {
   assert.equal(a.elements.categoryNamesStep.hidden, false);
   assert.equal(a.status(), "No suggestion available right now. Nothing changed.");
   assert.equal(a.elements.askCategories.disabled, false);
+});
+
+const learned = a => plain(a.state.rules.filter(r => r.learned));
+
+// Imports labels and returns the category each one gets from the rules.
+const imported = (a, labels) => {
+  a.commitCsv(a.prepareCsv("Date,Merchant,Amount\n" + labels.map((label, i) => `0${i + 1}/11/2026,${label},-7`).join("\n")));
+  return Object.fromEntries(a.state.transactions.filter(t => labels.includes(t.merchant)).map(t => [t.merchant, t.category]));
+};
+
+test("accepting a name with a number learns it with the number, as whole words", async () => {
+  const a = await suggest({ Auto: "Transportation" }, { transactions: [unsorted("1", "Auto 5")] });
+  await a.ask();
+  assert.deepEqual(sentNames(a.bodies[0]), ["Auto"]);
+  a.accept();
+  assert.deepEqual(learned(a), [{ keyword: "auto 5", category: "Transportation", learned: true }]);
+  const others = ["Autogrill Wavre", "Auto 55", "Autoveiligheid", "Carauto 5"];
+  const got = imported(a, ["AUTO 5 IXELLES 12/12", ...others]);
+  assert.equal(got["AUTO 5 IXELLES 12/12"], "Transportation");
+  assert.deepEqual(others.map(label => got[label]), others.map(() => "Other"));
+  const rules = plain(a.state.rules);
+  assert.equal(classifyLocal({ merchant: "AUTO 5 IXELLES 12/12", amount: -7, userRules: rules }).matchedKeyword, "auto 5");
+  for (const merchant of others) assert.notEqual(classifyLocal({ merchant, amount: -7, userRules: rules })?.source, "user_rule", merchant);
+});
+
+test("a manual change learns the number too, also when a date follows it", () => {
+  for (const label of ["Auto 5", "Auto 5 12/12/2026"]) {
+    const a = page({ transactions: [unsorted("1", label)] });
+    a.fire("txLedgerBody", "change", {}, { closest: () => ({ dataset: { txCat: "1" }, value: "Transportation" }) });
+    assert.deepEqual(learned(a), [{ keyword: "auto 5", category: "Transportation", learned: true }], label);
+  }
+});
+
+test("amounts and dates stay out of a learned rule, which matches whole words", async () => {
+  const a = await suggest({ Toutou: "Pets" }, { transactions: [unsorted("1", "Toutou 12,50 EUR"), unsorted("2", "Toutou 45 euros 05/12/2026")] });
+  await a.ask();
+  a.accept();
+  assert.deepEqual(learned(a), [{ keyword: "toutou", category: "Pets", learned: true }]);
+  const got = imported(a, ["Toutou 99.00 EUR", "Toutou Salon", "Toutoune"]);
+  assert.deepEqual([got["Toutou 99.00 EUR"], got["Toutou Salon"], got.Toutoune], ["Pets", "Pets", "Other"]);
+  const rules = plain(a.state.rules);
+  assert.equal(classifyLocal({ merchant: "Toutoune", amount: -7, userRules: rules }), null);
+  assert.equal(app(a.saved()).state.rules.find(r => r.keyword === "toutou").learned, true);
+});
+
+test("a name with one long word is learned whole", () => {
+  const a = page({ transactions: [unsorted("1", "Shop & Go")] });
+  a.fire("txLedgerBody", "change", {}, { closest: () => ({ dataset: { txCat: "1" }, value: "Transportation" }) });
+  assert.deepEqual(learned(a), [{ keyword: "shop & go", category: "Transportation", learned: true }]);
+  const got = imported(a, ["SHOP & GO 7.20 EUR 03/02/2027", "Night Shop"]);
+  assert.deepEqual([got["SHOP & GO 7.20 EUR 03/02/2027"], got["Night Shop"]], ["Transportation", "Other"]);
+  const rules = plain(a.state.rules);
+  assert.equal(classifyLocal({ merchant: "SHOP & GO 7,20 EUR 03/02/2027", amount: -7, userRules: rules }).matchedKeyword, "shop & go");
+  assert.notEqual(classifyLocal({ merchant: "Night Shop", amount: -7, userRules: rules })?.source, "user_rule");
+});
+
+test("a learned name leaves out the trailing country code", () => {
+  const label = "BCMC * ZYXWV 1040 BE";
+  const a = page({ transactions: [unsorted("1", label)] });
+  a.fire("txLedgerBody", "change", {}, { closest: () => ({ dataset: { txCat: "1" }, value: "Transportation" }) });
+  assert.deepEqual(learned(a), [{ keyword: "zyxwv", category: "Transportation", learned: true }]);
+  const later = [label, "ZYXWV 99.00 EUR 14/01", "Achat Zyxwv 03/02/2027"];
+  const got = imported(a, later);
+  assert.deepEqual(later.map(l => got[l]), later.map(() => "Transportation"));
+  const rules = plain(a.state.rules);
+  for (const merchant of later) assert.equal(classifyLocal({ merchant, amount: -7, userRules: rules }).matchedKeyword, "zyxwv", merchant);
+});
+
+test("a rule typed by the user still matches inside a longer word", () => {
+  const a = page({ transactions: [], rules: [{ keyword: "bakkerij", category: "Groceries" }] });
+  assert.equal(imported(a, ["Dorpsbakkerij"]).Dorpsbakkerij, "Groceries");
+  assert.equal(classifyLocal({ merchant: "Dorpsbakkerij", amount: -7, userRules: plain(a.state.rules) }).source, "user_rule");
 });
 
 test("refusals survive a reload, malformed ones are dropped and removing the category removes them", () => {

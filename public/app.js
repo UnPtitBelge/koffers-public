@@ -3384,14 +3384,16 @@
   // ---------- CATEGORY SUGGESTIONS ----------
   const isUnsorted = (t) => t.category === "Other" && Number(t.amount) < 0 && !isExcluded(t);
   // What the dialog shows is what leaves the browser. Keep in step with dropNumbers in src/categorizer.js.
-  function dropNumbers(text) {
-    return text
+  function dropNumbers(text, keepShort = false) {
+    const kept = text
       .replace(/\b[A-Z]{2}\d{2}(?:[A-Z0-9]{10,28}|(?:\s?[A-Z]{4})?(?:\s?\d{2,4}){3,})\b/gi, " ")
       .replace(/(?:€|(?<!\p{L})eur(?:os?)?)?\s*(?:(?<![\p{L}\p{N}])\d{1,3}(?:[.'\s]\d{3})+|\d+)[.,]\d{2}(?!\d)\s*(?:€|eur(?:os?)?(?!\p{L}))?/giu, " ")
       .replace(/(?:€|(?<!\p{L})eur(?:os?)?)\s*\d[\d.,']*|(?<![\p{L}\p{N}])\d[\d.,']*\s*(?:€|eur(?:os?)?(?!\p{L}))|\d+(?:€|eur(?:os?)?(?!\p{L}))/giu, " ")
       .replace(/(\p{L}{4,})\d{4,}(?![\p{L}\p{N}])/gu, "$1 ")
-      .replace(/[\p{L}\p{N}]*\d{4,}[\p{L}\p{N}]*/gu, " ")
-      .replace(/(?<![\p{L}\p{N}])\d[\d\s.,:/'-]*(?![\p{L}\p{N}])/gu, " ")
+      .replace(/[\p{L}\p{N}]*\d{4,}[\p{L}\p{N}]*/gu, " ");
+    // A date or time goes first when short numbers stay, or "Auto 5 12/12" would lose its 5 with it.
+    return (keepShort ? kept.replace(/(?<![\p{L}\p{N}])\d{1,2}[/:-]\d{1,2}(?:[/:-]\d{0,4})?(?![\p{L}\p{N}])/gu, " ") : kept)
+      .replace(/(?<![\p{L}\p{N}])\d[\d\s.,:/'-]*(?![\p{L}\p{N}])/gu, (run) => keepShort && /^\d{1,3}\s*$/.test(run) ? run : " ")
       .replace(/(?:^|\s)[-.,:+]+(?=\s|$)/g, " ").replace(/^[\s\-.,:+]+/, "");
   }
   const nameToSend = (merchant) => cleanMerchantLocal(dropNumbers(String(merchant || ""))).slice(0, 80);
@@ -3428,17 +3430,15 @@
       state.categories.push(name);
       state.budget.envelopes[name] ??= 0;
     }
-    const sorted = new Set();
     let moved = 0;
     for (const t of state.transactions) {
       const key = isUnsorted(t) && merchantKey(t);
       if (!key || !keys.has(key)) continue;
       Object.assign(t, { category, catSource: "learned", isTransfer: false });
-      sorted.add(key);
+      // From the bank label: the name sent online has lost the numbers that tell "Auto 5" from "Autogrill".
+      learnRuleFromEdit(t.merchant, category);
       moved++;
     }
-    // Learned from the name alone: a rule holding this payment's amount would never match the next one.
-    for (const name of sorted) learnRuleFromEdit(name, category);
     rememberRefusals(unticked, proposed, category);
     saveState();
     renderAll();
@@ -3800,10 +3800,15 @@
     return Number.isFinite(+instant) && instant.toISOString().startsWith(date) ? date : null;
   }
 
+  // Keep in step with hasWords in src/categorizer.js.
+  const hasWords = (text, keyword) => new RegExp(`(?<![\\p{L}\\p{N}])${keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")}(?![\\p{L}\\p{N}])`, "u").test(text);
+
   function autoCategorize(merchant, amount) {
     const lower = String(merchant || "").toLowerCase();
+    const cleaned = nameToSend(merchant).toLowerCase();
     for (const r of state.rules) {
-      if (lower.includes(r.keyword.toLowerCase())) return r.category;
+      const keyword = r.keyword.toLowerCase();
+      if (r.learned ? [lower, cleaned].some((text) => hasWords(text, keyword)) : lower.includes(keyword)) return r.category;
     }
     return amount > 0 ? "Income" : "Other";
   }
@@ -4023,19 +4028,23 @@
   }
 
   function learnRuleFromEdit(merchant, category) {
-    const cleaned = cleanMerchantLocal(merchant).toLowerCase();
+    const cleaned = cleanMerchantLocal(dropNumbers(String(merchant || ""), true)).toLowerCase();
     // Pick up to first 2 meaningful words (min 3 chars) as a clean reusable keyword
     const tokens = cleaned.split(/\s+/).filter((w) => w.length >= 3);
     if (!tokens.length) return;
     // Taken as written, so the keyword is found again in the merchant even with short words in between.
-    const start = cleaned.indexOf(tokens[0]);
-    const last = tokens[1] ?? tokens[0];
-    const kw = cleaned.slice(start, cleaned.indexOf(last, tokens[1] ? start + tokens[0].length : start) + last.length);
+    // One such word alone is too broad: "shop" from "Shop & Go" would catch "Night Shop".
+    // A trailing country code goes: the label has a postcode before it, and the Worker drops the code.
+    let kw = cleaned.replace(/ be$/, "");
+    if (tokens[1]) {
+      const start = cleaned.indexOf(tokens[0]);
+      kw = cleaned.slice(start, cleaned.indexOf(tokens[1], start + tokens[0].length) + tokens[1].length);
+    }
     const existing = state.rules.find((r) => r.keyword.toLowerCase() === kw);
     if (existing) {
       existing.category = category;
     } else {
-      state.rules.unshift({ keyword: kw, category });
+      state.rules.unshift({ keyword: kw, category, learned: true });
     }
   }
 
