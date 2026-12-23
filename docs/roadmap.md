@@ -7,7 +7,7 @@ The dashboard should answer three questions. What can I spend, what changed, and
 - [x] Reuse transactions in the existing SQLite Durable Object vault and browser copy. Derive summaries on demand so corrections, imports, scope changes and resets also update the analysis. No second transaction history.
 - [x] Compare spending over 30, 90 and 365 calendar days. Show the observed days, income and cash flow. Use Brussels dates, ownership weights and the ledger's transfer exclusions.
 - [x] Show the last 12 closed months in Budget: income, essentials, saving capacity and dated net worth snapshots, with months that have no records kept apart from zero. Estimate medians and income variation from at least three months ticked as complete, list those months, and propose exceptional purchases to mark as one-off.
-- [ ] Add optional compact snapshots if recomputation becomes too expensive. Include them in export, restore and erasure tests before release.
+- [x] Recompute summaries on demand and store no snapshots: with 6,000 transactions, spending history, closed months and recurring charges each took under 15 ms (2026-12-23). The slow part was the Activity list, which is now built only while Activity is open and shows 100 rows at a time.
 
 ## Profile and income sources
 

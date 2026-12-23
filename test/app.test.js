@@ -172,7 +172,7 @@ test("K06 real ledger click changes both the rendered row and the dashboard", ()
   for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) {
     elements[id] = {
       style: {}, value: "", options: [], handlers: {}, setAttribute() {},
-      dataset: {}, classList: { toggle() {} }, add(option) { this.options.push(option); },
+      dataset: {}, classList: { toggle() {}, contains: () => true }, add(option) { this.options.push(option); },
       addEventListener(event, fn) { this.handlers[event] = fn; }, querySelectorAll: () => [],
       children: [], append() {}, before() {}
     };

@@ -539,6 +539,8 @@ window.KOFFERS_FR = {
   "Filters ({0})": "Filtres ({0})",
   "{0} transaction": "{0} opération",
   "{0} transactions": "{0} opérations",
+  "{0} of {1} shown": "{0} sur {1} affichées",
+  "Show {0} more": "Afficher {0} de plus",
   "{0} of {1} transactions": "{0} opérations sur {1}",
   "{0}% of {1}": "{0} % de {1}",
   "Click to switch between Personal and Shared": "Clique pour passer de Personnel à Partagé",

@@ -28,11 +28,11 @@ function app(saved = null, fetch = async () => ({ ok: false }), now = null, elem
   });
   if (now) vm.runInContext(`Date = class extends Date { constructor(...a) { super(...(a.length ? a : ["${now}T12:00:00Z"])); } };`, context);
   vm.runInContext((read("situation.js") + read("app.js")).replace(/\}\)\(\);\s*$/, `
-    renderAll = () => {}; showToast = () => {};
+    const realRenderAll = renderAll; renderAll = () => {}; showToast = () => {};
     globalThis.api = {
       get state() { return state; }, get conflict() { return conflict; },
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
-      hasMeaningfulState, flexibleScenario, limitsFor, setLimit, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats, prepareCsv, commitCsv, mergeEnableBankingPayload, renderPlans, renderTransactions, renderIdeas, renderInvestments
+      hasMeaningfulState, flexibleScenario, limitsFor, setLimit, renderBudget, renderOverview, guideSteps, applyGuideBudget, setScope(scope) { activeScope = scope; }, investedThisMonth, topCategories, personalPayments, subscriptionState, subscriptionListHtml, shiftListHtml, studentHoursUsed, selfEmployment, selfEmploymentHtml, budgetIdeas, spendingHistory, saveState, reconcileVault, monthlyPlan, getCurrentMonthStats, prepareCsv, commitCsv, mergeEnableBankingPayload, renderPlans, renderTransactions, renderIdeas, renderInvestments, useRealRenderAll() { renderAll = realRenderAll; }
     };
   })();`), context);
   if (elements) start();
@@ -596,7 +596,7 @@ function page(state) {
   const elements = {};
   for (const [, id] of read("index.html").matchAll(/\bid="([^"]+)"/g)) {
     elements[id] = {
-      style: {}, value: "", options: [], children: [], handlers: {}, dataset: {}, classList: { toggle() {}, add() {} },
+      style: {}, value: "", options: [], children: [], handlers: {}, dataset: {}, classList: { toggle() {}, add() {}, contains: () => true },
       setAttribute() {}, add() {}, append() {}, before(...nodes) { this.preceded = nodes; }, focus() {}, scrollIntoView() {}, querySelectorAll: () => [],
       querySelector: () => ({ focus() {} }), addEventListener(event, fn) { this.handlers[event] = fn; }
     };
@@ -837,6 +837,102 @@ test("the one-off button is offered on counted purchases, and on excluded ones o
   a.renderTransactions();
   const shown = [...a.elements.txLedgerBody.innerHTML.matchAll(/data-tx-oneoff="([^"]+)" aria-pressed="(\w+)"/g)].map(m => [m[1], m[2]]);
   assert.deepEqual(shown.sort(), [["2026-11-02Counted5", "false"], ["2026-11-02Flagged7", "true"]]);
+});
+
+// The Activity list, on screen or not, with the real renderAll behind it.
+function activity(transactions, open = true) {
+  const a = page({ transactions, guide: "complete" });
+  const view = a.elements["view-transactions"], body = a.elements.txLedgerBody;
+  let active = open;
+  view.classList = { add() { active = true; }, toggle() {}, contains: () => active };
+  const focused = [];
+  const months = a.elements.txMonth;
+  months.options = [{ value: "" }];
+  months.add = option => months.options.push(option);
+  body.insertAdjacentHTML = (_, html) => { body.innerHTML += html; };
+  Object.defineProperty(body, "children", { get: () => ids().map(id => ({ querySelector: () => ({ focus: () => focused.push(id) }) })) });
+  const ids = () => [...(body.innerHTML || "").matchAll(/data-tx-own="([^"]+)"/g)].map(m => m[1]);
+  const type = value => { a.elements.txSearch.value = value; a.renderTransactions(); };
+  const more = () => a.fire("btnTxMore", "click", {});
+  a.useRealRenderAll();
+  return Object.assign(a, { ids, type, more, focused });
+}
+// Newest first: "row 1" leads the list and "row 250" closes it.
+const many = count => Array.from({ length: count }, (_, i) => ({ id: "r" + (i + 1), merchant: `Shop ${i + 1}.`, amount: -1,
+  date: new Date(Date.UTC(2026, 10, 15) - i * 86400000).toISOString().slice(0, 10), category: "Groceries", ownership: "personal" }));
+
+test("Activity shows 100 rows at a time and says how many are left", () => {
+  for (const [count, rows, button] of [[0, 0, null], [99, 99, null], [100, 100, null], [101, 100, "Show 1 more"], [250, 100, "Show 100 more"]]) {
+    const a = activity(many(count));
+    a.renderTransactions();
+    assert.equal(a.ids().length, rows, `${count} rows`);
+    assert.equal(a.elements.txMore.hidden, !button, `${count} rows`);
+    if (button) assert.equal(a.elements.btnTxMore.textContent, button);
+  }
+  const a = activity(many(250));
+  a.renderTransactions();
+  a.more();
+  assert.equal(a.elements.txShown.textContent, "200 of 250 shown");
+  assert.equal(a.elements.btnTxMore.textContent, "Show 50 more");
+  a.more();
+  assert.equal(a.ids().length, 250);
+  assert.equal(new Set(a.ids()).size, 250);
+  assert.equal(a.elements.btnTxMore.hidden, true);
+  assert.deepEqual(a.focused, ["r101", "r201"]);
+  const years = activity(many(1430));
+  years.renderTransactions();
+  assert.equal(years.elements.txShown.textContent, "100 of 1,430 shown");
+});
+
+test("Activity searches every transaction, not only the rows shown", () => {
+  const a = activity(many(250));
+  a.type("shop 240.");
+  assert.deepEqual(a.ids(), ["r240"]);
+  assert.equal(a.elements.txCount.textContent, "1 of 250 transactions");
+  assert.equal(a.elements.txMore.hidden, true);
+});
+
+test("editing a row keeps the rows shown; changing filters or account view goes back to 100", () => {
+  const a = activity(many(250));
+  a.renderTransactions();
+  a.more();
+  for (const [kind, key] of [["transfer", "txTransfer"], ["oneoff", "txOneoff"], ["own", "txOwn"]]) {
+    a.fire("txLedgerBody", "click", {}, { closest: s => s === `[data-tx-${kind}]` ? { dataset: { [key]: "r150" } } : null });
+    assert.equal(a.ids().length, 200, kind);
+  }
+  a.fire("txLedgerBody", "change", {}, { closest: () => ({ dataset: { txCat: "r150" }, value: "Shopping" }) });
+  assert.equal(a.ids().length, 200);
+  a.fire("txLedgerBody", "click", {}, { closest: s => s === "[data-del-tx]" ? { dataset: { delTx: "r150" } } : null });
+  assert.equal(a.ids().length, 200);
+  a.type("shop");
+  assert.equal(a.ids().length, 100);
+  a.more();
+  a.fire("scopeSwitcher", "click", { scope: "personal" });
+  a.setScope("my_share");
+  a.renderTransactions();
+  assert.equal(a.ids().length, 100);
+});
+
+test("rows are built only while Activity is open, and Overview links open it filtered", () => {
+  const rows = [...many(150), { id: "pay", merchant: "Employer", amount: 900, date: "2026-11-02", category: "Salary", ownership: "personal" }];
+  const a = activity(rows, false);
+  const totals = () => plain([a.getCurrentMonthStats(), a.monthlyPlan(), a.limitsFor()]);
+  const before = totals();
+  a.renderTransactions();
+  assert.equal(a.ids().length, 0);
+  assert.equal(a.elements.txMore.hidden, true);
+  a.elements.txSearch.value = "shop 150.";
+  a.fire("scopeSwitcher", "click", { scope: "personal" }); // runs renderAll
+  assert.equal(a.ids().length, 0);
+  a.fire("incomeLink", "click", {});
+  assert.deepEqual(a.ids(), ["pay"]);
+
+  const b = activity(rows, false);
+  b.renderIdeas([{ title: "Over", detail: "", action: "View purchases", target: "activity", category: "Groceries" }]);
+  b.fire("ovInsights", "click", { idea: "0" });
+  assert.equal(b.elements.txCatFilter.value, "Groceries");
+  assert.equal(b.ids().length, 15);
+  assert.deepEqual(totals(), before);
 });
 
 test("re-importing a file or syncing a known line keeps the one-off flag", () => {
