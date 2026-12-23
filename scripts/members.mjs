@@ -1,5 +1,5 @@
 // Decide who may enter the hosted beta, without a deployment. Two locks move together: the list Koffers reads and the
-// Cloudflare Access group. The group is rewritten from the list, so running a command again repairs a half-done change.
+// Cloudflare Access group. Each command changes one address, and running it again repairs a half-done change.
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -46,14 +46,18 @@ export function manageMembers([action, address], tools = { wrangler, access }) {
   if (action === "add") tools.wrangler(["kv", "key", "put", "member:" + email, "active", ...target]);
   if (action === "remove") tools.wrangler(["kv", "key", "delete", "member:" + email, ...target]);
 
-  // The list can be a minute late, so the change just made is applied to it here.
-  const listed = JSON.parse(tools.wrangler(["kv", "key", "list", "--prefix", "member:", ...target])).map(k => k.name.slice("member:".length));
-  if (action === "list") return { members: listed };
-  const members = [...listed.filter(m => m !== email), ...(action === "add" ? [email] : [])].sort();
+  const listed = () => JSON.parse(tools.wrangler(["kv", "key", "list", "--prefix", "member:", ...target])).map(k => k.name.slice("member:".length));
+  if (action === "list") return { members: listed() };
 
-  const body = JSON.stringify({ name: GROUP, include: members.map(m => ({ email: { email: m } })) });
+  // The list can be a minute late: it only fills a new group. After that, start from the group and touch one address.
+  const before = group ? group.include : listed().map(m => ({ email: { email: m } }));
+  const include = before.filter(rule => rule.email?.email.toLowerCase() !== email);
+  if (action === "add") include.push({ email: { email } });
+  const members = include.flatMap(rule => rule.email?.email ?? []);
+  // An update replaces the whole group, so its other rules are sent back as they were.
+  const body = JSON.stringify({ name: GROUP, include, exclude: group?.exclude, require: group?.require });
   // Access refuses an empty group. Koffers already keeps everyone out by then.
-  if (members.length) group = tools.access(["rule-groups", ...(group ? ["update", group.id] : ["create"]), "--body", body]);
+  if (include.length) group = tools.access(["rule-groups", ...(group ? ["update", group.id] : ["create"]), "--body", body]);
   if (action === "remove") return { members };
 
   if (!JSON.stringify(tools.access(["applications", "list", "--domain", DOMAIN])).includes(group.id)) {

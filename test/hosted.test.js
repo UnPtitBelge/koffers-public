@@ -279,8 +279,10 @@ test("the hosted configuration is a separate Worker with no bank, AI or public a
 
 test("one command opens both locks, then invites", async () => {
   const { manageMembers } = await import("../scripts/members.mjs");
-  const beta = ({ listed = [ALICE], group = { id: "g1", name: "Koffers beta" }, guarded = "g1", signedIn = true, mail = true } = {}) => {
-    const calls = [];
+  const rules = (...emails) => emails.map(email => ({ email: { email } }));
+  // `listed` never changes: the real list can be a minute late.
+  const beta = ({ listed = [ALICE], group = { id: "g1", name: "Koffers beta", include: rules(ALICE) }, guarded = "g1", signedIn = true, mail = true } = {}) => {
+    const calls = [], s = { calls, group };
     const wrangler = args => {
       calls.push(args.join(" "));
       if (args.includes("namespace")) return JSON.stringify([{ id: "1", title: "koffers" }, { id: "2", title: "koffers-beta" }]);
@@ -291,23 +293,32 @@ test("one command opens both locks, then invites", async () => {
       if (!signedIn) throw new Error("not signed in");
       calls.push(args.join(" "));
       if (args[0] === "applications") return [{ domain: "koffers-beta.chouket.be", policies: [{ include: [{ group: { id: guarded } }] }] }];
-      return args[1] === "list" ? [{ id: "g0", name: "Koffers beta testers" }, group].filter(Boolean) : { id: "g1" };
+      if (args[1] === "list") return [{ id: "g0", name: "Koffers beta testers", include: [] }, s.group].filter(Boolean);
+      return s.group = { id: "g1", ...JSON.parse(args.at(-1)) };
     };
-    return { calls, manage: (...args) => manageMembers(args, { wrangler, access }) };
+    s.manage = (...args) => manageMembers(args, { wrangler, access });
+    return s;
   };
-  const both = `{"name":"Koffers beta","include":[{"email":{"email":"${ALICE}"}},{"email":{"email":"${BOB}"}}]}`;
 
-  // The list does not show Bob yet: he must be in the group all the same.
   const s = beta();
   assert.deepEqual(s.manage("add", " " + BOB.toUpperCase()), { members: [ALICE, BOB], invitation: "sent" });
-  assert.deepEqual(s.calls.slice(1, 5), ["rule-groups list --name Koffers beta", `kv key put member:${BOB} active --namespace-id 2 --remote`,
-    "kv key list --prefix member: --namespace-id 2 --remote", `rule-groups update g1 --body ${both}`]);
+  assert.deepEqual(s.calls.slice(1, 3), ["rule-groups list --name Koffers beta", `kv key put member:${BOB} active --namespace-id 2 --remote`]);
   assert.match(s.calls.at(-1), new RegExp(`^email sending send .*--reply-to contact@chouket\\.be --to ${BOB} `));
+  // Changes in a row, while the list still only shows Alice.
+  const carol = "carol@example.org";
+  assert.deepEqual(s.manage("add", carol).members, [ALICE, BOB, carol]);
+  assert.deepEqual(s.manage("add", BOB).members, [ALICE, carol, BOB], "asked again, still there once");
+  assert.deepEqual(s.manage("remove", ALICE), { members: [carol, BOB] });
+  assert.ok(s.calls.includes(`kv key delete member:${ALICE} --namespace-id 2 --remote`));
+  assert.deepEqual(s.manage("add", "dan@example.org").members, [carol, BOB, "dan@example.org"], "a removed member does not come back");
 
-  const gone = beta({ listed: [ALICE, BOB] });
-  assert.deepEqual(gone.manage("remove", BOB), { members: [ALICE] });
-  assert.ok(gone.calls.includes(`kv key delete member:${BOB} --namespace-id 2 --remote`));
-  assert.ok(!gone.calls.at(-1).includes(BOB));
+  // A new group starts from the list. Rules added by hand in Cloudflare stay.
+  const first = beta({ group: null, listed: [ALICE, carol] });
+  assert.deepEqual(first.manage("add", BOB).members, [ALICE, carol, BOB]);
+  const country = [{ geo: { country_code: "BE" } }], domain = { email_domain: { domain: "example.org" } };
+  const custom = beta({ group: { id: "g1", name: "Koffers beta", include: [domain, ...rules("Alice@Example.org")], require: country, exclude: [] } });
+  assert.deepEqual(custom.manage("remove", ALICE).members, []);
+  assert.deepEqual(custom.group, { id: "g1", name: "Koffers beta", include: [domain], exclude: [], require: country });
   const last = beta();
   assert.deepEqual(last.manage("remove", ALICE), { members: [] });
   assert.ok(!last.calls.some(call => call.includes("--body")), "an empty group is refused by Access");
@@ -316,7 +327,7 @@ test("one command opens both locks, then invites", async () => {
   for (const options of [{ group: null, guarded: "other" }, { guarded: "other" }]) {
     const closed = beta(options);
     assert.throws(() => closed.manage("add", BOB), /does not use the group/);
-    assert.ok(closed.calls.includes(`rule-groups ${options.group === null ? "create" : "update g1"} --body ${both}`));
+    assert.deepEqual(closed.group.include, rules(ALICE, BOB));
     assert.ok(!closed.calls.some(call => call.startsWith("email")));
   }
   const out = beta({ signedIn: false });

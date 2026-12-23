@@ -73,7 +73,7 @@ This mode is for a small private beta. Use a Worker, a KV namespace and an Acces
 npx cf@1.4.0 auth create koffers-beta --scopes access-group.read access-group.write access-app.read access-policy.read account-settings.read
 ```
 
-The group is rewritten from the list at each change, so do not edit it by hand. On the Workers Free plan Cloudflare only sends to verified addresses; the command then prints the invitation for you to send. The free Zero Trust plan stops at 50 people for the whole account, and each person who signs in to any application takes a place.
+Each command changes only the address it names, on both sides. On the Workers Free plan Cloudflare only sends to verified addresses; the command then prints the invitation for you to send. The free Zero Trust plan stops at 50 people for the whole account, and each person who signs in to any application takes a place.
 
 Removing a member closes access and keeps the encrypted vault. Hosted mode requires a passphrase before the first upload and refuses readable vaults. Bank connections, online merchant lookup and Workers AI are off.
 
