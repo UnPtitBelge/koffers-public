@@ -1031,6 +1031,8 @@ tbody tr:hover { background: #f4f6ef; }
 :is(#ovHours,#budgetHours,#ovSubscriptions,#subscriptionList,#blockInvestments) { font-size: 14px; }
 #view-overview .with-subscriptions > #blockSubscriptions { align-self: start; }
 .idea-link:hover { text-decoration: underline; }
+.idea-actions { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 12px; }
+.idea-actions [data-refuse] { color: var(--text-muted); font-weight: 500; }
 #askIdeas { margin-top: 12px; width: 100%; }
 #ideaPayload { font-size: 12px; line-height: 1.4; max-height: 25vh; overflow: auto; padding: 12px; background: var(--surface-soft); border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #sendIdeas { width: 100%; }

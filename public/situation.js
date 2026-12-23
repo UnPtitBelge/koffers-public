@@ -89,6 +89,44 @@ window.KoffersSituation = (function () {
     };
   }
 
+  // Recommendation history: what was proposed and the answer, never merchants, records or typed text.
+  const ADVICE_VERSION = 1; // Raise when the rules that make proposals change.
+  const MAX_ADVICE = 200;
+  const PLAN_KINDS = ["safety", "growth", "economy", "exams", "goal"];
+  // "shortfall" and "setup" are left out: they cannot be refused.
+  const PRIORITY_KINDS = ["hours", "selfEmployed", "selfEmployedMain", "flexible", "variable", "reserve", "recurring"];
+  const CATEGORY_PRIORITIES = ["limit", "trend"];
+  const SCOPES = ["personal", "my_share", "shared", "all"];
+
+  function cleanAdviceEntry(raw, categories) {
+    if (!raw || typeof raw.id !== "string" || !raw.id || !isDate(raw.date) || !Number.isInteger(raw.version) || raw.version < 1 ||
+        !SCOPES.includes(raw.scope) || !["accepted", "refused"].includes(raw.decision)) return null;
+    const { id, date, version, scope, kind, subject, cents, decision, level } = raw;
+    const entry = { id, date, version, scope, kind, subject, cents, decision };
+    if (kind === "priority") {
+      const [head, category, ...rest] = String(subject).split("|");
+      const known = category === undefined ? PRIORITY_KINDS.includes(head)
+        : !rest.length && CATEGORY_PRIORITIES.includes(head) && categories.includes(category);
+      return known && cents === null && ["high", "normal"].includes(level) ? { ...entry, level } : null;
+    }
+    const subjects = kind === "plan" ? PLAN_KINDS : kind === "limit" || kind === "scenario" ? categories : [];
+    return subjects.includes(subject) && Number.isSafeInteger(cents) && cents > 0 ? entry : null;
+  }
+
+  function cleanAdvice(raw, categories = []) {
+    return { allowed: raw?.allowed === true,
+      entries: list(raw?.entries).map(entry => cleanAdviceEntry(entry, categories)).filter(Boolean).slice(-MAX_ADVICE) };
+  }
+
+  // Whether the latest answer on this subject still hides a proposal: a priority with its urgency, or a suggested limit in cents.
+  function adviceHides(entries, { kind, subject, scope, cents, urgency }, today) {
+    const priority = kind === "priority";
+    const last = entries.findLast(e => e.subject === subject && e.scope === scope && (e.kind === "priority") === priority);
+    if (last?.decision !== "refused") return false;
+    return priority ? daysBetween(last.date, today) < 90 && !(urgency >= 4 && last.level === "normal")
+      : Math.abs(cents - last.cents) * 5 <= last.cents;
+  }
+
   // Fields added to an older budget, with anything unusable left out.
   function cleanSituation(budget) {
     const b = budget || {}, official = b.officialHours, opening = b.hoursOpening, costs = b.selfEmployedCosts, shares = b.leanShares || {};
@@ -532,5 +570,5 @@ window.KoffersSituation = (function () {
   // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
   const asksOpening = budget => !list(budget.shifts).length;
 
-  return { householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, monthlySummary, netWorthByMonth, unusualPurchases, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  return { ADVICE_VERSION, cleanAdvice, adviceHides, householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, goalSaved, goalsOutlook, cleanGoals, MAX_GOALS, SOURCE_KEYS, billForecast, workedHours, leanMonths, monthlySummary, netWorthByMonth, unusualPurchases, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();

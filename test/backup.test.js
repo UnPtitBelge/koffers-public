@@ -84,7 +84,11 @@ test("an encrypted backup restores shifts, the official balance, subscriptions a
       { id: "g2", name: "Laptop", target: 800, saved: 0, accountId: "acc", since: "2026-03-01" }]
   };
   Object.assign(a.state.budget, kept);
+  const advice = { allowed: true, entries: [{ id: "h1", date: "2026-03-12", version: 1, scope: "personal", kind: "limit",
+    subject: "Groceries", cents: 4300, decision: "refused" }] };
+  a.state.advice = advice;
   const saved = await a.save(), b = app();
   await b.restore(saved);
   for (const [key, value] of Object.entries(kept)) assert.deepEqual(JSON.parse(JSON.stringify(b.state.budget[key])), value);
+  assert.deepEqual(JSON.parse(JSON.stringify(b.state.advice)), advice);
 });

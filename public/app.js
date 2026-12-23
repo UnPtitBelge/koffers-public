@@ -92,6 +92,8 @@
       studiesAsked: false,
       // Sending unknown merchant names to outside services is opt-in.
       merchantLookup: false,
+      // Recommendation history, kept only with permission.
+      advice: Situation.cleanAdvice(),
       accounts: [],
       holdings: [],
       portfolioMeta: {
@@ -179,6 +181,7 @@
       updatedAt: Number(raw.updatedAt) || 0,
       guide: raw.guide || (hasMeaningfulState(raw) ? "hidden" : "new"),
       guideStep: GUIDE_STEPS.includes(raw.guideStep) ? raw.guideStep : "",
+      advice: Situation.cleanAdvice(raw.advice, CATEGORIES),
       portfolioMeta: { ...base.portfolioMeta, ...(raw.portfolioMeta || {}) },
       budget: {
         ...base.budget,
@@ -708,6 +711,7 @@
         return;
       }
       state = blank;
+      sessionRefusals = [];
       bankSessions = [];
       if (!cloud) base = null;
       syncDirty = false;
@@ -1688,6 +1692,74 @@
     return next;
   }
 
+  // ---------- RECOMMENDATION HISTORY ----------
+  // Without permission a refusal only lasts until the page is reloaded.
+  let sessionRefusals = [];
+  // Entries kept after permission was withdrawn have no effect until it is given again.
+  const adviceEntries = () => state.advice.allowed ? [...state.advice.entries, ...sessionRefusals] : sessionRefusals;
+  const prioritySubject = idea => idea.category ? `${idea.kind}|${idea.category}` : idea.kind;
+  const limitHidden = (category, amount) => Situation.adviceHides(adviceEntries(),
+    { kind: "limit", subject: category, scope: activeScope, cents: Math.round(amount * 100) }, belgianDate());
+
+  // Stores the answer when allowed. The caller saves.
+  function recordAdvice(kind, subject, cents, decision, scope = activeScope, level) {
+    sessionRefusals = sessionRefusals.filter(e => e.subject !== subject || e.scope !== scope);
+    const entry = { id: importedRowId(), date: belgianDate(), version: Situation.ADVICE_VERSION, scope, kind, subject, cents, decision,
+      ...(level && { level }) };
+    if (state.advice.allowed) {
+      state.advice = Situation.cleanAdvice({ allowed: true, entries: [...state.advice.entries, entry] }, CATEGORIES);
+    } else if (decision === "refused") sessionRefusals.push(entry);
+    renderAccount();
+  }
+
+  function refuseAdvice(kind, subject, cents, level) {
+    recordAdvice(kind, subject, cents, "refused", activeScope, level);
+    if (state.advice.allowed) saveState();
+    else showToast(L("Hidden for now. Allow the recommendation history in My account to remember it."));
+  }
+
+  function adviceSubjectText({ kind, subject }) {
+    if (kind === "plan") {
+      const plans = { safety: L("Safety"), growth: L("Growth"), economy: L("Economy"), exams: L("Exams"), goal: L("Goal") };
+      return L`Plan: ${plans[subject]}`;
+    }
+    if (kind !== "priority") return L`Limit: ${L(subject)}`;
+    const [head, category] = subject.split("|");
+    if (head === "limit") return L`${L(category)} over limit`;
+    if (head === "trend") return L`${L(category)} above usual`;
+    return { hours: L("Student hours"), selfEmployed: L("Student self-employment"), flexible: L("Flexible budget"),
+      selfEmployedMain: L("Student self-employment"), variable: L("Variable pay"), reserve: L("Reserve"), recurring: L("Recurring payments") }[head];
+  }
+
+  let adviceListHtml = "";
+  function renderAdvice() {
+    const { allowed, entries } = state.advice;
+    document.getElementById("adviceAllowed").checked = allowed;
+    document.getElementById("adviceHistory").hidden = !allowed && !entries.length;
+    document.getElementById("adviceOff").hidden = allowed;
+    document.getElementById("adviceCount").textContent = L`Entries: ${entries.length}`;
+    document.getElementById("adviceFold").hidden = document.getElementById("adviceDelete").hidden = !entries.length;
+    const html = [...entries].reverse().map(e => {
+      const name = escapeHtml(adviceSubjectText(e));
+      return `<div class="sub-row">
+        <span><strong>${name}</strong>
+          <small>${fmtDate(e.date)} · ${e.decision === "accepted" ? L("Accepted") : L("Refused")}${e.cents === null ? ""
+            : ` · <span class="sensitive">${L`${fmtEUR(e.cents / 100)} a month`}</span>`}</small></span>
+        <div><button class="btn btn-sm" type="button" data-advice="${escapeHtml(e.id)}" aria-label="${L`Remove ${name} from the history`}">${L("Remove")}</button></div>
+      </div>`;
+    }).join("");
+    // Rebuilt only on change, so a sync status update does not steal the focus.
+    if (html !== adviceListHtml) document.getElementById("adviceList").innerHTML = adviceListHtml = html;
+  }
+
+  function changeAdvice(advice) {
+    state.advice = advice;
+    saveState();
+    renderAll();
+    renderAccount();
+    document.getElementById("adviceAllowed").focus();
+  }
+
   // ---------- RENDER OVERVIEW ----------
   // Rank locally. Never give the model merchant labels, category names or amounts.
   function budgetIdeas(plan, stats, history, scope = activeScope) {
@@ -1735,7 +1807,8 @@
           : own.projectedBand !== own.band
             ? [3, L`With planned income, this year could reach ${money(own.projectedCents)}, past the ${money(next)} threshold.`]
             : own.incomeCents >= 0.8 * next ? [3, L`${money(next - own.incomeCents)} left before ${money(next)}`] : [];
-        if (priority) add("selfEmployed", priority, 0, L("Student self-employment"), detail, L("View estimate"), "selfEmployedCard");
+        // Its own kind, so a refusal at the first threshold does not hide the second.
+        if (priority) add(own.band === "main" ? "selfEmployedMain" : "selfEmployed", priority, 0, L("Student self-employment"), detail, L("View estimate"), "selfEmployedCard");
       }
       if (plan.baseline > 0 && gap <= 0) {
         const scenario = flexibleScenario(leanPlan(plan), history, stats, limitsFor(scope), b.variableSources || {}, 50);
@@ -1798,6 +1871,10 @@
         L("Check for a different payment amount or a delayed statement before assuming a bill is due."),
         L("Review which recurring services you still use before the next renewal."));
     }
+    // Refused priorities leave before the three best are picked, so the next one takes the place.
+    const entries = adviceEntries(), today = belgianDate();
+    ideas.splice(0, ideas.length, ...ideas.filter(idea => !Situation.adviceHides(entries,
+      { kind: "priority", subject: prioritySubject(idea), scope, urgency: idea.priority }, today)));
     if (!ideas.length) {
       add("summary", 0, 0, L("This month"), L`${fmtEUR(stats.income)} recorded income · ${fmtEUR(stats.spend)} spending in this view.`,
         L("Check activity"), "activity");
@@ -1871,7 +1948,10 @@
         <strong>${escapeHtml(idea.title)}</strong>
         <div>${escapeHtml(idea.detail)}</div>
         ${idea.check ? `<details><summary>${L("What to check")}</summary>${escapeHtml(idea.check)}</details>` : ""}
-        <button class="idea-link" data-idea="${index}">${escapeHtml(idea.action)} ›</button>
+        <div class="idea-actions"><button class="idea-link" data-idea="${index}">${escapeHtml(idea.action)} ›</button>
+          ${["shortfall", "setup", "summary"].includes(idea.kind) ? "" : `<button type="button" class="idea-link" data-refuse="${index}"
+            aria-label="${state.advice.allowed ? L`Hide for 90 days: ${escapeHtml(idea.title)}` : L`Hide for now: ${escapeHtml(idea.title)}`}">${
+              state.advice.allowed ? L("Hide for 90 days") : L("Hide for now")}</button>`}</div>
       </div>`).join("");
     document.getElementById("askIdeas").hidden = !edgeStatus.workersAiEnabled || edgeStatus.preview ||
       edgeStatus.authMode !== "cf-access" || !ideaSignals(ideas).length;
@@ -2066,6 +2146,7 @@
       : conflict ? L("Online and local edits differ. Choose Review conflict at the top.")
       : syncDirty || !base ? L("Some edits are not online yet.")
       : L("Everything is synced.");
+    renderAdvice();
   }
 
   function signOut() {
@@ -2625,7 +2706,7 @@
     const all = moved === Math.round(before.toFun * 100);
     shares[key] = round(shares[key] + (all ? before.funPct : Math.min(before.funPct, moved / before.surplus)));
     const after = monthlyPlan({ ...state.budget, ...shares });
-    return after.toFun === before.toFun ? null : { shares, before, after };
+    return after.toFun === before.toFun ? null : { shares, before, after, moved };
   }
 
   // ---------- GOALS ----------
@@ -2999,11 +3080,12 @@
     renderMonthly();
     document.getElementById("envelopesContainer").innerHTML = Object.entries(limitsFor()).map(([cat, value]) => {
       const cap = Math.max(0, Number(value) || 0);
-      const proposal = history.suggestions.get(cat);
+      const suggestion = history.suggestions.get(cat);
+      const adjusted = suggestion && periodLimit(cat, suggestion.limit);
+      const proposal = suggestion && !limitHidden(cat, adjusted?.amount ?? suggestion.limit) ? suggestion : null;
       const spent = stats.byCat[cat] || 0;
       const pct = cap > 0 ? Math.min(100, (spent / cap) * 100) : 0;
       const cls = cap > 0 && spent > cap ? "over" : cap > 0 && pct > pacePct + 12 ? "warn" : "";
-      const adjusted = proposal && periodLimit(cat, proposal.limit);
       return `
         <div class="envelope">
           <div class="envelope-head">
@@ -3020,8 +3102,10 @@
           ${proposal ? `<div class="limit-proposal">
             <span class="sensitive">${L("Suggested")} <strong>${fmtEUR(proposal.limit)}</strong>${adjusted
               ? ` · ${L`<strong>${fmtEUR(adjusted.amount)}</strong> during ${escapeHtml(adjusted.names)}`}` : ""}${L` · ${proposal.count} months`}</span>
-            <button type="button" class="btn btn-sm" data-proposal="${escapeHtml(cat)}" data-amount="${adjusted?.amount ?? proposal.limit}"
+            <span style="display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="btn btn-sm" data-proposal="${escapeHtml(cat)}" data-amount="${adjusted?.amount ?? proposal.limit}"
               aria-label="${L`Review suggested limit for ${escapeHtml(L(cat))}`}">${L("Review")}</button>
+            <button type="button" class="btn btn-sm" data-decline="${escapeHtml(cat)}" data-amount="${adjusted?.amount ?? proposal.limit}"
+              aria-label="${L`Not for me: suggested limit for ${escapeHtml(L(cat))}`}">${L("Not for me")}</button></span>
           </div>` : ""}
         </div>
       `;
@@ -4406,6 +4490,19 @@
     });
 
     document.getElementById("btnResetVault").addEventListener("click", resetVault);
+    document.getElementById("adviceAllowed").addEventListener("change", event => {
+      const allowed = event.target.checked, { entries } = state.advice;
+      const erase = !allowed && entries.length > 0 &&
+        window.confirm(L("Recording is off. Delete the history recorded so far too? Cancel to keep it."));
+      changeAdvice({ allowed, entries: erase ? [] : entries });
+    });
+    document.getElementById("adviceDelete").addEventListener("click", () => {
+      if (window.confirm(L("Delete the recommendation history?"))) changeAdvice({ ...state.advice, entries: [] });
+    });
+    document.getElementById("adviceList").addEventListener("click", event => {
+      const button = event.target.closest("[data-advice]");
+      if (button) changeAdvice({ ...state.advice, entries: state.advice.entries.filter(e => e.id !== button.dataset.advice) });
+    });
     document.getElementById("btnSignOut").addEventListener("click", signOut);
     document.getElementById("btnErase").addEventListener("click", eraseBrowser);
     document.getElementById("openVaultDialog").addEventListener("click", openVaultDialog);
@@ -4565,7 +4662,7 @@
     document.getElementById("reviewPlan").addEventListener("click", () => {
       const change = activeScope === "personal" && planChange(planKind, Number(document.getElementById("planMonthly").value));
       if (!change) { renderPlans(); return; }
-      pendingPlan = { shares: change.shares, revision: editNumber, snapshot: state };
+      pendingPlan = { shares: change.shares, kind: planKind, cents: change.moved, revision: editNumber, snapshot: state };
       document.getElementById("planChanges").innerHTML = [[L("Reserve"), "toBuffer"], [L("Investing"), "toInvest"],
         [L("Set aside"), "toAside"], [L("Flexible"), "toFun"]].filter(([, key]) => change.before[key] || change.after[key])
         .map(([label, key]) => `<div class="history-window"><span>${label}</span><strong>${
@@ -4583,6 +4680,7 @@
         return;
       }
       Object.assign(state.budget, item.shares);
+      recordAdvice("plan", item.kind, item.cents, "accepted");
       // Prevent the same amount from being moved twice by accident.
       document.getElementById("planMonthly").value = "0";
       saveState();
@@ -4603,7 +4701,10 @@
         shared ? L("Your household plan will stay unchanged.") : L("Your planned income, hours and savings will stay unchanged.")].join("\n"))) return;
       const overrides = state.budget.limitsByScope || {};
       const limits = { ...overrides[scope] };
-      for (const row of scenario.changes) limits[row.category] = row.proposed / 100;
+      for (const row of scenario.changes) {
+        limits[row.category] = row.proposed / 100;
+        recordAdvice("scenario", row.category, row.proposed, "accepted", scope);
+      }
       state.budget.limitsByScope = { ...overrides, [scope]: limits };
       saveState();
       renderBudget();
@@ -4613,8 +4714,15 @@
     const limitDialog = document.getElementById("limitReview");
     let pendingLimit = null;
     document.getElementById("envelopesContainer").addEventListener("click", event => {
-      const button = event.target.closest("[data-proposal]");
+      const button = event.target.closest("[data-proposal],[data-decline]");
       if (!button) return;
+      if (button.dataset.decline) {
+        const declined = button.dataset.decline;
+        refuseAdvice("limit", declined, Math.round(Number(button.dataset.amount) * 100));
+        renderBudget();
+        [...document.querySelectorAll("[data-env-cap]")].find(el => el.dataset.envCap === declined)?.focus({ preventScroll: true });
+        return;
+      }
       const category = button.dataset.proposal;
       const proposal = spendingHistory().suggestions.get(category);
       const adjusted = proposal && periodLimit(category, proposal.limit);
@@ -4653,6 +4761,7 @@
         showToast(L("Your data changed. Review the limit again."));
         return;
       }
+      recordAdvice("limit", item.category, Math.round(item.amount * 100), "accepted");
       setLimit(item.category, item.amount);
       renderBudget();
       const input = [...document.querySelectorAll("[data-env-cap]")].find(el => el.dataset.envCap === item.category);
@@ -4854,8 +4963,15 @@
     document.getElementById("txAcctFilter").addEventListener("change", renderTransactions);
     const expense = document.getElementById("expense");
     document.getElementById("ovInsights").addEventListener("click", event => {
-      const button = event.target.closest("[data-idea]");
+      const button = event.target.closest("[data-idea],[data-refuse]");
       if (!button) return;
+      if (button.dataset.refuse !== undefined) {
+        const refused = visibleIdeas[Number(button.dataset.refuse)];
+        refuseAdvice("priority", prioritySubject(refused), null, refused.priority >= 4 ? "high" : "normal");
+        renderOverview();
+        document.getElementById("ovInsights").querySelector("button")?.focus();
+        return;
+      }
       const idea = visibleIdeas[Number(button.dataset.idea)];
       if (idea.target === "activity") {
         openMonthlyRows(idea.category ? "spending" : "");
