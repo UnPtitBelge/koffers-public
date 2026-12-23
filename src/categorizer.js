@@ -272,20 +272,30 @@ const CATALOG = BELGIAN_BRAND_CATALOG.map(({ category, keywords }) => ({
   })
 }));
 
+// Amounts, dates, accounts, phone numbers and references never leave the instance: every number goes,
+// except short digits that belong to a name (Q8, N26, 1Password). Keep in step with dropNumbers in public/app.js.
+function dropNumbers(text) {
+  return text
+    // IBANs, in one piece or in groups.
+    .replace(/\b[A-Z]{2}\d{2}(?:[A-Z0-9]{10,28}|(?:\s?[A-Z]{4})?(?:\s?\d{2,4}){3,})\b/gi, " ")
+    // Amounts with cents, even stuck to a word.
+    .replace(/(?:€|(?<!\p{L})eur(?:os?)?)?\s*(?:(?<![\p{L}\p{N}])\d{1,3}(?:[.'\s]\d{3})+|\d+)[.,]\d{2}(?!\d)\s*(?:€|eur(?:os?)?(?!\p{L}))?/giu, " ")
+    // Whole amounts, with the currency on either side.
+    .replace(/(?:€|(?<!\p{L})eur(?:os?)?)\s*\d[\d.,']*|(?<![\p{L}\p{N}])\d[\d.,']*\s*(?:€|eur(?:os?)?(?!\p{L}))|\d+(?:€|eur(?:os?)?(?!\p{L}))/giu, " ")
+    // "LIDL0423" keeps its name, any other word holding four digits is a reference.
+    .replace(/(\p{L}{4,})\d{4,}(?![\p{L}\p{N}])/gu, "$1 ")
+    .replace(/[\p{L}\p{N}]*\d{4,}[\p{L}\p{N}]*/gu, " ")
+    .replace(/(?<![\p{L}\p{N}])\d[\d\s.,:/'-]*(?![\p{L}\p{N}])/gu, " ")
+    .replace(/(?:^|\s)[-.,:+]+(?=\s|$)/g, " ").replace(/^[\s\-.,:+]+/, "");
+}
+
 /**
  * Strips Belgian/EU bank statement noise so raw descriptors like
  * "BCMC * SUMUP * DELHAIZE ETTERBEEK 1040 BE 19/12" become "delhaize".
  */
 export function cleanBankDescriptor(raw) {
-  let s = String(raw || "").trim();
+  let s = dropNumbers(String(raw || "")).trim();
   if (!s) return "";
-
-  // Remove IBANs, card numbers, long reference codes, dates, euro amounts
-  s = s
-    .replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{10,28}\b/gi, " ")
-    .replace(/\b\d{2}[\/\-.]\d{2}(?:[\/\-.]\d{2,4})?\b/g, " ")
-    .replace(/\b\d{4,}\b/g, " ")
-    .replace(/€\s?[\d.,]+/g, " ");
 
   // Remove common Belgian/European payment network prefixes
   const noisePrefixes = [

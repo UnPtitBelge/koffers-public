@@ -2087,6 +2087,17 @@ test("only ticked merchant names and category names are sent, after the button",
   assert.equal(a.status(), "No new category found.");
 });
 
+test("amounts written inside a merchant name are neither shown, sent nor learned", async () => {
+  const labels = ["Toutou 12,50 EUR", "Toutou 1 234,56 €", "TOUTOU 45 euros 05/12/2026", "Toutou BE68 5390 0754 7034", "Virement Toutou 539-0075470-34"];
+  const a = await suggest([{ category: "Pets", items: [0] }], { transactions: labels.map((merchant, i) => unsorted(String(i), merchant)) });
+  await a.ask();
+  assert.deepEqual(a.bodies[0].names, ["Toutou"]);
+  assert.match(a.elements.categoryNames.innerHTML, /Toutou<\/span> · 5 transactions/);
+  a.accept();
+  assert.ok(a.state.transactions.every(t => t.category === "Pets"));
+  assert.deepEqual(plain(a.state.rules.filter(r => r.category === "Pets").map(r => r.keyword)), ["toutou"]);
+});
+
 test("nothing changes before Accept, which keeps the totals and teaches one rule per merchant", async () => {
   const a = await suggest([{ category: "Pets", items: [0, 1] }]);
   await a.ask();

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, createSign } from "node:crypto";
 import worker from "../src/index.js";
-import { AI_MODEL, classifyLocal, classifyMerchantIntelligent, SPENDING_CATEGORIES } from "../src/categorizer.js";
+import { AI_MODEL, classifyLocal, classifyMerchantIntelligent, cleanBankDescriptor, SPENDING_CATEGORIES } from "../src/categorizer.js";
 import { suggestCategories } from "../src/categorySuggestions.js";
 
 const UNKNOWN = "Zyxwv Trading";
@@ -41,6 +41,35 @@ test("the lookup limit counts merchants that nobody recognizes", async t => {
   const items = Array.from({ length: 30 }, (_, i) => ({ id: String(i), merchant: "Zyxwv " + "abcdefghijklmnopqrstuvwxyzabcd"[i].repeat(5), amount: -5 }));
   const { sent } = await categorize(t, { items, allowExternal: true }, "no idea");
   assert.ok(sent.length > 0 && sent.length <= 16, String(sent.length));
+});
+
+// Bank labels often repeat the amount, the date or an account inside the merchant text.
+const NUMBERED = ["Zyxwv 12,50 EUR", "Zyxwv 12,50 €", "Zyxwv 12,50€", "Zyxwv EUR 12,50", "Zyxwv €12,50", "€ 12 Zyxwv", "Zyxwv 1.234,56 EUR",
+  "Zyxwv 1 234,56 €", "Zyxwv 1\u00a0234,56\u00a0€", "Zyxwv 1 234 €", "Zyxwv 45 euros", "Zyxwv 45EUR", "Zyxwv45,00EUR", "Zyxwv45EUR", "Zyxwv 12.50", "Zyxwv 12,-",
+  "Zyxwv -45,00", "Zyxwv 5/12/2026", "Zyxwv 2026-12-05", "Zyxwv 05.12", "Zyxwv 05/12/26 14:32", "Zyxwv BE68 5390 0754 7034", "Zyxwv BE68539007547034",
+  "Zyxwv NL91 ABNA 0417 1643 00", "Zyxwv 539-0075470-34", "Zyxwv 0470 12 34 56", "+++123/4567/89012+++ Zyxwv", "Zyxwv REF12345678", "Zyxwv1234"];
+
+test("no amount, date or account written inside a merchant name leaves the instance", async t => {
+  for (const merchant of NUMBERED) {
+    const { sent, prompts } = await categorize(t, { items: [{ id: "1", merchant, amount: -12.5 }], allowExternal: true });
+    t.mock.restoreAll();
+    const asked = sent.map(url => { const { searchParams } = new URL(url); return searchParams.get("q") || searchParams.get("search"); });
+    assert.deepEqual(asked, ["Zyxwv", "Zyxwv"], merchant);
+    assert.equal(JSON.parse(prompts[0]).messages[1].content, 'Merchant: "Zyxwv"', merchant);
+  }
+  let input;
+  const ai = { run: async (_, body) => { input = body; return { response: { groups: [] } }; } };
+  await suggestCategories({ json: async () => ({ names: NUMBERED, categories: [], lang: "fr", consent: true }) }, ai);
+  const { names } = JSON.parse(input.messages[1].content);
+  assert.deepEqual([...new Set(Object.values(names))], ["Zyxwv"]);
+  assert.equal(Object.keys(names).length, NUMBERED.length);
+});
+
+test("digits that belong to a name stay", () => {
+  for (const [merchant, name] of [["Q8 45,00 EUR", "Q8"], ["Q8 450,00 EUR", "Q8"], ["Q8 45 €", "Q8"], ["N26", "N26"], ["1Password", "1Password"], ["24h Zyxwv 3", "24h Zyxwv"],
+    ["C&A", "C&A"], ["Europcar 45", "Europcar"], ["LIDL0423", "LIDL"]]) assert.equal(cleanBankDescriptor(merchant), name, merchant);
+  for (const [merchant, category] of [["Trading 212", "Savings & Investing"], ["Century 21", "Kot / Housing"], ["Office 365", "Subscriptions"], ["Q8 45,00 EUR", "Transportation"],
+    ["LIDL0423", "Groceries"], ["4411", "Transportation"]]) assert.equal(categoryOf(merchant), category, merchant);
 });
 
 const categoryOf = (merchant, amount = -10, mcc = "") => classifyLocal({ merchant, amount, mcc })?.category;

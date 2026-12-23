@@ -3379,14 +3379,26 @@
 
   // ---------- CATEGORY SUGGESTIONS ----------
   const isUnsorted = (t) => t.category === "Other" && Number(t.amount) < 0 && !isExcluded(t);
-  const merchantKey = (t) => cleanMerchantLocal(t.merchant).toLowerCase();
+  // What the dialog shows is what leaves the browser. Keep in step with dropNumbers in src/categorizer.js.
+  function dropNumbers(text) {
+    return text
+      .replace(/\b[A-Z]{2}\d{2}(?:[A-Z0-9]{10,28}|(?:\s?[A-Z]{4})?(?:\s?\d{2,4}){3,})\b/gi, " ")
+      .replace(/(?:€|(?<!\p{L})eur(?:os?)?)?\s*(?:(?<![\p{L}\p{N}])\d{1,3}(?:[.'\s]\d{3})+|\d+)[.,]\d{2}(?!\d)\s*(?:€|eur(?:os?)?(?!\p{L}))?/giu, " ")
+      .replace(/(?:€|(?<!\p{L})eur(?:os?)?)\s*\d[\d.,']*|(?<![\p{L}\p{N}])\d[\d.,']*\s*(?:€|eur(?:os?)?(?!\p{L}))|\d+(?:€|eur(?:os?)?(?!\p{L}))/giu, " ")
+      .replace(/(\p{L}{4,})\d{4,}(?![\p{L}\p{N}])/gu, "$1 ")
+      .replace(/[\p{L}\p{N}]*\d{4,}[\p{L}\p{N}]*/gu, " ")
+      .replace(/(?<![\p{L}\p{N}])\d[\d\s.,:/'-]*(?![\p{L}\p{N}])/gu, " ")
+      .replace(/(?:^|\s)[-.,:+]+(?=\s|$)/g, " ").replace(/^[\s\-.,:+]+/, "");
+  }
+  const nameToSend = (merchant) => cleanMerchantLocal(dropNumbers(String(merchant || ""))).slice(0, 80);
+  const merchantKey = (t) => nameToSend(t.merchant).toLowerCase();
 
   function unsortedMerchants() {
     const found = new Map();
     for (const t of state.transactions.filter(isUnsorted)) {
       const key = merchantKey(t);
       if (!key) continue;
-      if (!found.has(key)) found.set(key, { key, name: cleanMerchantLocal(t.merchant).slice(0, 80), count: 0 });
+      if (!found.has(key)) found.set(key, { key, name: nameToSend(t.merchant), count: 0 });
       found.get(key).count++;
     }
     return [...found.values()].sort((a, b) => b.count - a.count).slice(0, 60);
@@ -3405,16 +3417,17 @@
       state.categories.push(name);
       state.budget.envelopes[name] ??= 0;
     }
-    const rules = new Map();
+    const sorted = new Set();
     let moved = 0;
     for (const t of state.transactions) {
       const key = isUnsorted(t) && merchantKey(t);
       if (!key || !keys.has(key)) continue;
       Object.assign(t, { category, catSource: "learned", isTransfer: false });
-      rules.set(key, t.merchant);
+      sorted.add(key);
       moved++;
     }
-    for (const merchant of rules.values()) learnRuleFromEdit(merchant, category);
+    // Learned from the name alone: a rule holding this payment's amount would never match the next one.
+    for (const name of sorted) learnRuleFromEdit(name, category);
     saveState();
     renderAll();
     showToast(L`${moved} transaction(s) moved to ${L(category)}.`);
