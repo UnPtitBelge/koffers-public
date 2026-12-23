@@ -1043,6 +1043,9 @@ tbody tr:hover { background: #f4f6ef; }
 }
 
 #firstSteps { margin-bottom: 18px; }
+#setupResume { margin-bottom: 14px; }
+#setupResume p { margin: 0 0 10px; font-size: 14px; line-height: 1.5; }
+#setupResume .btn { min-height: 48px; }
 #firstStepsList { list-style: none; padding: 0; margin: 0 0 4px; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 8px; counter-reset: step; }
 #firstStepsList button { width: 100%; min-height: 56px; display: grid; grid-template-columns: 26px 1fr; column-gap: 10px; align-items: center; text-align: left; padding: 9px 12px; border: 0; border-radius: 12px; background: var(--primary-soft); color: var(--primary); font: inherit; font-size: 14px; cursor: pointer; }
 #firstStepsList button::before { counter-increment: step; content: counter(step); grid-row: 1/3; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid currentColor; font-size: 12px; font-weight: 700; }
@@ -1052,9 +1055,28 @@ tbody tr:hover { background: #f4f6ef; }
 .language-field { max-width: 220px; }
 #guide section > * { margin-block: 0 14px; }
 #guide h2:focus { outline: none; }
+#guide[open] { display: flex; flex-direction: column; padding: 0; overflow: hidden; max-width: 540px; }
+.guide-head { padding: 20px 24px 0; }
+#guideProgress { display: block; width: 100%; height: 6px; margin-top: 8px; border: 0; border-radius: 3px; overflow: hidden; background: var(--primary-soft); accent-color: var(--primary); appearance: none; }
+#guideProgress::-webkit-progress-bar { background: var(--primary-soft); }
+#guideProgress::-webkit-progress-value { background: var(--primary); border-radius: 3px; }
+#guideProgress::-moz-progress-bar { background: var(--primary); }
+.guide-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 24px 6px; }
+.guide-why { font-size: 14px; line-height: 1.55; color: var(--text-muted); }
+.guide-accounts { list-style: none; padding: 0; display: grid; gap: 8px; }
+.guide-accounts:empty { display: none; }
+.guide-accounts li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 12px; background: var(--primary-soft); font-size: 14px; }
+.guide-accounts li > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.guide-accounts small,.split-choice small { display: block; color: var(--text-muted); font-size: 12px; }
+.guide-accounts button { min-width: 44px; min-height: 44px; }
+.split-choice { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; font-size: 14px; }
+.split-choice:has(:checked) { border-color: var(--primary); background: var(--primary-soft); }
+.split-choice[hidden] { display: none; }
+#guide [type=radio] { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; accent-color: var(--primary); }
+#gAddAccount { width: 100%; }
 #guide fieldset { border: 0; padding: 0; min-width: 0; }
 #guide legend { padding: 0; margin-bottom: 8px; }
-#guide input:not([type=checkbox]),#guide select { width: 100%; }
+#guide input:not([type=checkbox],[type=radio]),#guide select { width: 100%; }
 #guide [type=checkbox] { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; accent-color: var(--primary); }
 .guide-check { display: flex; align-items: center; gap: 9px; min-height: 44px; font-size: 13px; cursor: pointer; }
 .guide-check [type=checkbox] { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; accent-color: var(--primary); }
@@ -1066,8 +1088,17 @@ tbody tr:hover { background: #f4f6ef; }
 .guide-list strong { color: var(--primary); margin-right: 4px; }
 .guide-actions { display: grid; gap: 8px; }
 #gConnect { width: 100%; }
-.guide-footer #guideSkip { margin-right: auto; }
-@media (max-width:650px) { .guide-footer { flex-wrap: wrap; } }
+.guide-footer { margin: 0; padding: 14px 24px; border-top: 1px solid var(--border); }
+.guide-footer #guideSkip { margin-right: auto; border-color: transparent; background: transparent; box-shadow: none; color: var(--text-muted); }
+@media (max-width:650px) {
+  #guide[open] { position: fixed; inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
+  .guide-head { padding: calc(14px + env(safe-area-inset-top)) 18px 0; }
+  .guide-body { padding: 16px 18px 6px; }
+  .guide-footer { padding: 10px 18px calc(10px + env(safe-area-inset-bottom)); gap: 8px; }
+  .guide-footer .btn { min-height: 48px; }
+  #setupResume .btn { width: 100%; }
+  #guide .form-grid { gap: 10px; }
+}
 
 /* Keep the page title and its buttons on one line on phones. */
 @media (max-width:699px) {

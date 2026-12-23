@@ -70,6 +70,10 @@
             <h2 class="card-title">First steps</h2>
             <span class="pill pill-info" id="firstStepsCount"></span>
           </div>
+          <div id="setupResume">
+            <p>Five minutes and your accounts, budget and savings are in place. Your progress is saved at each step.</p>
+            <button class="btn btn-primary" id="resumeGuide" type="button"></button>
+          </div>
           <ol id="firstStepsList"></ol>
           <button class="idea-link" id="hideFirstSteps" type="button">Hide this list</button>
         </div>
@@ -679,21 +683,23 @@
 
   <!-- FIRST-LAUNCH GUIDE -->
   <dialog class="modal" id="guide" aria-labelledby="guideTitle">
-    <div class="card-label" id="guideCount"></div>
-    <section data-guide-step="0">
+    <div class="guide-head"><div class="card-label" id="guideCount"></div><progress id="guideProgress" aria-hidden="true"></progress></div>
+    <div class="guide-body">
+    <section data-guide-step="welcome">
       <label class="field language-field">Language / Langue
         <select data-language><option value="en">English</option><option value="fr">Français</option></select></label>
       <h2 class="card-title" id="guideTitle" tabindex="-1">Know what you can still spend</h2>
-      <p>Koffers turns your income and fixed costs into a monthly plan. Setting it up takes about three minutes.</p>
+      <p>Answer a few short questions and Koffers is ready to use. It takes about five minutes.</p>
       <ul class="guide-list">
-        <li><strong>Plan</strong> with a salary, shifts, self-employment or support.</li>
-        <li><strong>Follow</strong> your spending from a bank statement or by hand.</li>
-        <li><strong>Compare</strong> ways to save, invest or prepare for exams.</li>
+        <li><strong>Your month</strong> What comes in and what you must pay.</li>
+        <li><strong>Your accounts</strong> Their names and current balances.</li>
+        <li><strong>Your plans</strong> Savings, a goal and spending limits.</li>
       </ul>
-      <p class="muted">Your figures stay in this browser and in your private vault if sync is on. You can change every answer later.</p>
+      <p class="muted">Estimates are fine and you can change every answer later. If you leave, the guide resumes where you stopped.</p>
     </section>
-    <section data-guide-step="1" hidden>
-      <h2 class="card-title" tabindex="-1">Describe your month</h2>
+    <section data-guide-step="income" hidden>
+      <h2 class="card-title" tabindex="-1">Where does your money come from?</h2>
+      <p class="guide-why">Koffers adds up your usual income to plan the month. Tick everything that applies.</p>
       <label class="field">Studies
         <select id="gStudies">
           <option value="unspecified">Prefer not to say</option>
@@ -710,46 +716,99 @@
           <label><input type="checkbox" id="g-fixedSupport"> Support or other</label>
         </div>
       </fieldset>
+    </section>
+    <section data-guide-step="amounts" hidden>
+      <h2 class="card-title" tabindex="-1">How much in a normal month?</h2>
+      <p class="guide-why">Enter what reaches your account, after tax. If it varies, choose a cautious month. The Budget page can also test a month with less income.</p>
       <div class="form-grid">
-        <label class="field" hidden>Net salary (€)<input type="number" id="gSalary" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
-        <label class="field" hidden>Hourly pay (€/h)<input type="number" id="gRate" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
-        <label class="field" hidden>Hours per month<input type="number" id="gHours" inputmode="decimal" step="any" min="0" /></label>
-        <label class="field" hidden>Net self-employment (€)<input type="number" id="gIndependent" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
-        <label class="field" hidden>Support or other (€)<input type="number" id="gSupport" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
-        <label class="field">Essentials (€)<input type="number" id="gEssentials" class="sensitive" inputmode="decimal" step="any" min="0" placeholder="Rent, groceries, transport…" /></label>
+        <label class="field">Net salary (€)<input type="number" id="gSalary" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field">Hourly pay (€/h)<input type="number" id="gRate" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field">Hours per month<input type="number" id="gHours" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field">Net self-employment (€)<input type="number" id="gIndependent" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field">Support or other (€)<input type="number" id="gSupport" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
       </div>
       <label class="guide-check" id="gTrackField" hidden><input type="checkbox" id="gTrack"> Count these hours towards my Student@work quota</label>
+      <p class="insight-item sensitive" id="gIncomeResult" role="status"></p>
+    </section>
+    <section data-guide-step="essentials" hidden>
+      <h2 class="card-title" tabindex="-1">What do you have to pay?</h2>
+      <p class="guide-why">These are the costs you cannot skip. Overview takes them off your income to show what you can really spend.</p>
+      <div class="form-grid" id="gEssentials">
+        <label class="field">Housing (€)<input type="number" id="gRent" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field">Groceries (€)<input type="number" id="gFood" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field">Transport (€)<input type="number" id="gTransport" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field">Phone, energy and insurance (€)<input type="number" id="gBills" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field">Other essentials (€)<input type="number" id="gOther" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+      </div>
       <p class="insight-item sensitive" id="gResult" role="status"></p>
     </section>
-    <section data-guide-step="2" hidden>
-      <h2 class="card-title" tabindex="-1">Add your main account</h2>
-      <p class="muted">Koffers can never move your money. You can add more accounts, or a shared one, in Banks.</p>
+    <section data-guide-step="accounts" hidden>
+      <h2 class="card-title" tabindex="-1">Add your accounts</h2>
+      <p class="guide-why">Balances make up your net worth on Overview. You can add a shared account and choose your share. Koffers can never move your money.</p>
+      <ul class="guide-accounts" id="gAccounts"></ul>
       <label class="field">Bank
         <select id="gBank"></select>
       </label>
       <div class="form-grid" id="gAccountFields" hidden>
-        <label class="field">Account name<input type="text" id="gAccount" maxlength="60" placeholder="Everyday" autocomplete="off" /></label>
+        <label class="field">Account type
+          <select id="gKind">
+            <option value="Checking">Everyday account</option>
+            <option value="Savings">Savings account</option>
+            <option value="shared">Shared account</option>
+          </select>
+        </label>
+        <label class="field">Account name<input type="text" id="gAccount" maxlength="60" autocomplete="off" /></label>
         <label class="field">Current balance (€)<input type="number" id="gBalance" class="sensitive" required inputmode="decimal" step="any" /></label>
+        <label class="field" id="gShareField">My share (%)<input type="number" id="gShare" required inputmode="numeric" min="1" max="100" value="50" /></label>
       </div>
+      <button class="btn" id="gAddAccount" type="button" hidden>Save and add another account</button>
       <button class="btn" id="gConnect" type="button" hidden></button>
     </section>
-    <section data-guide-step="3" hidden>
-      <h2 class="card-title" tabindex="-1">Add your first transactions</h2>
+    <section data-guide-step="split" hidden>
+      <h2 class="card-title" tabindex="-1">How do you want to use the rest?</h2>
+      <p class="guide-why sensitive" id="gSplitIntro"></p>
+      <fieldset id="gSplits">
+        <legend class="sr-only">Monthly split</legend>
+        <label class="split-choice"><input type="radio" name="gSplit" value="balanced"><span><strong>Balanced</strong><small class="sensitive"></small></span></label>
+        <label class="split-choice"><input type="radio" name="gSplit" value="reserve"><span><strong>Reserve first</strong><small class="sensitive"></small></span></label>
+        <label class="split-choice"><input type="radio" name="gSplit" value="free"><span><strong>More free money</strong><small class="sensitive"></small></span></label>
+        <label class="split-choice"><input type="radio" name="gSplit" value=""><span><strong>Keep my current split</strong><small class="sensitive"></small></span></label>
+      </fieldset>
+      <p class="muted">The reserve covers surprises. These are starting points, not advice, and Koffers moves no money. Change the exact shares in Budget.</p>
+    </section>
+    <section data-guide-step="goal" hidden>
+      <h2 class="card-title" tabindex="-1">Are you saving for something?</h2>
+      <p class="guide-why">A trip, a laptop, a deposit. Plans follows your progress and estimates when you will get there. Leave this empty if you have no goal.</p>
+      <label class="field">Goal<input type="text" id="gGoalName" maxlength="60" autocomplete="off" placeholder="Trip, laptop, deposit…" /></label>
+      <div class="form-grid">
+        <label class="field">Amount needed (€)<input type="number" id="gGoalTarget" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field">Already saved (€)<input type="number" id="gGoalSaved" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+        <label class="field">Set aside each month (€)<input type="number" id="gGoalMonthly" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
+      </div>
+      <p class="insight-item sensitive" id="gGoalResult" role="status"></p>
+    </section>
+    <section data-guide-step="limits" hidden>
+      <h2 class="card-title" tabindex="-1">Set a few spending limits</h2>
+      <p class="guide-why">Overview tells you when you go over one. Leave a field empty for no limit. After a few months, Budget suggests limits based on your habits.</p>
+      <div class="form-grid" id="gLimits">
+        <label class="field">Dining and cafés (€)<input type="number" id="gLimitDining" class="sensitive" inputmode="decimal" step="any" min="0" data-limit="Dining &amp; Cafés" /></label>
+        <label class="field">Shopping (€)<input type="number" id="gLimitShopping" class="sensitive" inputmode="decimal" step="any" min="0" data-limit="Shopping" /></label>
+        <label class="field">Subscriptions (€)<input type="number" id="gLimitSubs" class="sensitive" inputmode="decimal" step="any" min="0" data-limit="Subscriptions" /></label>
+        <label class="field">Groceries (€)<input type="number" id="gLimitFood" class="sensitive" inputmode="decimal" step="any" min="0" data-limit="Groceries" /></label>
+      </div>
+      <p class="insight-item sensitive" id="gLimitResult" role="status"></p>
+    </section>
+    <section data-guide-step="start" hidden>
+      <h2 class="card-title" tabindex="-1">Koffers is ready</h2>
+      <ul class="guide-list sensitive" id="gSummary"></ul>
+      <p class="guide-why">One last thing: your transactions. Koffers sorts them by category and compares them with your plan. A CSV statement from your bank fills several months at once.</p>
       <div class="guide-actions">
         <button class="btn" id="gImport" type="button">Import a bank statement (CSV)</button>
         <button class="btn" id="gManual" type="button">Enter an expense by hand</button>
       </div>
-      <h3 class="card-label">Where to find things</h3>
-      <ul class="guide-list">
-        <li><strong>Overview</strong> What is left this month and what needs attention.</li>
-        <li><strong>Activity</strong> Every transaction and its category.</li>
-        <li><strong>Budget</strong> Income, savings split and spending limits.</li>
-        <li><strong>Plans</strong> Simulations and your savings goal.</li>
-        <li><strong>Invest</strong> Holdings and growth projections.</li>
-        <li><strong>Banks</strong> Accounts, connections and statements.</li>
-        <li><strong>My account</strong> Encryption, backups, language and this guide.</li>
-      </ul>
+      <p class="muted">On the go, use the + button to add an expense. The guide, your backups and the language are in My account.</p>
     </section>
+    </div>
     <div class="entry-actions guide-footer">
       <button class="btn" id="guideSkip" type="button">Finish later</button>
       <button class="btn" id="guideBack" type="button" hidden>Back</button>

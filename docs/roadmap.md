@@ -57,7 +57,7 @@ For example, €1,155 retained income less €800 essentials, €300 reserved an
 
 ## First launch
 
-- [x] Open a four-step guide on a confirmed empty vault, covering income, essentials, a main account and first transactions. Wait for the cloud copy before opening it. Keep a list of first steps on Overview until everything is done or the user hides it.
+- [x] Open a guide on a confirmed empty vault, covering income, essentials, several accounts, the monthly split, a goal, spending limits and first transactions. Resume it at the same step after a reload, or from Overview once closed. Wait for the cloud copy before opening it. Keep a list of first steps on Overview until everything is done or the user hides it.
 - [x] Offer the interface in English and French, with the browser language as the default.
 - [ ] Translate the interface into Dutch.
 

@@ -32,6 +32,7 @@
       }
     }
   }
+  const GUIDE_STEPS = ["welcome", "income", "amounts", "essentials", "accounts", "split", "goal", "limits", "start"];
   const CATEGORIES = [
     "Income", "Salary", "Self-employment", "Student Paycheck",
     "Allowance / Support",
@@ -80,8 +81,10 @@
     return {
       version: 2,
       updatedAt: 0,
-      // First-launch guide: "new", "started" or "hidden".
+      // First-launch guide: "new", "started", "later" (closed on purpose) or "hidden".
       guide: "new",
+      // Where to resume a guide left halfway, or empty.
+      guideStep: "",
       // Sending unknown merchant names to outside services is opt-in.
       merchantLookup: false,
       accounts: [],
@@ -170,6 +173,7 @@
       version: 2,
       updatedAt: Number(raw.updatedAt) || 0,
       guide: raw.guide || (hasMeaningfulState(raw) ? "hidden" : "new"),
+      guideStep: GUIDE_STEPS.includes(raw.guideStep) ? raw.guideStep : "",
       portfolioMeta: { ...base.portfolioMeta, ...(raw.portfolioMeta || {}) },
       budget: {
         ...base.budget,
@@ -1062,18 +1066,21 @@
   // ---------- FIRST-LAUNCH GUIDE ----------
   // A new browser looks empty until the cloud copy is read. Never open the guide before that.
   function guideNeeded() {
-    return state.guide === "new" && edgeStatus.ok && !conflict &&
-      (!edgeStatus.kvEnabled || Boolean(base)) && !hasMeaningfulState(state);
+    return edgeStatus.ok && !conflict && (!edgeStatus.kvEnabled || Boolean(base)) &&
+      (state.guide === "started" ? Boolean(state.guideStep) : state.guide === "new" && !hasMeaningfulState(state));
   }
+
+  // The guide was left halfway, or the month was never described.
+  const setupUnfinished = () => Boolean(state.guideStep) || !firstSteps()[0].done;
 
   function firstSteps() {
     const b = state.budget;
     const limits = [b.envelopes, ...Object.values(b.limitsByScope || {})].some(set => Object.values(set).some(v => Number(v) > 0));
     return [
-      { title: L("Describe your month"), detail: L("Income and essentials"), target: "guide", done: b.survivalBaseline > 0 && incomeSources(b).length > 0 },
-      { title: L("Add an account"), detail: L("Name and current balance"), target: "account", done: state.accounts.length > 0 },
+      { title: L("Describe your month"), detail: L("Income and essentials"), target: "income", done: b.survivalBaseline > 0 && incomeSources(b).length > 0 },
+      { title: L("Add an account"), detail: L("Name and current balance"), target: "accounts", done: state.accounts.length > 0 },
       { title: L("Add transactions"), detail: L("Statement or first expense"), target: "banks", done: state.transactions.length > 0 },
-      { title: L("Set a goal or a limit"), detail: L("Compare plans or cap a category"), target: "plans", done: Number(b.goal?.target) > 0 || limits }
+      { title: L("Set a goal or a limit"), detail: L("Compare plans or cap a category"), target: "goal", done: Number(b.goal?.target) > 0 || limits }
     ];
   }
 
@@ -1083,27 +1090,50 @@
     const card = document.getElementById("firstSteps");
     card.hidden = state.guide === "hidden" || !left;
     if (card.hidden) return;
+    document.getElementById("setupResume").hidden = !setupUnfinished();
+    document.getElementById("resumeGuide").textContent = state.guideStep ? L("Continue my setup") : L("Set up my budget");
     document.getElementById("firstStepsCount").textContent = L`${steps.length - left} of ${steps.length}`;
     document.getElementById("firstStepsList").innerHTML = steps.map(s => `<li class="${s.done ? "done" : ""}">
       <button type="button" data-step-target="${s.target}"><strong>${s.title}</strong><small>${s.done ? L("Done") : s.detail}</small></button></li>`).join("");
   }
 
-  // Returns a new budget. Unticked sources are cleared so they never count twice.
+  // Reserve and investment shares. Whatever is left, minus the goal, stays free.
+  const SPLITS = { balanced: [45, 30], reserve: [65, 10], free: [25, 15] };
+
+  // Skip the questions that do not apply.
+  function guideSteps(answers, budget) {
+    const plan = monthlyPlan(budget), sources = Object.values(answers.sources || {});
+    return GUIDE_STEPS.filter(name => name === "amounts" ? sources.some(Boolean) : name === "split" ? plan.surplus > 0 : true);
+  }
+
+  // Returns a new budget and only changes what was answered. Unticked sources are cleared so they never count twice.
   function applyGuideBudget(budget, answers) {
     const amount = n => Math.max(0, Number(n) || 0);
-    const on = answers.sources || {};
-    const tracked = answers.trackHours && on.hourlyRate && answers.studies !== "notStudying";
-    return {
-      ...budget,
-      studies: answers.studies,
-      salary: on.salary ? amount(answers.salary) : 0,
-      independent: on.independent ? amount(answers.independent) : 0,
-      hourlyRate: on.hourlyRate ? amount(answers.hourlyRate) : 0,
-      hoursMonth: on.hourlyRate ? amount(answers.hoursMonth) : 0,
-      fixedSupport: on.fixedSupport ? amount(answers.fixedSupport) : 0,
-      survivalBaseline: amount(answers.survivalBaseline),
-      tracking: tracked ? "hourly" : budget.tracking === "separate" && answers.studies !== "notStudying" ? "separate" : "off"
-    };
+    const next = { ...budget };
+    if (answers.sources) {
+      const on = answers.sources;
+      const tracked = answers.trackHours && on.hourlyRate && answers.studies !== "notStudying";
+      Object.assign(next, {
+        studies: answers.studies,
+        salary: on.salary ? amount(answers.salary) : 0,
+        independent: on.independent ? amount(answers.independent) : 0,
+        hourlyRate: on.hourlyRate ? amount(answers.hourlyRate) : 0,
+        hoursMonth: on.hourlyRate ? amount(answers.hoursMonth) : 0,
+        fixedSupport: on.fixedSupport ? amount(answers.fixedSupport) : 0,
+        tracking: tracked ? "hourly" : budget.tracking === "separate" && answers.studies !== "notStudying" ? "separate" : "off"
+      });
+    }
+    if (answers.survivalBaseline !== undefined) next.survivalBaseline = amount(answers.survivalBaseline);
+    if (answers.essentials) next.survivalBaseline = answers.essentials.reduce((sum, n) => sum + Math.round(amount(n) * 100), 0) / 100;
+    if (Object.hasOwn(SPLITS, answers.split || "")) [next.sweepBufferPct, next.sweepInvestPct] = SPLITS[answers.split];
+    if (answers.goal) {
+      const { name, target, saved, monthly } = answers.goal, plan = monthlyPlan(next);
+      next.goal = { name: String(name || "").trim(), target: amount(target), saved: amount(saved) };
+      if (plan.surplus > 0 && amount(monthly) !== plan.toAside) {
+        next.sweepAsidePct = Math.min(100 - plan.bufPct - plan.invPct, Math.round(amount(monthly) / plan.surplus * 1e6) / 1e4);
+      }
+    }
+    return next;
   }
 
   // ---------- RENDER OVERVIEW ----------
@@ -2778,7 +2808,7 @@
 
   function addAccount(fields) {
     const account = {
-      id: `acc-${Date.now()}`, customName: true, ownership: "personal", sharePct: 100,
+      id: `acc-${crypto.randomUUID()}`, customName: true, ownership: "personal", sharePct: 100,
       sharedWith: "", iban: "", rawIban: "", connected: true, ...fields
     };
     state.accounts.push(account);
@@ -2829,18 +2859,36 @@
     const el = id => document.getElementById(id);
     const dialog = el("guide");
     const SOURCES = { salary: ["gSalary"], independent: ["gIndependent"], hourlyRate: ["gRate", "gHours"], fixedSupport: ["gSupport"] };
-    const LAST = 3;
-    let step = 0, accountId = "";
+    const ESSENTIALS = ["gRent", "gFood", "gTransport", "gBills", "gOther"];
+    const limitFields = [...dialog.querySelectorAll("[data-limit]")];
+    const splits = [...dialog.querySelectorAll("[name=gSplit]")];
+    let step = "welcome", added = [], resumable = false;
 
-    const answers = () => ({
+    const income = () => ({
       studies: el("gStudies").value, trackHours: el("gTrack").checked,
       sources: Object.fromEntries(Object.keys(SOURCES).map(key => [key, el("g-" + key).checked])),
       salary: el("gSalary").value, independent: el("gIndependent").value, hourlyRate: el("gRate").value,
-      hoursMonth: el("gHours").value, fixedSupport: el("gSupport").value, survivalBaseline: el("gEssentials").value
+      hoursMonth: el("gHours").value, fixedSupport: el("gSupport").value
     });
+    // Each step only answers its own question, so opening one from the list changes nothing else.
+    const answers = (name = step) => ({
+      income, amounts: income,
+      essentials: () => ({ essentials: ESSENTIALS.map(id => el(id).value) }),
+      split: () => ({ split: splits.find(s => s.checked)?.value }),
+      goal: () => ({ goal: { name: el("gGoalName").value, target: el("gGoalTarget").value, saved: el("gGoalSaved").value, monthly: el("gGoalMonthly").value } })
+    }[name]?.() || {});
+    const draft = () => applyGuideBudget(state.budget, answers());
+    const steps = () => guideSteps(income(), draft());
+
+    function renderAccounts() {
+      el("gAccounts").innerHTML = state.accounts.map(a => `<li><span><strong>${escapeHtml(a.name)}</strong>
+        <small>${escapeHtml(a.bank)} · ${a.ownership === "shared" ? L("Shared") : L("Personal")}</small></span>
+        <span class="sensitive">${a.balance == null ? L("Unavailable") : fmtEUR(a.balance)}</span>
+        ${added.includes(a.id) ? `<button class="btn btn-sm" type="button" data-remove-account="${escapeHtml(a.id)}" aria-label="${L`Remove ${escapeHtml(a.name)}`}">✕</button>` : ""}</li>`).join("");
+    }
 
     function refresh() {
-      const { sources, studies } = answers();
+      const { sources, studies } = income();
       for (const [key, ids] of Object.entries(SOURCES)) {
         for (const id of ids) {
           el(id).closest("label").hidden = !sources[key];
@@ -2848,104 +2896,206 @@
         }
       }
       el("gTrackField").hidden = studies === "notStudying" || !sources.hourlyRate;
-      const plan = monthlyPlan(applyGuideBudget(state.budget, answers()));
+      const budget = draft(), plan = monthlyPlan(budget);
+      el("gIncomeResult").textContent = plan.totalIncome ? L`${fmtEUR(plan.totalIncome)} of income in a normal month.` : L("Enter at least one amount to see your total.");
       el("gResult").textContent = !plan.totalIncome || !plan.baseline ? L("Add an income and your essentials to see what is left.")
         : plan.shortfall > 0 ? L`Essentials exceed this income by ${fmtEUR(plan.shortfall)}. You can still continue.`
-        : L`${fmtEUR(plan.totalIncome - plan.baseline)} left after essentials, including ${fmtEUR(plan.toFun)} to spend freely. You can change the split later in Budget.`;
+        : L`${fmtEUR(plan.surplus)} left after essentials.`;
+
+      const chosen = Boolean(el("gBank").value), shared = el("gKind").value === "shared";
       const bank = BELGIAN_BANKS.find(b => b.name === el("gBank").value);
       const live = edgeStatus.enableBankingEnabled && bank && !bank.auth.includes("Manual");
-      el("gAccountFields").hidden = !el("gBank").value;
-      for (const id of ["gAccount", "gBalance"]) el(id).disabled = !el("gBank").value;
+      el("gAccountFields").hidden = el("gAddAccount").hidden = !chosen;
+      for (const id of ["gAccount", "gBalance"]) el(id).disabled = !chosen;
+      el("gShare").disabled = !chosen || !shared;
+      el("gShareField").hidden = !shared;
+      el("gAccount").placeholder = accountName();
       el("gConnect").hidden = !live;
       if (live) el("gConnect").textContent = L`Connect ${bank.name} automatically`;
+
+      el("gSplitIntro").textContent = L`You have ${fmtEUR(plan.surplus)} left after essentials each month. Koffers splits it so you know what is safe to spend.`;
+      for (const input of splits) {
+        const p = monthlyPlan(applyGuideBudget(state.budget, { split: input.value }));
+        input.closest("label").querySelector("small").textContent = L`${fmtEUR(p.toBuffer)} reserve · ${fmtEUR(p.toInvest)} invested · ${fmtEUR(p.toFun + p.toAside)} free`;
+      }
+      const room = Math.round((plan.toFun + plan.toAside) * 100) / 100;
+      el("gGoalMonthly").closest("label").hidden = el("gGoalMonthly").disabled = !room;
+      el("gGoalMonthly").max = room;
+      const goal = goalProgress(budget.goal, Math.round(plan.toAside * 100));
+      el("gGoalResult").hidden = !goal.target;
+      el("gGoalResult").textContent = !goal.left ? L("Goal reached.")
+        : goal.months === null ? L`${fmtEUR(goal.left / 100)} left. Set something aside each month to see when you will get there.`
+        : L`About ${goal.months} ${goal.months === 1 ? L("month") : L("months")} to go. ${fmtEUR(plan.toFun)} stays free each month.`;
+
+      const limits = limitFields.reduce((sum, f) => sum + (f.dataset.limit === "Groceries" ? 0 : Math.max(0, Number(f.value) || 0)), 0);
+      el("gLimitResult").hidden = !plan.totalIncome;
+      el("gLimitResult").textContent = limits > plan.toFun ? L`These limits add up to ${fmtEUR(limits)}, more than your ${fmtEUR(plan.toFun)} of free money.`
+        : L`You have ${fmtEUR(plan.toFun)} of free money each month. Groceries are already in your essentials.`;
+    }
+
+    const accountName = () => ({ Savings: L("Savings"), shared: L("Shared account") })[el("gKind").value] || L("Everyday");
+
+    function renderSummary() {
+      const plan = monthlyPlan(), goal = state.budget.goal;
+      const limits = Object.values(limitsFor("personal")).filter(v => Number(v) > 0).length;
+      const lines = [
+        [L("To spend freely"), plan.totalIncome ? L`${fmtEUR(plan.toFun)} per month` : ""],
+        [L("Accounts"), state.accounts.length || ""],
+        [L("Goal"), goal.target > 0 ? escapeHtml(goal.name || fmtEUR(goal.target)) : ""],
+        [L("Spending limits"), limits || ""]
+      ];
+      el("gSummary").innerHTML = lines.map(([label, value]) => `<li><strong>${label}</strong> ${value || L("Later")}</li>`).join("");
     }
 
     function show(next) {
-      step = next;
-      dialog.querySelectorAll("[data-guide-step]").forEach(s => { s.hidden = Number(s.dataset.guideStep) !== step; });
-      el("guideCount").textContent = L`Step ${step + 1} of ${LAST + 1}`;
-      el("guideBack").hidden = !step;
-      el("guideNext").textContent = step === LAST ? L("Go to my overview") : step ? L("Continue") : L("Set up my budget");
-      el("guideSkip").hidden = step === LAST;
+      const list = steps();
+      step = list.includes(next) ? next : list[1];
+      const at = list.indexOf(step), last = step === "start";
+      dialog.querySelectorAll("[data-guide-step]").forEach(s => { s.hidden = s.dataset.guideStep !== step; });
+      // Some steps depend on the answers, so a total would change along the way.
+      el("guideCount").textContent = L`Step ${at + 1}`;
+      el("guideProgress").max = GUIDE_STEPS.length;
+      el("guideProgress").value = GUIDE_STEPS.indexOf(step) + 1;
+      el("guideBack").hidden = !at;
+      el("guideNext").textContent = last ? L("Go to my overview") : at ? L("Continue") : L("Start");
+      // Closing a welcome message is a reflex: let people see the first question before offering to leave.
+      el("guideSkip").hidden = last || !at;
+      if (last) renderSummary();
+      renderAccounts();
       refresh();
       dialog.querySelector(`[data-guide-step="${step}"] h2`).focus();
-      dialog.scrollTop = 0;
+      dialog.querySelector(".guide-body").scrollTop = 0;
+      // Phones often reload the page when someone checks a balance in another app.
+      if (at && resumable && (state.guideStep !== step || state.guide !== "started")) {
+        state.guide = "started";
+        state.guideStep = step;
+        saveState();
+      }
     }
 
-    function open(at = 0) {
-      const b = state.budget;
-      accountId = "";
+    function open(at = "welcome") {
+      const b = state.budget, plan = monthlyPlan();
+      added = [];
+      // Reopening a finished setup to change one answer must not mark it as unfinished.
+      resumable = state.guide !== "hidden" && setupUnfinished();
       el("gStudies").value = b.studies;
       el("gTrack").checked = b.tracking === "hourly";
       for (const [id, key] of [["gSalary", "salary"], ["gIndependent", "independent"], ["gRate", "hourlyRate"],
-        ["gHours", "hoursMonth"], ["gSupport", "fixedSupport"], ["gEssentials", "survivalBaseline"]]) el(id).value = b[key] || "";
+        ["gHours", "hoursMonth"], ["gSupport", "fixedSupport"], ["gOther", "survivalBaseline"]]) el(id).value = b[key] || "";
+      for (const id of ESSENTIALS.slice(0, -1)) el(id).value = "";
       for (const key of Object.keys(SOURCES)) el("g-" + key).checked = b[key] > 0;
-      el("gBank").innerHTML = `<option value="">${L("Choose later")}</option>` + BELGIAN_BANKS.map(bank =>
+      el("gBank").innerHTML = `<option value="">${L("Choose a bank")}</option>` + BELGIAN_BANKS.map(bank =>
         `<option>${escapeHtml(bank.name)}</option>`).join("") + `<option value="Other">${L("Other")}</option>`;
-      el("gAccount").value = el("gBalance").value = "";
+      clearAccount();
+      const preset = Object.keys(SPLITS).find(k => SPLITS[k][0] === plan.bufPct && SPLITS[k][1] === plan.invPct) || "";
+      splits.forEach(input => { input.checked = input.value === preset; });
+      splits.at(-1).closest("label").hidden = Boolean(preset);
+      el("gGoalName").value = b.goal.name;
+      el("gGoalTarget").value = b.goal.target || "";
+      el("gGoalSaved").value = b.goal.saved || "";
+      el("gGoalMonthly").value = plan.toAside || "";
+      const limits = limitsFor("personal");
+      limitFields.forEach(f => { f.value = limits[f.dataset.limit] || ""; });
       dialog.showModal();
       show(at);
     }
 
+    function clearAccount() {
+      el("gBank").value = el("gAccount").value = el("gBalance").value = "";
+      el("gKind").value = "Checking";
+      el("gShare").value = 50;
+    }
+
+    const valid = () => ![...dialog.querySelectorAll(`[data-guide-step="${step}"] input`)].some(input => !input.disabled && !input.reportValidity());
+
+    function saveAccount() {
+      const kind = el("gKind").value, shared = kind === "shared";
+      added.push(addAccount({
+        bank: el("gBank").value, name: el("gAccount").value.trim() || accountName(), balance: el("gBalance").valueAsNumber,
+        type: shared ? "Checking" : kind, ownership: shared ? "shared" : "personal", sharePct: shared ? Number(el("gShare").value) : 100
+      }).id);
+      clearAccount();
+    }
+
     // Keep each confirmed step, even if the user closes the guide afterwards.
     function saveStep() {
-      const section = dialog.querySelector(`[data-guide-step="${step}"]`);
-      if ([...section.querySelectorAll("input")].some(input => !input.disabled && !input.reportValidity())) return false;
-      if (step === 1) state.budget = applyGuideBudget(state.budget, answers());
-      if (step === 2 && el("gBank").value) {
-        const fields = { bank: el("gBank").value, name: el("gAccount").value.trim() || L("Everyday"), balance: el("gBalance").valueAsNumber };
-        const existing = state.accounts.find(a => a.id === accountId);
-        // Going back edits the same account instead of adding it twice.
-        if (existing) Object.assign(existing, fields);
-        else accountId = addAccount({ ...fields, type: "Checking" }).id;
+      if (!valid()) return false;
+      state.budget = draft();
+      if (step === "accounts" && el("gBank").value) saveAccount();
+      if (step === "limits") {
+        const before = limitsFor("personal");
+        for (const f of limitFields) if ((Number(f.value) || 0) !== (Number(before[f.dataset.limit]) || 0)) setLimit(f.dataset.limit, Number(f.value) || 0, "personal");
       }
-      state.guide = "started";
+      if (state.guide === "new") state.guide = "started";
       saveState();
       renderAll();
       return true;
     }
 
-    function skip() {
-      if (state.guide === "new") {
-        state.guide = "started";
-        saveState();
-      }
+    function finish() {
       dialog.close();
+      if (!resumable) return;
+      const done = step === "start";
+      state.guide = done ? "started" : "later";
+      if (done) state.guideStep = "";
+      saveState();
+      renderFirstSteps();
+      if (!done) showToast(L("Continue your setup here whenever you like."));
     }
 
+    const move = by => { const list = steps(); show(list[list.indexOf(step) + by]); };
     el("guideNext").addEventListener("click", () => {
-      if (step === LAST) { dialog.close(); switchView("overview"); return; }
-      if (step && !saveStep()) return;
-      show(step + 1);
+      if (step === "start") { finish(); switchView("overview"); return; }
+      if (step !== "welcome" && !saveStep()) return;
+      move(1);
     });
-    el("guideBack").addEventListener("click", () => show(step - 1));
-    el("guideSkip").addEventListener("click", skip);
-    dialog.addEventListener("cancel", event => { event.preventDefault(); skip(); });
+    el("guideBack").addEventListener("click", () => move(-1));
+    el("guideSkip").addEventListener("click", finish);
+    dialog.addEventListener("cancel", event => { event.preventDefault(); finish(); });
     dialog.addEventListener("input", refresh);
+    dialog.addEventListener("keydown", event => {
+      if (event.key === "Enter" && event.target.matches("input:not([type=checkbox],[type=radio])")) el("guideNext").click();
+    });
+    el("gAddAccount").addEventListener("click", () => {
+      if (!valid()) return;
+      saveAccount();
+      saveState();
+      renderAll();
+      renderAccounts();
+      refresh();
+      el("gBank").focus();
+    });
+    el("gAccounts").addEventListener("click", event => {
+      const id = event.target.closest("[data-remove-account]")?.dataset.removeAccount;
+      if (!id) return;
+      state.accounts = state.accounts.filter(a => a.id !== id);
+      added = added.filter(a => a !== id);
+      saveState();
+      renderAll();
+      renderAccounts();
+      el("gBank").focus();
+    });
     el("gConnect").addEventListener("click", () => {
       const label = el("gBank").value;
-      skip();
+      finish();
       switchView("banks");
       el("bankSearch").value = "";
       renderBanks();
       [...document.querySelectorAll("[data-connect-bank]")].find(b => b.dataset.bankLabel === label)?.click();
     });
     el("gImport").addEventListener("click", () => {
-      dialog.close();
+      finish();
       switchView("banks");
-      if (accountId) el("csvTargetAccount").value = accountId;
+      if (added.length) el("csvTargetAccount").value = added[0];
       el("csvCard").scrollIntoView({ block: "center" });
       el("chooseCsv").focus();
     });
     el("gManual").addEventListener("click", () => {
-      dialog.close();
+      finish();
       el("quickTx").click();
     });
-    el("openGuide").addEventListener("click", () => {
-      state.guide = "started";
-      saveState();
-      open();
-    });
+    el("openGuide").addEventListener("click", () => open());
+    el("resumeGuide").addEventListener("click", () => openGuide());
     el("hideFirstSteps").addEventListener("click", () => {
       state.guide = "hidden";
       saveState();
@@ -2954,11 +3104,10 @@
     });
     el("firstStepsList").addEventListener("click", event => {
       const target = event.target.closest("[data-step-target]")?.dataset.stepTarget;
-      if (target === "guide") open(1);
-      else if (target === "account") open(2);
+      if (GUIDE_STEPS.includes(target)) open(target);
       else if (target) switchView(target);
     });
-    openGuide = open;
+    openGuide = () => open(state.guideStep || "welcome");
   }
   let openGuide = () => {};
 
