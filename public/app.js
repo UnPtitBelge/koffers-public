@@ -6,16 +6,16 @@
 
   // English is the source text. Stored values such as categories stay in English.
   const LANG = localStorage.getItem("koffers_lang") ||
-    (typeof navigator !== "undefined" && /^fr\b/i.test(navigator.language || "") ? "fr" : "en");
-  const LOCALE = LANG === "fr" ? "fr-BE" : "en-GB";
-  const TEXTS = (LANG === "fr" && window.KOFFERS_FR) || {};
+    (typeof navigator !== "undefined" && (navigator.language || "").match(/^(fr|nl)\b/i)?.[1].toLowerCase()) || "en";
+  const LOCALE = { fr: "fr-BE", nl: "nl-BE" }[LANG] || "en-GB";
+  const TEXTS = { fr: window.KOFFERS_FR, nl: window.KOFFERS_NL }[LANG] || {};
   // Use it as a function or as a template tag. Values become {0}, {1}… in the lookup key.
   function L(text, ...values) {
     const key = Array.isArray(text) ? text.reduce((all, part, i) => all + `{${i - 1}}` + part) : String(text);
     const found = Object.hasOwn(TEXTS, key) ? TEXTS[key] : key;
     return Array.isArray(text) ? found.replace(/\{(\d)\}/g, (_, i) => {
       const value = String(values[i]);
-      return LANG === "fr" && /^-?\d+\.\d+$/.test(value) ? value.replace(".", ",") : value;
+      return LANG !== "en" && /^-?\d+\.\d+$/.test(value) ? value.replace(".", ",") : value;
     }) : found;
   }
 
@@ -32,6 +32,7 @@
         if (el.hasAttribute(name)) el.setAttribute(name, L(el.getAttribute(name)));
       }
     }
+    if (LANG === "nl") for (const link of document.querySelectorAll("[data-href-nl]")) link.href = link.dataset.hrefNl;
   }
   const GUIDE_STEPS = ["welcome", "income", "amounts", "essentials", "accounts", "split", "goal", "limits", "start"];
   const CATEGORIES = [
@@ -720,7 +721,7 @@
 
   function fmtEUR(val) {
     const n = Number(val) || 0;
-    return new Intl.NumberFormat("fr-BE", { style: "currency", currency: "EUR" }).format(n);
+    return new Intl.NumberFormat(LANG === "nl" ? "nl-BE" : "fr-BE", { style: "currency", currency: "EUR" }).format(n);
   }
 
   function showToast(msg) {
@@ -873,7 +874,7 @@
   }
 
   function logSnapshot() {
-    const label = new Date().toLocaleDateString("fr-BE", {
+    const label = new Date().toLocaleDateString(LOCALE, {
       timeZone: "Europe/Brussels", month: "short", day: "numeric"
     });
     state.netWorthHistory.push({ label, scope: activeScope, value: Math.round(calcNetWorth() * 100) / 100 });
@@ -1254,7 +1255,7 @@
       el("sMinutes").value = shift ? shift.minutes % 60 : "";
       el("sEmployer").value = (shift || last)?.employer || "";
       const rate = shift ? shift.rate : last ? last.rate : b.hourlyRate;
-      el("sRate").value = rate ? String(rate).replace(".", LANG === "fr" ? "," : ".") : "";
+      el("sRate").value = rate ? String(rate).replace(".", LANG === "en" ? "." : ",") : "";
       el("sStudent").checked = shift ? shift.student : true;
       el("employers").innerHTML = [...new Set(b.shifts.map(s => s.employer).filter(Boolean))].map(name => `<option value="${escapeHtml(name)}"></option>`).join("");
       // Asked once, so hours worked before Koffers are neither lost nor counted twice.
@@ -1438,7 +1439,7 @@
       editing = sub?.id || null;
       el("subModalTitle").textContent = sub ? L("Edit subscription") : L("Add subscription");
       el("uName").value = sub?.name || "";
-      el("uAmount").value = sub ? (sub.cents / 100).toFixed(2).replace(".", LANG === "fr" ? "," : ".") : "";
+      el("uAmount").value = sub ? (sub.cents / 100).toFixed(2).replace(".", LANG === "en" ? "." : ",") : "";
       el("uPeriod").value = sub?.period || "month";
       el("uNext").value = sub?.nextDate || "";
       el("uVariable").checked = sub?.variable === true;
@@ -1567,7 +1568,7 @@
       editing = member?.id || null;
       el("memberModalTitle").textContent = member ? L("Edit contribution") : L("Add contribution");
       el("mName").value = member?.name || "";
-      el("mAmount").value = member ? (member.cents / 100).toFixed(2).replace(".", LANG === "fr" ? "," : ".") : "";
+      el("mAmount").value = member ? (member.cents / 100).toFixed(2).replace(".", LANG === "en" ? "." : ",") : "";
       el("mVariable").checked = member?.variable === true;
       el("removeMember").hidden = !member;
       el("memberNotice").hidden = true;
