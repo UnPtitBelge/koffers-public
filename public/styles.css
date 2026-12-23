@@ -1150,3 +1150,20 @@ tbody tr:hover { background: #f4f6ef; }
   .page-title { font-size: 20px; }
   .topbar-actions #btnSyncCloud { padding-inline: 5px; font-size: 11px; }
 }
+
+/* The card sits in a narrow column, so the table stacks by its own width rather than the screen's. */
+#monthlyBody { container-type: inline-size; }
+.month-table { font-variant-numeric: tabular-nums; margin-top: 12px; }
+.month-table th,.month-table td { padding-inline: 4px; }
+.month-table tbody th { font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--text); text-align: left; }
+.month-table th .pill { display: table; margin-top: 4px; }
+@container (max-width: 520px) {
+  .month-table,.month-table tbody { display: block; }
+  .month-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .month-table tr { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; border-top: 1px solid var(--border); padding: 14px 0; }
+  .month-table th,.month-table td { border: 0; padding: 0; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+  .month-table tbody th { grid-column: 1/-1; }
+  .month-table th .pill { display: inline-block; margin: 0 0 0 6px; }
+  .month-table td::before { content: attr(data-label); display: block; color: var(--text-muted); font-family: "Plus Jakarta Sans", sans-serif; font-size: 12px; }
+  .month-table td[colspan] { display: none; }
+}

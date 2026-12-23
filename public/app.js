@@ -224,6 +224,7 @@
     const keys = ["salary", "independent", "studentHours", "hourlyRate", "hoursMonth", "fixedSupport", "survivalBaseline", "bufferBalance", "hoursYtdPrior"];
     if (keys.some((k) => Number(b[k]) > 0)) return true;
     if (b.shifts?.length || b.subscriptions?.length || b.officialHours || b.hoursOpening || b.selfEmployedCosts) return true;
+    if (b.usualPurchases?.length) return true;
     // cleanGoals also sees the single goal of a vault not yet migrated.
     if (b.periods?.length || Situation.cleanGoals(b).length) return true;
     if (b.household?.members?.length || b.household?.essentialsCents > 0 || b.household?.reserveCents > 0) return true;
@@ -524,6 +525,10 @@
 
   function saveState() {
     if (erased) return;
+    if (state.budget.usualPurchases?.length) {
+      const ids = new Set(state.transactions.map(t => t.id));
+      state.budget.usualPurchases = state.budget.usualPurchases.filter(id => ids.has(id));
+    }
     state.updatedAt = Date.now();
     editNumber++;
     syncDirty = true;
@@ -877,7 +882,7 @@
     const label = new Date().toLocaleDateString(LOCALE, {
       timeZone: "Europe/Brussels", month: "short", day: "numeric"
     });
-    state.netWorthHistory.push({ label, scope: activeScope, value: Math.round(calcNetWorth() * 100) / 100 });
+    state.netWorthHistory.push({ label, date: belgianDate(), scope: activeScope, value: Math.round(calcNetWorth() * 100) / 100 });
     saveState();
     renderOverview();
     showToast(L`Logged net worth snapshot (${label}).`);
@@ -2469,22 +2474,31 @@
   }
 
   // ---------- LEAN MONTHS ----------
-  // Income in cents for each of the last 24 closed months that has a personal transaction.
-  function closedMonthIncome(today = belgianDate()) {
+  // Personal amounts in cents for each of the last 24 closed months that has a personal transaction.
+  function closedMonthTotals(today = belgianDate()) {
     const current = today.slice(0, 7);
     const [year, month] = current.split("-").map(Number);
     const first = new Date(Date.UTC(year, month - 25, 1)).toISOString().slice(0, 7);
-    const income = {};
+    const months = {};
     for (const tx of state.transactions) {
       const period = Situation.isDate(tx.date) && tx.date.slice(0, 7);
       if (!period || period < first || period >= current || getTxWeight(tx, "personal") <= 0) continue;
-      const cents = Math.round(Number(tx.amount) * 100);
-      income[period] = (income[period] || 0) + (cents > 0 && !isExcluded(tx) ? cents : 0);
+      const t = months[period] ||= { incomeCents: 0, essentialCents: 0, flexibleCents: 0, oneOffCents: 0, records: 0 };
+      t.records++;
+      const cents = Math.round(Number(tx.amount) * 100) || 0;
+      if (isExcluded(tx)) continue;
+      if (cents > 0) t.incomeCents += cents;
+      else {
+        t[ESSENTIAL_CATS.has(tx.category) ? "essentialCents" : "flexibleCents"] -= cents;
+        if (tx.oneOff === true) t.oneOffCents -= cents;
+      }
     }
-    return income;
+    return months;
   }
 
-  function renderLeanMonths(income = closedMonthIncome()) {
+  const incomeByMonth = months => Object.fromEntries(Object.entries(months).map(([month, t]) => [month, t.incomeCents]));
+
+  function renderLeanMonths(income = incomeByMonth(closedMonthTotals())) {
     // A month whose transactions were removed is no longer listed, so it must not count as zero.
     const confirmed = state.budget.confirmedMonths.filter(month => Object.hasOwn(income, month));
     const result = Situation.leanMonths(income, confirmed, belgianDate());
@@ -2504,11 +2518,70 @@
     const personal = activeScope === "personal";
     document.getElementById("completeMonths").hidden = !personal;
     if (!personal) return;
-    const income = closedMonthIncome(), confirmed = new Set(state.budget.confirmedMonths);
-    document.getElementById("monthList").innerHTML = Object.keys(income).sort().reverse().map(month =>
+    const months = closedMonthTotals(), income = incomeByMonth(months), confirmed = new Set(state.budget.confirmedMonths);
+    // A ticked month of the last year stays listed without transactions, so it can be unticked.
+    const lastYear = Situation.monthlySummary(months, [...confirmed], belgianDate()).completeMonths;
+    document.getElementById("monthList").innerHTML = [...new Set([...Object.keys(months), ...lastYear])].sort().reverse().map(month =>
       `<label class="guide-check"><input type="checkbox" data-month="${month}" ${confirmed.has(month) ? "checked" : ""}> ${fmtMonth(month)}</label>`
     ).join("") || `<p class="muted">${L("No closed month with transactions yet.")}</p>`;
     renderLeanMonths(income);
+  }
+
+  function openCompleteMonths() {
+    document.getElementById("historyDetails").open = true;
+    openSection("budget", "completeMonths");
+  }
+
+  // ---------- MONTH BY MONTH ----------
+  function renderMonthly() {
+    const personal = activeScope === "personal";
+    document.getElementById("monthlyCard").hidden = !personal;
+    if (!personal) return;
+    const today = belgianDate();
+    const result = Situation.monthlySummary(closedMonthTotals(today), state.budget.confirmedMonths, today);
+    const netWorth = Situation.netWorthByMonth(state.netWorthHistory, "personal");
+    const money = cents => fmtEUR(cents / 100);
+    const names = result.completeMonths.map(fmtMonth).join(", ");
+    const count = result.completeMonths.length;
+    const basis = `<p class="muted">${L("Usual means the median: half of these months are higher, half are lower.")}</p>` + (count > 3
+      ? `<details><summary>${L`Based on ${count} complete months`}</summary><p class="muted">${names}</p></details>`
+      : `<p class="muted">${L`Based on ${count} complete months: ${names}`}</p>`);
+    const estimate = (label, value, extra = "") => `<div class="history-window"><span>${label}</span>
+      <strong class="sensitive">${value}</strong>${extra}</div>`;
+    const { medianIncome, medianEssential, medianSaving, incomeVariation } = result;
+    const estimates = !medianIncome
+      ? `<p class="muted">${L("Confirm at least 3 complete months")}</p>
+        <button class="btn btn-sm" type="button" data-complete-months>${L("Complete months")}</button>`
+      : estimate(L("Usual income"), money(medianIncome.cents)) +
+        estimate(L("Usual essentials"), money(medianEssential.cents)) +
+        estimate(L("Usual saving capacity"), money(medianSaving.cents), medianSaving.savingWithoutOneOffsCents === undefined ? ""
+          : `<small class="sensitive">${L`Without one-off purchases: ${money(medianSaving.savingWithoutOneOffsCents)}`}</small>`) +
+        estimate(L("Income variation"), incomeVariation ? L`${incomeVariation.pct}%` : L("Not calculated"),
+          `<small>${incomeVariation ? L("Gap between the highest and lowest income, compared with usual income.") : L("Usual income is zero.")}</small>`) + basis;
+    const coverage = { complete: ["pill-pos", L("Complete")], partial: ["pill-warn", L("To confirm")], missing: ["pill-neutral", L("No records")] };
+    const cell = (label, cents) => `<td class="num mono sensitive" data-label="${label}">${money(cents)}</td>`;
+    const rows = result.months.map(r => {
+      const [tone, text] = coverage[r.coverage];
+      const worth = netWorth[r.month];
+      return `<tr><th scope="row">${fmtMonth(r.month)} <span class="pill ${tone}">${text}</span></th>
+        ${r.coverage === "missing" ? `<td colspan="3"></td>`
+          : cell(L("Income"), r.incomeCents) + cell(L("Essentials"), r.essentialCents) + cell(L("Saving capacity"), r.savingCents)}
+        <td class="num mono${worth === undefined ? " muted" : " sensitive"}" data-label="${L("Net worth")}">${worth === undefined ? L("Not recorded") : fmtEUR(worth)}</td></tr>`;
+    });
+    const table = shown => `<table class="month-table"><thead><tr>${[L("Month"), L("Income"), L("Essentials"), L("Saving capacity"), L("Net worth")]
+      .map((label, i) => `<th scope="col"${i ? ' class="num"' : ""}>${label}</th>`).join("")}</tr></thead><tbody>${shown.join("")}</tbody></table>`;
+    const older = rows.slice(3);
+    const purchases = state.transactions.filter(tx => Situation.isDate(tx.date) && tx.amount < 0 && tx.oneOff !== true && !isExcluded(tx) && getTxWeight(tx, "personal") > 0)
+      .map(tx => ({ id: tx.id, date: tx.date, category: tx.category, merchant: tx.merchant, cents: Math.round(-tx.amount * 100) }));
+    const unusual = Situation.unusualPurchases(purchases, state.budget.usualPurchases, today).map(p => `<div class="sub-row">
+      <span><strong class="sensitive">${escapeHtml(p.merchant)}</strong><small>${fmtDay(p.date)} · ${escapeHtml(L(p.category))} · <span class="sensitive">${money(p.cents)}</span></small></span>
+      <div><button class="btn btn-sm" type="button" data-unusual-oneoff="${escapeHtml(p.id)}">${L("Mark as one-off")}</button>
+        <button class="btn btn-sm" type="button" data-usual="${escapeHtml(p.id)}">${L("It is usual")}</button></div></div>`).join("");
+    document.getElementById("monthlyBody").innerHTML = `${estimates}
+      ${table(rows.slice(0, 3))}
+      <details><summary>${L`Show ${older.length} older months`}</summary>${table(older)}</details>
+      ${unusual ? `<h3 class="card-label">${L("Possible exceptional purchases")}</h3>
+        <p class="muted">${L("At least €100 and three times the usual purchase in its category.")}</p>${unusual}` : ""}`;
   }
 
   // ---------- PLANS ----------
@@ -2922,6 +2995,7 @@
     renderHistorySummary(history);
     renderScenario(history, stats);
     renderCompleteMonths();
+    renderMonthly();
     document.getElementById("envelopesContainer").innerHTML = Object.entries(limitsFor()).map(([cat, value]) => {
       const cap = Math.max(0, Number(value) || 0);
       const proposal = history.suggestions.get(cat);
@@ -4416,11 +4490,24 @@
       state.budget.confirmedMonths = [...confirmed].sort();
       saveState();
       renderLeanMonths();
+      renderMonthly();
     });
     document.getElementById("leanMonths").addEventListener("click", event => {
-      if (!event.target.closest("[data-complete-months]")) return;
-      document.getElementById("historyDetails").open = true;
-      openSection("budget", "completeMonths");
+      if (event.target.closest("[data-complete-months]")) openCompleteMonths();
+    });
+    document.getElementById("monthlyBody").addEventListener("click", event => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      const { completeMonths, unusualOneoff, usual } = button.dataset;
+      if (completeMonths !== undefined) return openCompleteMonths();
+      const tx = state.transactions.find(t => t.id === (unusualOneoff || usual));
+      if (!tx) return;
+      if (unusualOneoff) tx.oneOff = true;
+      else state.budget.usualPurchases = [...state.budget.usualPurchases, tx.id];
+      saveState();
+      renderAll();
+      // The pressed button is gone, so the keyboard stays in the card.
+      document.getElementById("monthlyTitle").focus({ preventScroll: true });
     });
     document.getElementById("openLeanTest").addEventListener("click", () => openSection("plans", "limitScenario"));
     document.getElementById("growthLink").addEventListener("click", event => {

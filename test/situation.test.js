@@ -1429,11 +1429,173 @@ test("See growth in Invest carries the new monthly total, capped at the flexible
 
 test("Budget follows one reading order, with student hours right after the limits", () => {
   const order = ["planCard", "openLeanTest", "periodsCard", "billsCard", "subscriptionsCard", "studentTracker", "selfEmployedCard",
-    "reserveCard", "historyDetails", "btnRecatAllBudget"].map(id => html.indexOf(`id="${id}"`));
+    "reserveCard", "monthlyCard", "historyDetails", "btnRecatAllBudget"].map(id => html.indexOf(`id="${id}"`));
   assert.deepEqual(order, [...order].sort((x, y) => x - y));
   for (const [studies, before] of [["studying", "periodsCard"], ["notStudying", "reserveCard"]]) {
     const a = page({ guide: "hidden", budget: { studies } });
     a.renderBudget();
     assert.deepEqual(a.elements[before].preceded?.map(e => e === a.elements.studentTracker || e === a.elements.selfEmployedCard), [true, true], studies);
   }
+});
+
+// ---------- Month by month ----------
+const totals = (income, essential = 0, flexible = 0, more = {}) => ({ incomeCents: income, essentialCents: essential, flexibleCents: flexible, oneOffCents: 0, records: 1, ...more });
+const summary = (months, confirmed, today = TODAY) => plain(S.monthlySummary(months, confirmed, today));
+
+test("a ticked month without records is zero, an unticked one is missing, a partial one never enters an estimate", () => {
+  const result = summary({ "2026-09": totals(100, 10, 10), "2026-08": totals(200, 20, 20), "2026-07": totals(900000, 1, 1) },
+    ["2026-10", "2026-09", "2026-08"]);
+  const [oct, sep, , jul, jun] = result.months;
+  assert.deepEqual(oct, { month: "2026-10", coverage: "complete", incomeCents: 0, essentialCents: 0, flexibleCents: 0, savingCents: 0 });
+  assert.equal(sep.savingCents, 80);
+  assert.equal(jul.coverage, "partial");
+  assert.deepEqual(jun, { month: "2026-06", coverage: "missing", incomeCents: null, essentialCents: null, flexibleCents: null, savingCents: null });
+  assert.deepEqual(result.medianIncome, { cents: 100, months: ["2026-10", "2026-09", "2026-08"] });
+});
+
+test("estimates need three complete months and average the middle two of an even number", () => {
+  const months = { "2026-10": totals(100, 10), "2026-09": totals(200, 20), "2026-08": totals(400, 30), "2026-07": totals(800, 50) };
+  const two = summary(months, ["2026-10", "2026-09"]);
+  for (const key of ["medianIncome", "medianEssential", "medianSaving", "incomeVariation"]) assert.equal(two[key], null, key);
+  assert.equal(summary(months, ["2026-10", "2026-09", "2026-08"]).medianIncome.cents, 200);
+  const four = summary(months, Object.keys(months));
+  assert.equal(four.medianIncome.cents, 300);
+  assert.equal(four.medianEssential.cents, 25);
+  assert.equal(four.medianSaving.cents, 275);
+  assert.deepEqual(four.incomeVariation, { pct: 233, months: Object.keys(months) });
+});
+
+test("a median income of zero gives no variation, and saving can be negative", () => {
+  const months = { "2026-10": totals(0, 500), "2026-09": totals(0, 300), "2026-08": totals(900, 100) };
+  const result = summary(months, Object.keys(months));
+  assert.equal(result.incomeVariation, null);
+  assert.equal(result.medianSaving.cents, -300);
+  assert.equal(result.medianSaving.savingWithoutOneOffsCents, undefined);
+});
+
+test("only the twelve closed months count, also across a new year", () => {
+  const months = { "2027-01": totals(1), "2026-01": totals(2), "2025-12": totals(3) };
+  const result = summary(months, Object.keys(months), "2027-01-10");
+  assert.equal(result.months.length, 12);
+  assert.equal(result.months[0].month, "2026-12");
+  assert.equal(result.months[11].month, "2026-01");
+  assert.equal(result.months[11].incomeCents, 2);
+  assert.deepEqual(result.completeMonths, ["2026-01"]);
+});
+
+test("net worth takes the last dated personal snapshot of each month", () => {
+  const snap = (date, value, scope = "personal") => ({ label: "x", date, value, scope });
+  assert.deepEqual(plain(S.netWorthByMonth([snap("2026-09-20", 30), snap("2026-09-02", 10), snap("2026-09-20", 40),
+    snap("2026-09-25", 99, "shared"), { label: "old", value: 5, scope: "personal" }, snap("2026-08-01", 0)], "personal")),
+  { "2026-09": 40, "2026-08": 0 });
+});
+
+const buy = (id, cents, date = "2026-10-05", category = "Shopping") => ({ id, cents, date, category });
+const unusual = (purchases, dismissed = []) => plain(S.unusualPurchases(purchases, dismissed, TODAY)).map(p => p.id);
+
+test("a purchase is proposed from €100 and three times the usual one, among at least five", () => {
+  const usual = [1, 2, 3, 4].map(n => buy("u" + n, 4000, "2026-09-0" + n));
+  assert.deepEqual(unusual([...usual.slice(1), buy("big", 90000)]), []);
+  assert.deepEqual(unusual([...usual, buy("edge", 12000)]), ["edge"]);
+  assert.deepEqual(unusual([...usual, buy("below", 11999)]), []);
+  const cheap = [1, 2, 3, 4].map(n => buy("c" + n, 1000));
+  assert.deepEqual(unusual([...cheap, buy("hundred", 10000)]), ["hundred"]);
+  assert.deepEqual(unusual([...cheap, buy("under", 9999)]), []);
+  assert.deepEqual(unusual([...usual, buy("edge", 12000)], ["edge"]), []);
+  assert.deepEqual(unusual([...usual, buy("now", 90000, "2026-11-02")]), []);
+  assert.deepEqual(unusual([...usual, buy("old", 90000, "2025-10-31")]), []);
+});
+
+test("at most five exceptional purchases are proposed, newest first", () => {
+  const usual = Array.from({ length: 20 }, (_, n) => buy("u" + n, 1000));
+  const big = [1, 2, 3, 4, 5, 6].map(n => buy("b" + n, 20000, `2026-0${n}-10`));
+  assert.deepEqual(unusual([...usual, ...big]), ["b6", "b5", "b4", "b3", "b2"]);
+});
+
+const spent = (id, date, amount, category = "Shopping", more = {}) => ({ id, date, amount, category, merchant: "Shop <b>", ownership: "personal", ...more });
+const ledger = () => ["2026-08", "2026-09", "2026-10"].flatMap(m => [
+  received(m, 1000), spent("rent" + m, m + "-02", -400, "Kot / Housing"), spent("a" + m, m + "-03", -20), spent("b" + m, m + "-04", -20)
+]).concat(spent("big", "2026-10-09", -500), spent("moved", "2026-07-09", -50, "Shopping", { isTransfer: true }),
+  spent("ours", "2026-06-09", -50, "Shopping", { ownership: "shared" }));
+
+test("the card shows each month, its coverage and estimates with their months", () => {
+  const a = page({ transactions: ledger(), budget: { confirmedMonths: ["2026-08", "2026-09", "2026-10"] },
+    netWorthHistory: [{ label: "30 Oct", date: "2026-10-30", scope: "personal", value: 1234 }] });
+  a.renderBudget();
+  const body = () => a.elements.monthlyBody.innerHTML.replace(/[\u00a0\u202f]/g, " ");
+  assert.match(body(), /Usual income<\/span>\s*<strong class="sensitive">1 000,00 €/);
+  assert.match(body(), /Based on 3 complete months: October 2026, September 2026, August 2026/);
+  assert.equal(body().match(/Based on 3 complete months/g).length, 1);
+  assert.match(body(), /half are lower[\s\S]*Based on 3/);
+  const [newest, older] = body().split("<details><summary>Show 9 older months</summary>");
+  assert.equal(newest.match(/<th scope="row">/g).length, 3);
+  assert.match(older, /<thead>/);
+  const rows = body().split(/<tr>(?=<th scope="row">)/).slice(1);
+  assert.equal(rows.length, 12);
+  assert.match(rows[0], /October 2026[\s\S]*Complete[\s\S]*1 000,00 €[\s\S]*400,00 €[\s\S]*60,00 €[\s\S]*1 234,00 €/);
+  assert.match(rows[1], /Not recorded/);
+  assert.match(rows[3], /To confirm/); // July holds only an excluded transfer.
+  assert.match(rows[4], /No records/); // June is shared only.
+  assert.doesNotMatch(rows[4], /€/);
+  a.setScope("shared");
+  a.renderBudget();
+  assert.equal(a.elements.monthlyCard.hidden, true);
+});
+
+test("under three complete months the card points to Complete months", () => {
+  const a = page({ transactions: ledger(), budget: { confirmedMonths: ["2026-09", "2026-10"] } });
+  a.renderBudget();
+  assert.match(a.elements.monthlyBody.innerHTML, /Confirm at least 3 complete months[\s\S]*data-complete-months/);
+  assert.doesNotMatch(a.elements.monthlyBody.innerHTML, /Usual/);
+  a.fire("monthlyBody", "click", { completeMonths: "" });
+  assert.equal(a.elements.historyDetails.open, true);
+  a.fire("monthList", "change", { month: "2026-08" }, { checked: true });
+  assert.match(a.elements.monthlyBody.innerHTML, /Usual income/);
+});
+
+test("more than three months are folded, and a ticked month without records can be unticked", () => {
+  const a = page({ transactions: ledger(), budget: { confirmedMonths: ["2026-05", "2026-08", "2026-09", "2026-10"] } });
+  a.renderBudget();
+  assert.match(a.elements.monthlyBody.innerHTML, /<details><summary>Based on 4 complete months<\/summary>/);
+  assert.match(a.elements.monthList.innerHTML, /data-month="2026-05" checked/);
+});
+
+test("marking or dismissing an exceptional purchase leaves the plan, limits and transactions alone", () => {
+  const state = { transactions: ledger(), budget: { salary: 900, envelopes: { Shopping: 80 }, confirmedMonths: ["2026-08", "2026-09", "2026-10"] } };
+  const a = page(state);
+  a.renderBudget();
+  assert.match(a.elements.monthlyBody.innerHTML, /data-unusual-oneoff="big"[\s\S]*data-usual="big"/);
+  assert.match(a.elements.monthlyBody.innerHTML, /Shop &lt;b&gt;/);
+  assert.doesNotMatch(a.elements.monthlyBody.innerHTML, /Without one-off/);
+  const kept = x => plain({ plan: x.monthlyPlan(), limits: x.limitsFor(), transactions: x.state.transactions.map(({ oneOff, ...t }) => t) });
+  const before = kept(a);
+  a.fire("monthlyBody", "click", { usual: "big" });
+  a.renderBudget();
+  assert.doesNotMatch(a.elements.monthlyBody.innerHTML, /data-usual/);
+  const again = app(a.saved(), undefined, TODAY);
+  assert.deepEqual(plain(again.state.budget.usualPurchases), ["big"]);
+  assert.equal(again.hasMeaningfulState({ budget: again.state.budget }), true);
+  assert.deepEqual(kept(a), before);
+
+  const b = page(state);
+  b.fire("monthlyBody", "click", { unusualOneoff: "big" });
+  b.renderBudget();
+  assert.doesNotMatch(b.elements.monthlyBody.innerHTML, /data-usual/);
+  assert.match(b.elements.monthlyBody.innerHTML.replace(/[\u00a0\u202f]/g, " "), /Without one-off purchases: 560,00 €/);
+  assert.equal(b.state.transactions.find(t => t.id === "big").oneOff, true);
+  assert.deepEqual(kept(b), before);
+});
+
+test("dismissed ids are cleaned on load and dropped once their transaction is gone", () => {
+  assert.deepEqual(plain(S.cleanSituation({ usualPurchases: ["a", 3, "", "a", null] }).usualPurchases), ["a"]);
+  const a = app(JSON.stringify({ version: 2, transactions: [spent("here", "2026-10-01", -1)], budget: { usualPurchases: ["here", "gone"] } }));
+  a.saveState();
+  assert.deepEqual(plain(app(a.saved()).state.budget.usualPurchases), ["here"]);
+});
+
+test("a new net worth snapshot records its Brussels date", () => {
+  const a = page({ guide: "hidden", netWorthHistory: [] });
+  a.fire("btnLogSnapshot", "click", {});
+  assert.equal(a.state.netWorthHistory[0].date, TODAY);
+  assert.ok(a.state.netWorthHistory[0].label);
 });
