@@ -978,8 +978,9 @@ tbody tr:hover { background: #f4f6ef; }
 #limitScenario[open] { padding-bottom: 14px; }
 #limitScenario summary { padding: 14px 0; cursor: pointer; color: var(--primary); font-weight: 600; }
 #variableNote { margin-top: 0; }
+#completeMonths summary { font-family: inherit; font-size: 14px; }
 #variableControls label { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; }
-#variableShare { width: 100%; margin: 0; padding: 0; accent-color: var(--primary); cursor: pointer; }
+#variableControls input { width: 100%; margin: 0; padding: 0; accent-color: var(--primary); cursor: pointer; }
 #scenarioTotals.shortfall > div:last-child { color: var(--accent); }
 #scenarioRows:not(:empty) { margin-top: 14px; }
 #reviewScenario { width: 100%; }

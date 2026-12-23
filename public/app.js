@@ -222,6 +222,7 @@
     const keys = ["salary", "independent", "studentHours", "hourlyRate", "hoursMonth", "fixedSupport", "survivalBaseline", "bufferBalance", "hoursYtdPrior"];
     if (keys.some((k) => Number(b[k]) > 0)) return true;
     if (b.shifts?.length || b.subscriptions?.length || b.officialHours || b.hoursOpening || b.selfEmployedCosts) return true;
+    if (Object.keys(b.leanShares || {}).length) return true;
     if (b.goal?.name || Number(b.goal?.target) > 0 || Number(b.goal?.saved) > 0) return true;
     return Object.values(b.envelopes || {}).some(v => Number(v) > 0) ||
       Object.values(b.limitsByScope || {}).some(limits => Object.values(limits).some(v => Number(v) > 0));
@@ -2066,9 +2067,15 @@
   // A what-if scenario never changes the income plan or the current tracker.
   function flexibleScenario(plan, history, stats, caps, variable, percent) {
     const cents = n => Math.round(Math.max(0, Number(n) || 0) * 100);
-    const variableCents = plan.sources.reduce((sum, [, amount, key]) =>
-      sum + (variable[key] === true ? amount : 0), 0);
-    const income = cents(plan.totalIncome) - variableCents + Math.round(variableCents * percent / 100);
+    const share = key => typeof percent === "number" ? percent : percent[key] ?? 100;
+    let variableCents = 0, kept = 0;
+    for (const [, amount, key] of plan.sources) {
+      if (variable[key] !== true) continue;
+      variableCents += amount;
+      kept += amount * share(key);
+    }
+    // Rounding the total keeps equal shares identical to a single percentage, to the cent.
+    const income = cents(plan.totalIncome) - variableCents + Math.round(kept / 100);
     const essential = Math.max(cents(plan.baseline), cents(stats.spend - stats.discretionarySpend));
     const protectedCents = cents(plan.toBuffer) + cents(plan.toInvest) + cents(plan.toAside);
     const spent = cents(stats.discretionarySpend);
@@ -2100,9 +2107,12 @@
     return { variableCents, income, essential, protectedCents, spent, balance, rows, changes, applicable };
   }
 
+  // Slider values not saved yet, on top of the saved ones.
+  let leanPreview = {};
+  const leanShares = () => ({ ...state.budget.leanShares, ...leanPreview });
+
   function currentScenario(history = spendingHistory(), stats = getCurrentMonthStats()) {
-    const percent = Number(document.getElementById("variableShare").value);
-    return flexibleScenario(monthlyPlan(), history, stats, limitsFor(), state.budget.variableSources || {}, percent);
+    return flexibleScenario(monthlyPlan(), history, stats, limitsFor(), state.budget.variableSources || {}, leanShares());
   }
 
   function renderScenario(history, stats) {
@@ -2111,12 +2121,17 @@
     if (box.hidden) return;
     const scenario = currentScenario(history, stats);
     const { variableCents, income, essential, protectedCents, spent, balance, rows, applicable } = scenario;
-    const percent = Number(document.getElementById("variableShare").value);
+    const shares = leanShares(), variable = state.budget.variableSources || {}, sources = monthlyPlan().sources;
     document.getElementById("variableControls").hidden = !variableCents;
-    document.getElementById("variableOutput").textContent = percent + "%";
+    for (const key of Situation.SOURCE_KEYS) {
+      const percent = shares[key] ?? 100;
+      document.getElementById("share-" + key).hidden = !(variable[key] === true && sources.some(([, , id]) => id === key));
+      document.getElementById("leanShare-" + key).value = percent;
+      document.getElementById("leanOutput-" + key).textContent = percent + "%";
+    }
     const hourly = state.budget.variableSources?.hourlyRate && state.budget.hourlyRate > 0 && state.budget.hoursMonth > 0;
     document.getElementById("variableNote").textContent = variableCents
-      ? (hourly ? L`${fmtEUR(variableCents / 100)} variable · ${Number((state.budget.hoursMonth * percent / 100).toFixed(2))} projected hours` : L`${fmtEUR(variableCents / 100)} variable`)
+      ? (hourly ? L`${fmtEUR(variableCents / 100)} variable · ${Number((state.budget.hoursMonth * (shares.hourlyRate ?? 100) / 100).toFixed(2))} projected hours` : L`${fmtEUR(variableCents / 100)} variable`)
       : L("All income is counted. Mark variable sources in Edit profile to test a lean month.");
     const money = n => fmtEUR(n / 100);
     document.getElementById("scenarioTotals").innerHTML = [
@@ -2137,6 +2152,49 @@
       `<div class="history-window"><span>${escapeHtml(L(r.category))}</span><strong>${r.current ? money(r.current) : L("No limit")} → ${money(r.proposed)}</strong></div>`
     ).join("") : "";
     document.getElementById("reviewScenario").hidden = !show;
+  }
+
+  // ---------- LEAN MONTHS ----------
+  // Income in cents for each of the last 24 closed months that has a personal transaction.
+  function closedMonthIncome(today = belgianDate()) {
+    const current = today.slice(0, 7);
+    const [year, month] = current.split("-").map(Number);
+    const first = new Date(Date.UTC(year, month - 25, 1)).toISOString().slice(0, 7);
+    const income = {};
+    for (const tx of state.transactions) {
+      const period = Situation.isDate(tx.date) && tx.date.slice(0, 7);
+      if (!period || period < first || period >= current || getTxWeight(tx, "personal") <= 0) continue;
+      const cents = Math.round(Number(tx.amount) * 100);
+      income[period] = (income[period] || 0) + (cents > 0 && !isExcluded(tx) ? cents : 0);
+    }
+    return income;
+  }
+
+  function renderLeanMonths(income = closedMonthIncome()) {
+    // A month whose transactions were removed is no longer listed, so it must not count as zero.
+    const confirmed = state.budget.confirmedMonths.filter(month => Object.hasOwn(income, month));
+    const result = Situation.leanMonths(income, confirmed, belgianDate());
+    const monthName = new Intl.DateTimeFormat(LOCALE, { month: "long", timeZone: "UTC" });
+    document.getElementById("leanMonths").innerHTML = !result.enough
+      ? `<p class="muted">${L`Confirm at least 6 complete months to spot lean ones (${result.confirmed} so far).`}</p>
+        <button class="btn btn-sm" type="button" data-complete-months>${L("Complete months")}</button>`
+      : !result.months.length ? `<p class="muted">${L("No possible lean month in your complete months.")}</p>`
+      : `<h3 class="card-label">${L("Possible lean months")}</h3>` + result.months.map(({ month, cents, years, dropPct }) =>
+        `<div class="history-window"><strong>${monthName.format(new Date(Date.UTC(2000, month - 1, 1)))}</strong>
+          <span class="sensitive">${L`${fmtEUR(cents / 100)} on average`}</span>
+          <small>${L`${dropPct}% below usual`} · ${years.length === 1 ? L`seen once, in ${years[0]}` : L`seen in ${years[0]} and ${years[1]}`}</small></div>`
+      ).join("");
+  }
+
+  function renderCompleteMonths() {
+    const personal = activeScope === "personal";
+    document.getElementById("completeMonths").hidden = !personal;
+    if (!personal) return;
+    const income = closedMonthIncome(), confirmed = new Set(state.budget.confirmedMonths);
+    document.getElementById("monthList").innerHTML = Object.keys(income).sort().reverse().map(month =>
+      `<label class="guide-check"><input type="checkbox" data-month="${month}" ${confirmed.has(month) ? "checked" : ""}> ${fmtMonth(month)}</label>`
+    ).join("") || `<p class="muted">${L("No closed month with transactions yet.")}</p>`;
+    renderLeanMonths(income);
   }
 
   // ---------- PLANS ----------
@@ -2388,6 +2446,7 @@
 
     renderHistorySummary(history);
     renderScenario(history, stats);
+    renderCompleteMonths();
     document.getElementById("envelopesContainer").innerHTML = Object.entries(limitsFor()).map(([cat, value]) => {
       const cap = Math.max(0, Number(value) || 0);
       const proposal = history.suggestions.get(cat);
@@ -3834,7 +3893,38 @@
       saveState();
       renderScenario();
     });
-    document.getElementById("variableShare").addEventListener("input", () => renderScenario());
+    const shareControls = document.getElementById("variableControls");
+    shareControls.addEventListener("input", event => {
+      const key = event.target.dataset.share;
+      if (!key) return;
+      leanPreview[key] = Number(event.target.value);
+      renderScenario();
+    });
+    shareControls.addEventListener("change", event => {
+      const key = event.target.dataset.share;
+      if (!key) return;
+      state.budget.leanShares = { ...state.budget.leanShares, [key]: Number(event.target.value) };
+      delete leanPreview[key];
+      saveState();
+      renderScenario();
+    });
+    document.getElementById("monthList").addEventListener("change", event => {
+      const month = event.target.dataset.month;
+      if (!month) return;
+      const confirmed = new Set(state.budget.confirmedMonths);
+      if (event.target.checked) confirmed.add(month);
+      else confirmed.delete(month);
+      state.budget.confirmedMonths = [...confirmed].sort();
+      saveState();
+      renderLeanMonths();
+    });
+    document.getElementById("leanMonths").addEventListener("click", event => {
+      if (!event.target.closest("[data-complete-months]")) return;
+      const months = document.getElementById("completeMonths");
+      document.getElementById("historyDetails").open = months.open = true;
+      months.querySelector("summary").focus({ preventScroll: true });
+      months.scrollIntoView({ block: "start" });
+    });
     document.getElementById("bSelfCosts").addEventListener("change", event => {
       const value = Situation.decimal(event.target.value.replace(/\s/g, "") || "0"), cents = Math.round(value * 100);
       if (value === null || !Number.isSafeInteger(cents)) {
@@ -4156,7 +4246,8 @@
         }
         return;
       }
-      if (idea.kind === "variable") document.getElementById("variableShare").value = "50";
+      // A preview only: nothing is saved until the user moves a slider.
+      if (idea.kind === "variable") leanPreview = Object.fromEntries(Situation.SOURCE_KEYS.map(key => [key, 50]));
       switchView("budget");
       const section = document.getElementById(idea.target);
       if (section.tagName === "DETAILS") section.open = true;

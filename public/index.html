@@ -395,10 +395,26 @@
               <p class="muted">Monthly limits in euros apply to this view. Zero means no limit.</p>
               <details id="limitScenario">
                 <summary>Test a lean month</summary>
+                <div id="leanMonths"></div>
                 <p id="variableNote" class="muted sensitive"></p>
-                <div id="variableControls">
-                  <label for="variableShare">Variable income retained <output id="variableOutput" for="variableShare">100%</output></label>
-                  <input type="range" min="0" max="100" step="5" value="100" id="variableShare">
+                <div id="variableControls" role="group" aria-labelledby="leanShareTitle">
+                  <p id="leanShareTitle" class="card-label">Variable income retained</p>
+                  <div id="share-salary">
+                    <label for="leanShare-salary">Salary <output id="leanOutput-salary" for="leanShare-salary">100%</output></label>
+                    <input type="range" min="0" max="100" step="5" value="100" id="leanShare-salary" data-share="salary">
+                  </div>
+                  <div id="share-independent">
+                    <label for="leanShare-independent">Self-employment <output id="leanOutput-independent" for="leanShare-independent">100%</output></label>
+                    <input type="range" min="0" max="100" step="5" value="100" id="leanShare-independent" data-share="independent">
+                  </div>
+                  <div id="share-hourlyRate">
+                    <label for="leanShare-hourlyRate">Hourly work <output id="leanOutput-hourlyRate" for="leanShare-hourlyRate">100%</output></label>
+                    <input type="range" min="0" max="100" step="5" value="100" id="leanShare-hourlyRate" data-share="hourlyRate">
+                  </div>
+                  <div id="share-fixedSupport">
+                    <label for="leanShare-fixedSupport">Support or other <output id="leanOutput-fixedSupport" for="leanShare-fixedSupport">100%</output></label>
+                    <input type="range" min="0" max="100" step="5" value="100" id="leanShare-fixedSupport" data-share="fixedSupport">
+                  </div>
                 </div>
                 <div id="scenarioTotals" class="income-breakdown sensitive"></div>
                 <div class="muted">Essentials use the higher of your plan and actual spending. Your planned reserve and investment amounts stay fixed. Remaining money is shared in proportion to unused caps or historical benchmarks.</div>
@@ -499,6 +515,11 @@
               <summary>Spending history</summary>
               <p class="muted">Recorded activity in this view, including today. Transfers marked as excluded are left out.</p>
               <div id="spendingSummary" class="sensitive"></div>
+              <details id="completeMonths">
+                <summary>Complete months</summary>
+                <p class="muted">Tick a month when all its statements are imported. Koffers uses only these months to spot lean ones.</p>
+                <div id="monthList"></div>
+              </details>
             </details>
             <details class="card merchant-settings">
               <summary>Merchant categories</summary>

@@ -32,9 +32,11 @@ window.KoffersSituation = (function () {
     };
   }
 
+  const SOURCE_KEYS = ["salary", "independent", "hourlyRate", "fixedSupport"];
+
   // Fields added to an older budget, with anything unusable left out.
   function cleanSituation(budget) {
-    const b = budget || {}, official = b.officialHours, opening = b.hoursOpening, costs = b.selfEmployedCosts;
+    const b = budget || {}, official = b.officialHours, opening = b.hoursOpening, costs = b.selfEmployedCosts, shares = b.leanShares || {};
     return {
       shifts: list(b.shifts).map(cleanShift).filter(Boolean),
       hoursOpening: opening && Number.isInteger(opening.year) && number(opening.hours)
@@ -44,7 +46,10 @@ window.KoffersSituation = (function () {
       subscriptions: list(b.subscriptions).map(cleanSubscription).filter(Boolean),
       dismissedCharges: list(b.dismissedCharges).filter(key => typeof key === "string"),
       selfEmployedCosts: costs && Number.isInteger(costs.year) && Number.isSafeInteger(costs.cents) && costs.cents >= 0
-        ? { year: costs.year, cents: costs.cents } : null
+        ? { year: costs.year, cents: costs.cents } : null,
+      confirmedMonths: [...new Set(list(b.confirmedMonths).filter(m => typeof m === "string" && isDate(m + "-01")))].sort(),
+      leanShares: Object.fromEntries(SOURCE_KEYS.filter(key => Number.isInteger(shares[key]) && shares[key] >= 0 && shares[key] <= 100)
+        .map(key => [key, shares[key]]))
     };
   }
 
@@ -220,6 +225,34 @@ window.KoffersSituation = (function () {
     return { subscription: { name, cents, period: form.period === "year" ? "year" : "month", nextDate: isDate(form.nextDate) ? form.nextDate : "" } };
   }
 
+  // ---------- Lean months ----------
+  // Only months the user confirmed as complete count, so a confirmed month without income is a real zero.
+  function leanMonths(incomeByMonth, confirmedMonths, today) {
+    const current = today.slice(0, 7);
+    const closed = list(confirmedMonths).filter(month => month < current);
+    if (closed.length < 6) return { enough: false, confirmed: closed.length, months: [] };
+    const values = closed.map(month => incomeByMonth[month] || 0).sort((a, b) => a - b);
+    const mid = Math.floor(values.length / 2);
+    const usual = values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+    const calendar = new Map();
+    for (const month of closed) {
+      const key = Number(month.slice(5));
+      if (!calendar.has(key)) calendar.set(key, { cents: 0, years: [] });
+      const seen = calendar.get(key);
+      seen.cents += incomeByMonth[month] || 0;
+      seen.years.push(Number(month.slice(0, 4)));
+    }
+    const next = month => (month - Number(today.slice(5, 7)) + 12) % 12;
+    // Compared without division, so exactly 70% is never lost to rounding.
+    const months = [...calendar].filter(([, { cents, years }]) => usual > 0 && cents * 10 <= usual * 7 * years.length)
+      .map(([month, { cents, years }]) => ({
+        month, cents: Math.round(cents / years.length), years: years.sort(),
+        dropPct: Math.round((1 - cents / years.length / usual) * 100)
+      }))
+      .sort((a, b) => next(a.month) - next(b.month));
+    return { enough: true, confirmed: closed.length, usualCents: Math.round(usual), months };
+  }
+
   // ---------- Overview ----------
   // Situations combine, so each block depends on one fact and not on a named profile.
   function overviewBlocks(state, scope, { subscriptions = false, invests = false } = {}) {
@@ -237,5 +270,5 @@ window.KoffersSituation = (function () {
   // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
   const asksOpening = budget => !list(budget.shifts).length;
 
-  return { selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  return { SOURCE_KEYS, leanMonths, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();
