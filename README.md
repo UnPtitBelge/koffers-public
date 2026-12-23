@@ -37,6 +37,7 @@ After an €8.50 café visit, **€91.50** remains for flexible spending. The ov
 
 ![Plans view comparing a fictional savings goal over 3, 6 and 12 months, with a lean-month test below](docs/images/plans.png)
 
+- See what is left until your next income: the bills due before it, your everyday accounts after them and what you can spend each day.
 - Combine a salary, hourly work, self-employment and support. Log shifts and compare them with your Student@work balance.
 - Get spending limits suggested from past months, then decide whether to apply them.
 - See up to three priorities for the month. An optional Workers AI choice receives signal types only, without amounts or merchants.

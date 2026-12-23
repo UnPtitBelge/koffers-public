@@ -142,6 +142,15 @@
             <div id="ovHours"></div>
             <button class="idea-link" type="button" data-section="studentTracker">View my shifts ›</button>
           </div>
+          <div class="card span-6" id="blockNextIncome" hidden>
+            <div class="card-header"><h2 class="card-title" id="ovNextTitle">Until your next income</h2></div>
+            <div id="ovNextIncome"></div>
+            <form id="incomeDayForm" hidden>
+              <p class="muted">Enter the usual day to see what falls before your next income.</p>
+              <label class="field">Usual day of your main income (1-31)<input type="number" id="ovIncomeDay" inputmode="numeric" min="1" max="31" step="1" required /></label>
+              <div class="hours-actions"><button class="btn btn-primary" type="submit">Save</button></div>
+            </form>
+          </div>
           <div class="card span-7" id="blockSubscriptions" hidden>
             <div class="card-header">
               <h2 class="card-title">Subscriptions</h2>
@@ -389,6 +398,9 @@
                   <label class="field">Essentials (€)
                     <input type="number" id="bSurvivalBaseline" step="0.01" min="0" />
                   </label>
+                  <label class="field">Usual day of your main income (1-31)
+                    <input type="number" id="bIncomeDay" inputmode="numeric" min="1" max="31" step="1" />
+                  </label>
                 </div>
 
                 <fieldset id="incomeReliability">
@@ -445,7 +457,7 @@
             </div>
 
             <div class="card" id="billsCard">
-              <div class="card-header"><h2 class="card-title">Upcoming bills</h2></div>
+              <div class="card-header"><h2 class="card-title" tabindex="-1">Upcoming bills</h2></div>
               <div id="billList"></div>
               <p class="muted">Dates are estimates from past payments. Real payments already count in your spending.</p>
             </div>
@@ -900,6 +912,7 @@
         <label class="field">Net self-employment (€)<input type="number" id="gIndependent" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
         <label class="field">Support or other (€)<input type="number" id="gSupport" class="sensitive" inputmode="decimal" step="any" min="0" /></label>
       </div>
+      <label class="field" id="gIncomeDayField" hidden>Usual day of your main income (1-31, optional)<input type="number" id="gIncomeDay" inputmode="numeric" min="1" max="31" step="1" /></label>
       <label class="guide-check" id="gTrackField" hidden><input type="checkbox" id="gTrack"> Follow my Student@work hours</label>
       <label class="field" id="gOfficialField" hidden>Hours left on Student@work today (optional)<input type="number" id="gOfficial" inputmode="decimal" step="any" min="0" /></label>
       <p class="insight-item sensitive" id="gIncomeResult" role="status"></p>

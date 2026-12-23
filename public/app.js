@@ -277,7 +277,7 @@
 
   function hasMeaningfulBudget(b) {
     if (!b) return false;
-    const keys = ["salary", "independent", "studentHours", "hourlyRate", "hoursMonth", "fixedSupport", "survivalBaseline", "bufferBalance", "hoursYtdPrior"];
+    const keys = ["salary", "independent", "studentHours", "hourlyRate", "hoursMonth", "fixedSupport", "survivalBaseline", "bufferBalance", "hoursYtdPrior", "incomeDay"];
     if (keys.some((k) => Number(b[k]) > 0)) return true;
     if (b.shifts?.length || b.subscriptions?.length || b.officialHours || b.hoursOpening || b.selfEmployedCosts) return true;
     if (b.usualPurchases?.length) return true;
@@ -1042,6 +1042,8 @@
 
   const fmtHours = hours => new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 2, useGrouping: false }).format(hours);
   const fmtDay = date => new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(date + "T00:00:00Z"));
+  // In a sentence: a shortened month ends with a dot of its own.
+  const fmtLongDay = date => new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(date + "T00:00:00Z"));
   const fmtMonth = month => new Intl.DateTimeFormat(LOCALE, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(month + "-01T00:00:00Z"));
 
   const fmtMonthName = month => new Intl.DateTimeFormat(LOCALE, { month: "long", timeZone: "UTC" }).format(new Date(month + "-01T00:00:00Z"));
@@ -1127,6 +1129,16 @@
     return state.transactions.filter(tx => tx.date && tx.amount < 0 && tx.oneOff !== true && !isExcluded(tx) && getTxWeight(tx, "personal") > 0)
       .map(tx => ({ date: tx.date, cents: Math.round(Math.abs(Number(tx.amount)) * 100), merchant: tx.merchant || "" }));
   }
+
+  // The user's own incoming payments. Transfers between accounts are not income.
+  function incomingPayments() {
+    return state.transactions.filter(tx => tx.date && tx.amount > 0 && !isExcluded(tx) && getTxWeight(tx, "personal") > 0 &&
+      tx.merchant !== "Imported Transaction")
+      .map(tx => ({ date: tx.date, cents: Math.round(Number(tx.amount) * 100), merchant: tx.merchant || "", category: tx.category }));
+  }
+
+  const upcomingBills = subscriptions => Situation.billForecast(subscriptions.active,
+    subscriptions.toConfirm.map(c => ({ ...c, name: c.merchant })), belgianDate());
 
   function subscriptionState(history = spendingHistory(belgianDate(), "personal")) {
     return Situation.subscriptionSummary(state.budget, personalPayments(), [...history.recurring, ...history.varying], belgianDate());
@@ -1726,6 +1738,8 @@
         next.officialHours = { date: belgianDate(), remaining: official };
       }
     }
+    // Asked only when a source is ticked. An empty field clears the day.
+    if (answers.incomeDay !== undefined && Object.values(answers.sources || {}).some(Boolean)) next.incomeDay = Situation.readDay(answers.incomeDay);
     if (answers.survivalBaseline !== undefined) next.survivalBaseline = amount(answers.survivalBaseline);
     if (answers.essentials) next.survivalBaseline = answers.essentials.reduce((sum, n) => sum + Math.round(amount(n) * 100), 0) / 100;
     if (Object.hasOwn(SPLITS, answers.split || "")) [next.sweepBufferPct, next.sweepInvestPct] = SPLITS[answers.split];
@@ -1940,7 +1954,7 @@
 
   const OVERVIEW_IDS = {
     studies: "blockStudies", networth: "blockNetWorth", month: "blockMonth", history: "historyPanel", hours: "blockHours",
-    subscriptions: "blockSubscriptions", investments: "blockInvestments", accounts: "blockAccounts",
+    income: "blockNextIncome", subscriptions: "blockSubscriptions", investments: "blockInvestments", accounts: "blockAccounts",
     priorities: "blockPriorities", recent: "blockRecent"
   };
 
@@ -1953,29 +1967,70 @@
 
   const topCategories = stats => Object.entries(stats.byCat).sort((a, b) => b[1] - a[1]).slice(0, 3);
 
+  // next is null when no income date is known.
+  function nextIncomeHtml(next, plan, stats, subscriptions) {
+    const everyday = state.accounts.filter(a => a.type === "Checking" && a.ownership !== "shared");
+    // One unknown balance could turn into a false shortage.
+    const known = everyday.length > 0 && everyday.every(a => a.balance != null && Number.isFinite(Number(a.balance)));
+    const flexible = plan.shortfall > 0 ? null : Math.max(0, Math.round((plan.toFun - stats.discretionarySpend) * 100));
+    const u = Situation.untilIncome(next, upcomingBills(subscriptions),
+      known ? everyday.reduce((sum, a) => sum + Math.round(a.balance * 100), 0) : null, flexible, belgianDate());
+    const money = cents => `<span class="sensitive">${fmtEUR(cents / 100)}</span>`;
+    const end = fmtLongDay(u.monthEnd), short = u.afterCents < 0;
+    const main = short
+      ? `<p class="insight-item warn"><strong>${next ? L`${money(-u.afterCents)} short on your everyday accounts before your next income.`
+        : L`${money(-u.afterCents)} short on your everyday accounts for the bills expected by ${end}.`}</strong></p>`
+      : u.perDayCents === null ? ""
+        : u.perDayCents > 0 ? `<div class="kpi-value mono sensitive">${fmtEUR(u.perDayCents / 100)}</div>
+          <div class="muted">${u.limited ? L`a day until ${end}, limited by your everyday accounts` : L`a day until ${end}`}</div>`
+          : `<p><strong>${L`Nothing left to spend freely until ${end}.`}</strong></p>${u.limited ? `<div class="muted">${L("Limited by your everyday accounts.")}</div>` : ""}`;
+    let arrival = "";
+    if (next) {
+      const name = `<span class="sensitive">${escapeHtml(next.name)}</span>`, day = fmtLongDay(next.date);
+      const when = u.days === 0 ? L("today") : u.days === 1 ? L("tomorrow") : L`in ${u.days} days`;
+      arrival = `<p>${next.late ? L`Income expected around ${day}, not seen yet.`
+        : next.name ? L`Next income: ${name}, around ${day} (${when})` : L`Next income: ${day} (${when})`}</p>`;
+    }
+    const total = `<span class="sensitive">${about(fmtEUR(u.billCents / 100), u.bills.some(b => b.about))}</span>`;
+    const bills = u.bills.length
+      ? `<p>${next ? L`Bills expected before then: ${total} (${u.bills.length})` : L`Bills expected by ${end}: ${total} (${u.bills.length})`}<br><button class="idea-link" type="button" data-section="billsCard">${L("View upcoming bills")} ›</button></p>`
+      : `<p>${next ? L("No known bill before then.") : L`No known bill by ${end}.`}</p>`;
+    const after = u.afterCents === null || short ? "" : `<p>${L`Everyday accounts after these bills: ${money(u.afterCents)}`}</p>`;
+    return `${main}${arrival}${bills}${after}<p class="muted hours-note">${L("Estimates from your plan and past payments.")}</p>`;
+  }
+
   // Sections move in the page itself, so the keyboard follows the same order as the screen.
   function renderOverviewBlocks(plan, stats) {
     const el = id => document.getElementById(id);
     const subscriptions = subscriptionState();
     const names = Situation.overviewBlocks(state, activeScope, {
-      subscriptions: subscriptions.active.length > 0 || subscriptions.toConfirm.length > 0, invests: plan.toInvest > 0
+      subscriptions: subscriptions.active.length > 0 || subscriptions.toConfirm.length > 0, invests: plan.toInvest > 0,
+      income: plan.sources?.length > 0
     });
-    const grid = el("overviewGrid"), student = names[0] === "month";
+    const grid = el("overviewGrid"), monthFirst = names.indexOf("month") < names.indexOf("networth");
     const wanted = names.map(name => el(OVERVIEW_IDS[name]));
     const hidden = Object.values(OVERVIEW_IDS).map(el).filter(node => !wanted.includes(node));
     if ([...wanted, ...hidden].some((node, i) => grid.children[i] !== node)) grid.append(...wanted, ...hidden);
     // The history panel keeps its own open or closed state.
     for (const node of wanted) if (node !== el("historyPanel")) node.hidden = false;
     for (const node of hidden) node.hidden = true;
-    grid.classList.toggle("student-view", student);
-    grid.classList.toggle("odd-blocks", names.indexOf("priorities") % 2 === 1);
-    grid.classList.toggle("with-subscriptions", !student && names.includes("subscriptions"));
+    grid.classList.toggle("month-first", monthFirst);
+    // An odd number of half-width blocks would leave a hole, so the month takes the whole row.
+    grid.classList.toggle("odd-blocks", names.filter(n => ["month", "hours", "income", "subscriptions", "investments"].includes(n)).length % 2 === 1);
+    grid.classList.toggle("with-subscriptions", !monthFirst && names.includes("subscriptions"));
 
     const top = topCategories(stats);
-    el("ovTopCats").hidden = !student || !top.length;
+    el("ovTopCats").hidden = !monthFirst || !top.length;
     el("ovTopCats").innerHTML = top.map(([category, amount]) => `<div><span>${escapeHtml(L(category))}</span><strong>${fmtEUR(amount)}</strong></div>`).join("");
     const hours = names.includes("hours") && Situation.hoursSummary(state.budget, belgianDate());
     if (hours) el("ovHours").innerHTML = hoursHtml(hours);
+    if (names.includes("income")) {
+      const next = Situation.nextIncome(incomingPayments(), state.budget.incomeDay, belgianDate());
+      el("ovNextTitle").textContent = next ? L("Until your next income") : L("Until the end of the month");
+      el("ovNextIncome").innerHTML = nextIncomeHtml(next, plan, stats, subscriptions);
+      // Self-employment has no usual day.
+      el("incomeDayForm").hidden = Boolean(next) || plan.sources.every(([, , id]) => id === "independent");
+    }
     if (names.includes("subscriptions")) {
       const count = subscriptions.toConfirm.length;
       el("ovSubscriptions").innerHTML = subscriptionTotalsHtml(subscriptions) + (count ? `<p>${L`${count} to confirm`}</p>` : "") ||
@@ -3154,6 +3209,7 @@
     setVal("bHourlyRate", b.hourlyRate);
     setVal("bHoursMonth", b.hoursMonth);
     setVal("bFixedSupport", b.fixedSupport);
+    setVal("bIncomeDay", b.incomeDay ?? "");
     setVal("bSurvivalBaseline", b.survivalBaseline);
     setVal("bSweepBuffer", Number(wf.bufPct.toFixed(2)));
     setVal("bSweepInvest", Number(wf.invPct.toFixed(2)));
@@ -3178,8 +3234,7 @@
     document.getElementById("periodsCard").hidden = activeScope !== "personal";
     document.getElementById("periodList").innerHTML = periodListHtml(state.budget.periods);
     document.getElementById("billsCard").hidden = activeScope !== "personal";
-    document.getElementById("billList").innerHTML = billListHtml(Situation.billForecast(subscriptions.active,
-      subscriptions.toConfirm.map(c => ({ ...c, name: c.merchant })), belgianDate()));
+    document.getElementById("billList").innerHTML = billListHtml(upcomingBills(subscriptions));
     document.getElementById("subscriptionsCard").hidden = activeScope !== "personal";
     document.getElementById("subscriptionList").innerHTML = subscriptionListHtml(subscriptions);
     const summary = b.tracking === "shifts" && Situation.hoursSummary(b, belgianDate());
@@ -4478,7 +4533,7 @@
       studies: el("gStudies").value, trackHours: el("gTrack").checked, officialRemaining: el("gOfficial").value,
       sources: Object.fromEntries(Object.keys(SOURCES).map(key => [key, el("g-" + key).checked])),
       salary: el("gSalary").value, independent: el("gIndependent").value, hourlyRate: el("gRate").value,
-      hoursMonth: el("gHours").value, fixedSupport: el("gSupport").value
+      hoursMonth: el("gHours").value, fixedSupport: el("gSupport").value, incomeDay: el("gIncomeDay").value
     });
     // Each step only answers its own question, so opening one from the list changes nothing else.
     const answers = (name = step) => ({
@@ -4508,6 +4563,7 @@
       el("gTrackField").hidden = studies === "notStudying" || (studies !== "studying" && !sources.hourlyRate);
       el("gOfficialField").hidden = el("gOfficial").disabled = el("gTrackField").hidden || !el("gTrack").checked;
       el("gIncomeResult").hidden = !Object.values(sources).some(Boolean);
+      el("gIncomeDayField").hidden = el("gIncomeDay").disabled = el("gIncomeResult").hidden;
       const budget = draft(), plan = monthlyPlan(budget);
       el("gIncomeResult").textContent = plan.totalIncome ? L`${fmtEUR(plan.totalIncome)} of income in a normal month.` : L("Enter at least one amount to see your total.");
       el("gResult").textContent = !plan.totalIncome || !plan.baseline ? L("Add an income and your essentials to see what is left.")
@@ -4593,6 +4649,7 @@
       el("gStudies").value = b.studies;
       el("gTrack").checked = ["hourly", "shifts"].includes(b.tracking);
       el("gOfficial").value = "";
+      el("gIncomeDay").value = b.incomeDay ?? "";
       for (const [id, key] of [["gSalary", "salary"], ["gIndependent", "independent"], ["gRate", "hourlyRate"],
         ["gHours", "hoursMonth"], ["gSupport", "fixedSupport"], ["gOther", "survivalBaseline"]]) el(id).value = b[key] || "";
       for (const id of ESSENTIALS.slice(0, -1)) el(id).value = "";
@@ -5113,6 +5170,25 @@
       simTyped = true;
       document.getElementById("simMonthly").value = event.currentTarget.dataset.amount;
       openSection("investments", "projectionCard");
+    });
+    document.getElementById("bIncomeDay").addEventListener("change", event => {
+      const field = event.target, day = Situation.readDay(field.value);
+      if (field.validity.badInput || (field.value !== "" && day === null)) {
+        field.value = state.budget.incomeDay ?? "";
+        return showToast(L("Outside the allowed range. Previous value restored."));
+      }
+      state.budget.incomeDay = day;
+      saveState();
+      renderAll();
+    });
+    document.getElementById("incomeDayForm").addEventListener("submit", event => {
+      event.preventDefault();
+      const field = document.getElementById("ovIncomeDay"), day = Situation.readDay(field.value);
+      if (day === null) return field.reportValidity();
+      state.budget.incomeDay = day;
+      saveState();
+      renderAll();
+      document.getElementById("pageTitle").focus({ preventScroll: true });
     });
     document.getElementById("bSelfCosts").addEventListener("change", event => {
       const value = Situation.decimal(event.target.value.replace(/\s/g, "") || "0"), cents = Math.round(value * 100);

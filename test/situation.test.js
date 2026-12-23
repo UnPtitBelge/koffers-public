@@ -299,11 +299,33 @@ test("a student sees the month, hours, subscriptions and investments before net 
   assert.ok(blocks({ tracking: "separate" }).includes("hours"));
 });
 
-test("other profiles and other account views keep today's order", () => {
+test("people who are not described and other account views keep today's order", () => {
   assert.equal(blocks({ studies: "notStudying" }), TODAY_ORDER);
   assert.equal(blocks({ studies: "notStudying" }, "personal", true), "networth,month,history,accounts,priorities,subscriptions,recent");
   assert.equal(blocks({ studies: "unspecified" }), TODAY_ORDER);
-  for (const scope of ["my_share", "shared", "all"]) assert.equal(blocks({ tracking: "shifts" }, scope, true), TODAY_ORDER);
+  for (const scope of ["my_share", "shared", "all"]) {
+    assert.equal(blocks({ tracking: "shifts" }, scope, true), TODAY_ORDER);
+    assert.equal(overview({ studies: "studying", tracking: "shifts", salary: 900 }, { scope, subscriptions: true }), TODAY_ORDER);
+  }
+});
+
+const overview = (budget, { scope = "personal", subscriptions = false, holdings = [] } = {}) => {
+  const a = app();
+  const full = { ...a.state.budget, ...budget };
+  return S.overviewBlocks({ guide: "hidden", studiesAsked: true, holdings, budget: full }, scope,
+    { subscriptions, invests: false, income: a.monthlyPlan(full).sources.length > 0 }).join();
+};
+
+test("students and anyone with an income share one order, and the blocks depend on what they have", () => {
+  const tail = "priorities,accounts,recent,networth,history";
+  assert.equal(overview({ studies: "studying", tracking: "off" }), "month,subscriptions," + tail);
+  assert.equal(overview({ studies: "studying", tracking: "shifts", hourlyRate: 14, hoursMonth: 20 }), "month,hours,income,subscriptions," + tail);
+  assert.equal(overview({ studies: "notStudying", salary: 2200 }), "month,income," + tail);
+  assert.equal(overview({ studies: "notStudying", salary: 2200 }, { subscriptions: true, holdings: [{}] }),
+    "month,income,subscriptions,investments," + tail);
+  assert.equal(overview({ studies: "notStudying", independent: 1500 }), "month,income," + tail);
+  assert.equal(overview({ studies: "unspecified", fixedSupport: 600 }), "month,income," + tail);
+  assert.equal(overview({ studies: "notStudying", hourlyRate: 14, hoursMonth: 0 }), TODAY_ORDER);
 });
 
 test("the study question appears once, and never over a new or unfinished guide", () => {
@@ -2507,4 +2529,176 @@ test("every name of insurance typed as a new category is the built-in one", asyn
 test("a premium that varies is still proposed as a monthly bill", () => {
   const payments = [["2026-08-01", 5000], ["2026-09-01", 5200], ["2026-10-01", 5100]].map(([date, cents]) => ({ date, cents, category: "Insurance" }));
   assert.equal(S.variableCharge(payments, ["2026-08", "2026-09", "2026-10"]), 5100);
+});
+
+// ---------- Until the next income ----------
+const pay = (date, cents = 200000, merchant = "Employer SA", category = "Salary") => ({ date, cents, merchant, category });
+const closed = (day, ...rest) => ["08", "09", "10"].map(m => pay(`2026-${m}-${day}`, ...rest));
+const due = (payments, today = "2026-11-15", day = null) => plain(S.nextIncome(payments, day, today));
+
+test("a typed day wins, includes today and stays inside short months", () => {
+  const on = (day, today) => due([], today, day).date;
+  assert.deepEqual(due(closed("28"), "2026-11-15", 20), { date: "2026-11-20", name: "", late: false });
+  assert.equal(on(15, "2026-11-15"), "2026-11-15");
+  assert.equal(on(16, "2026-11-15"), "2026-11-16");
+  assert.equal(on(31, "2026-11-15"), "2026-11-30");
+  assert.equal(on(31, "2027-02-01"), "2027-02-28");
+  assert.equal(on(3, "2026-12-31"), "2027-01-03");
+});
+
+test("a regular income is found on the 28th to 31st, and interest is ignored", () => {
+  const monthEnd = [pay("2026-08-28"), pay("2026-09-30"), pay("2026-10-31"), ...closed("20", 200, "Bank interest", "Income")];
+  assert.deepEqual(due(monthEnd), { date: "2026-11-30", name: "Employer SA", late: false });
+  assert.equal(due(closed("20", 200, "Bank interest", "Income")).name, "Bank interest", "on its own it is the only income");
+});
+
+test("of two incomes the earlier one wins, and the largest payment of a month counts", () => {
+  const both = [...closed("28"), ...closed("02", 1000, "Employer SA", "Salary"), ...closed("20", 50000, "Parents", "Allowance / Support")];
+  assert.deepEqual(due(both), { date: "2026-11-20", name: "Parents", late: false });
+});
+
+test("a missing month, spread days, refunds and spending categories are not income", () => {
+  assert.equal(due(closed("28").slice(1)), null);
+  assert.equal(due([pay("2026-08-05"), pay("2026-09-15"), pay("2026-10-05")]), null);
+  assert.equal(due(closed("28", 5000, "Web shop", "Shopping")), null);
+});
+
+test("an income is next month once received, today when a little late, then reported as late", () => {
+  const usual = closed("05");
+  assert.deepEqual(due([...usual, pay("2026-11-04")]), { date: "2026-12-05", name: "Employer SA", late: false });
+  assert.deepEqual(due(usual, "2026-11-08"), { date: "2026-11-08", name: "Employer SA", late: false });
+  assert.deepEqual(due(usual, "2026-11-10"), { date: "2026-11-10", name: "Employer SA", late: false });
+  assert.deepEqual(due(usual, "2026-11-15"), { date: "2026-11-05", name: "Employer SA", late: true });
+  assert.equal(due([...usual, ...closed("25", 80000, "Parents", "Income")]).name, "Parents", "another is still due this month");
+  assert.equal(due([...usual, ...closed("10", 80000, "Parents", "Income"), pay("2026-11-10", 80000, "Parents", "Income")]).late, true);
+});
+
+const bill = (date, cents, late = false) => ({ name: "Bill", date, cents, late });
+const forecasted = (...items) => ({ months: [{ items }], unreliable: 0 });
+const until = (date, forecast, everyday = null, flexible = null, today = "2026-11-15") =>
+  S.untilIncome({ date, name: "", late: date < today }, forecast, everyday, flexible, today);
+
+test("bills up to and including the income day are counted, late ones too", () => {
+  const u = until("2026-11-20", forecasted(bill("2026-11-03", 100, true), bill("2026-11-18", 1000), bill("2026-11-20", 2000), bill("2026-11-21", 4000)), 2000);
+  assert.deepEqual([u.days, u.billCents, u.bills.length, u.afterCents], [5, 3100, 3, -1100]);
+  assert.deepEqual([until("2026-11-20", forecasted()).billCents, until("2026-11-20", forecasted()).afterCents], [0, null]);
+  assert.equal(until("2026-11-05", forecasted(bill("2026-11-15", 700))).billCents, 700, "due today, the late income is not there yet");
+  const rent = S.billForecast([], [{ name: "Rent", cents: 45000, dates: ["2026-08-01", "2026-09-01", "2026-10-01"], paid: true }], "2026-11-28");
+  assert.equal(until("2026-12-05", rent, 50000, null, "2026-11-28").billCents, 45000);
+});
+
+test("the amount a day covers the days left in the month and is never negative", () => {
+  const per = (flexible, today = "2026-11-15") => until("2026-12-05", forecasted(), null, flexible, today).perDayCents;
+  assert.equal(per(16000), 1000);
+  assert.equal(per(1700, "2026-11-30"), 1700);
+  assert.equal(per(0), 0);
+  assert.equal(per(-500), 0);
+  assert.equal(per(null), null);
+});
+
+test("the income day is cleaned on load and survives a reload", () => {
+  for (const bad of [0, 32, 1.5, "5", null]) assert.equal(app(JSON.stringify({ version: 2, budget: { incomeDay: bad } })).state.budget.incomeDay, null, String(bad));
+  const a = app(JSON.stringify({ version: 2, budget: { incomeDay: 25 } }));
+  assert.equal(a.hasMeaningfulState(a.state), true);
+  a.saveState();
+  assert.equal(app(a.saved()).state.budget.incomeDay, 25);
+  for (const bad of ["0", "32", "1.5", "text", ""]) assert.equal(S.readDay(bad), null, bad);
+});
+
+const account = (balance, more = {}) => ({ id: "a" + balance + JSON.stringify(more), bank: "KBC", name: "Everyday", type: "Checking", balance, ...more });
+const overviewPage = (budget = {}, state = {}) => {
+  const a = page({ transactions: [], ...state, budget: { salary: 900, survivalBaseline: 400, ...budget } });
+  a.renderOverview();
+  return Object.assign(a, { text: () => a.elements.ovNextIncome.innerHTML });
+};
+
+test("the block gives the date, the bills and what is left, without changing the plan", () => {
+  const rent = ["08", "09", "10"].map(m => ({ id: "r" + m, date: `2026-${m}-18`, amount: -36.49, merchant: "Gym", category: "Healthcare", accountId: "x", account: "A" }));
+  const wages = ["08", "09", "10"].map(m => ({ id: "w" + m, date: `2026-${m}-28`, amount: 900, merchant: "Employer <b>", category: "Salary" }));
+  const transfers = ["08", "09", "10"].map(m => ({ id: "o" + m, date: `2026-${m}-16`, amount: 900, merchant: "Me", category: "Income", isTransfer: true }));
+  const a = overviewPage({}, { transactions: [...rent, ...wages, ...transfers], accounts: [account(12.49),
+    account(5000, { type: "Savings" }), account(5000, { ownership: "shared" })] });
+  const before = plain([a.monthlyPlan(), a.getCurrentMonthStats(), a.limitsFor("personal"), a.state.transactions]);
+  a.renderOverview();
+  assert.match(a.text(), /Employer &lt;b&gt;<\/span>, around 28 November \(in 13 days\)/);
+  assert.match(a.text(), /^<p class="insight-item warn">/, "the shortage comes first");
+  assert.doesNotMatch(a.text(), /a day/);
+  assert.match(a.text(), /Bills expected before then: .*36[.,]49.*\(1\)/);
+  assert.match(a.text(), /24[.,]00.*short on your everyday accounts/);
+  assert.equal(a.elements.incomeDayForm.hidden, true);
+  assert.deepEqual(plain([a.monthlyPlan(), a.getCurrentMonthStats(), a.limitsFor("personal"), a.state.transactions]), before);
+});
+
+test("the block words a typed day, unknown balances, a used-up month and a shortfall", () => {
+  const today = overviewPage({ incomeDay: 15 }, { accounts: [account(null), account(10, { type: "Savings" })] });
+  assert.match(today.text(), /kpi-value mono sensitive">7,81[^<]*<\/div>\s*<div class="muted">a day until 30 November<\/div>/);
+  assert.match(today.text(), /Next income: 15 November \(today\)/);
+  assert.match(today.text(), /No known bill before then/);
+  assert.doesNotMatch(today.text(), /Everyday accounts|around/);
+  assert.match(overviewPage({ incomeDay: 16 }, { accounts: [account(100)] }).text(), /tomorrow[\s\S]*Everyday accounts after these bills: .*100[.,]00/);
+  const spent = overviewPage({ incomeDay: 16 }, { transactions: [{ id: "s", date: "2026-11-02", amount: -900, merchant: "Shop", category: "Shopping" }] });
+  assert.match(spent.text(), /Nothing left to spend freely until 30 November/);
+  assert.doesNotMatch(overviewPage({ incomeDay: 16, survivalBaseline: 1200 }).text(), /a day|spend freely/);
+  const late = overviewPage({}, { transactions: ["08", "09", "10"].map(m => ({ id: m, date: `2026-${m}-05`, amount: 900, merchant: "Employer", category: "Salary" })) });
+  assert.match(late.text(), /Income expected around 5 November, not seen yet\./);
+});
+
+test("the field in the block, in Budget and in the guide save the same day", () => {
+  const a = overviewPage();
+  assert.equal(a.elements.incomeDayForm.hidden, false);
+  let reported = 0;
+  Object.assign(a.elements.ovIncomeDay, { value: "32", reportValidity: () => { reported++; } });
+  a.elements.incomeDayForm.handlers.submit({ preventDefault() {} });
+  assert.deepEqual([reported, a.state.budget.incomeDay], [1, null]);
+  a.elements.ovIncomeDay.value = "25";
+  a.elements.incomeDayForm.handlers.submit({ preventDefault() {} });
+  assert.equal(app(a.saved()).state.budget.incomeDay, 25);
+  const budget = value => a.elements.bIncomeDay.handlers.change({ target: { value, validity: { badInput: value === null } } });
+  for (const bad of ["0", "32", "1.5", null]) budget(bad);
+  assert.equal(a.state.budget.incomeDay, 25);
+  assert.equal(a.toasts.length, 4);
+  budget("7");
+  assert.equal(app(a.saved()).state.budget.incomeDay, 7);
+  budget("");
+  assert.equal(a.state.budget.incomeDay, null);
+  const guide = (incomeDay, sources = { salary: true }) => a.applyGuideBudget({ ...a.state.budget, incomeDay: 7 }, { sources, salary: 900, incomeDay }).incomeDay;
+  assert.equal(guide("12"), 12);
+  assert.equal(guide(""), null);
+  assert.equal(guide("", {}), 7, "not asked without a source");
+});
+
+test("the amount a day is the smaller of the plan and what the accounts allow until the income", () => {
+  const u = (everyday, flexible = 16000, date = "2026-11-20") => {
+    const r = until(date, forecasted(bill(date, 1000)), everyday, flexible);
+    return [r.perDayCents, r.limited, r.afterCents];
+  };
+  assert.deepEqual(u(3500), [500, true, 2500]);
+  assert.deepEqual(u(6000), [1000, false, 5000], "both limits equal");
+  assert.deepEqual(u(1000), [0, true, 0]);
+  assert.deepEqual(u(999), [null, false, -1]);
+  assert.deepEqual(u(3500, 16000, "2026-11-15"), [1000, false, 2500], "income today");
+  assert.deepEqual(u(3500, 16000, "2026-11-05"), [1000, false, 2500], "late income");
+  assert.equal(until("2026-11-05", forecasted(bill("2026-11-10", 9000)), 100, 16000).perDayCents, null, "late with a shortage");
+  const none = S.untilIncome(null, forecasted(bill("2026-11-30", 1000), bill("2026-12-01", 5000)), 4200, 16000, "2026-11-15");
+  assert.deepEqual([none.billCents, none.perDayCents, none.limited], [1000, 200, true]);
+});
+
+test("a small payment far from the usual day is not the income, a smaller pay on it is", () => {
+  const usual = closed("28");
+  assert.equal(due([...usual, pay("2026-11-05", 3000)]).date, "2026-11-28");
+  assert.equal(due([...usual, pay("2026-11-05", 100000)], "2026-11-15").date, "2026-12-28", "half the usual amount, paid early");
+  assert.equal(due([...usual, pay("2026-11-28", 80000)], "2026-11-29").date, "2026-12-28");
+});
+
+test("without a date the block runs to the end of the month and asks for the day under it", () => {
+  const rent = ["08", "09", "10"].map(m => ({ id: m, date: `2026-${m}-18`, amount: -50, merchant: "Gym", category: "Healthcare", accountId: "x", account: "A" }));
+  const a = overviewPage({}, { transactions: rent, accounts: [account(130)] });
+  assert.equal(a.elements.ovNextTitle.textContent, "Until the end of the month");
+  assert.equal(a.elements.incomeDayForm.hidden, false);
+  assert.match(a.text(), /5,00[\s\S]*limited by your everyday accounts[\s\S]*Bills expected by 30 November: .*50,00[\s\S]*after these bills: .*80,00/);
+  assert.match(overviewPage({}, { transactions: rent, accounts: [account(20)] }).text(), /30,00.*short on your everyday accounts for the bills expected by 30 November/);
+  assert.equal(overviewPage({ salary: 0, independent: 900 }).elements.incomeDayForm.hidden, true);
+  const unknown = overviewPage({}, { transactions: rent, accounts: [account(20), account(null)] });
+  assert.doesNotMatch(unknown.text(), /short|Everyday accounts|limited/);
+  assert.match(unknown.text(), /a day until/);
 });

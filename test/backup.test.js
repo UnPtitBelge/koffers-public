@@ -83,6 +83,7 @@ test("an encrypted backup restores shifts, the official balance, subscriptions a
     goals: [{ id: "goal", name: "Trip", target: 900, saved: 100, by: "2027-05-01", hold: true },
       { id: "g2", name: "Laptop", target: 800, saved: 0, accountId: "acc", since: "2026-03-01" }]
   };
+  kept.incomeDay = 25;
   Object.assign(a.state.budget, kept);
   const advice = { allowed: true, entries: [{ id: "h1", date: "2026-03-12", version: 1, scope: "personal", kind: "limit",
     subject: "Groceries", cents: 4300, decision: "refused" }] };
