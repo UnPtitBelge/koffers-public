@@ -50,6 +50,26 @@ window.KoffersSituation = (function () {
 
   const SOURCE_KEYS = ["salary", "independent", "hourlyRate", "fixedSupport"];
 
+  // What each person puts into the shared accounts. Never mixed with a personal plan.
+  function cleanHousehold(raw) {
+    const h = raw || {}, cents = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
+    const members = new Map(list(h.members).filter(m => m && m.id && text(m.name) && cents(m.cents))
+      .map(m => [String(m.id), { id: String(m.id), name: text(m.name), cents: m.cents, variable: m.variable === true }]));
+    return { members: [...members.values()], essentialsCents: cents(h.essentialsCents), reserveCents: cents(h.reserveCents) };
+  }
+
+  // Essentials come first, so a short month reduces the reserve before anything is missing.
+  function householdPlan({ members, essentialsCents, reserveCents }) {
+    if (!members.length) return null;
+    const total = members.reduce((sum, m) => sum + m.cents, 0);
+    const surplus = Math.max(0, total - essentialsCents), reserve = Math.min(reserveCents, surplus);
+    return {
+      sources: members.map(m => [m.name, m.cents, m.id]), totalIncome: total / 100, baseline: essentialsCents / 100,
+      surplus: surplus / 100, shortfall: Math.max(0, essentialsCents - total) / 100,
+      toBaseline: Math.min(total, essentialsCents) / 100, toBuffer: reserve / 100, toInvest: 0, toAside: 0, toFun: (surplus - reserve) / 100
+    };
+  }
+
   // Fields added to an older budget, with anything unusable left out.
   function cleanSituation(budget) {
     const b = budget || {}, official = b.officialHours, opening = b.hoursOpening, costs = b.selfEmployedCosts, shares = b.leanShares || {};
@@ -67,6 +87,7 @@ window.KoffersSituation = (function () {
       leanShares: Object.fromEntries(SOURCE_KEYS.filter(key => Number.isInteger(shares[key]) && shares[key] >= 0 && shares[key] <= 100)
         .map(key => [key, shares[key]])),
       periods: list(b.periods).map(cleanPeriod).filter(Boolean),
+      household: cleanHousehold(b.household),
       ...(b.goal && typeof b.goal === "object" && { goal: cleanGoal(b.goal) })
     };
   }
@@ -396,5 +417,5 @@ window.KoffersSituation = (function () {
   // Confirm earlier hours with the first shift: an older total may include hours that were only planned.
   const asksOpening = budget => !list(budget.shifts).length;
 
-  return { candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, SOURCE_KEYS, billForecast, workedHours, leanMonths, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
+  return { householdPlan, candidateKey, variableCharge, nearVariable, readPeriod, periodEffect, nearPeriods, monthlyNeed, SOURCE_KEYS, billForecast, workedHours, leanMonths, selfEmployedSummary, asksOpening, overviewBlocks, chargeKey, subscriptionSummary, readSubscription, decimal, readShift, readBalance, sameShift, hoursSummary, startShifts, isDate, cleanShift, cleanSubscription, cleanSituation };
 })();
