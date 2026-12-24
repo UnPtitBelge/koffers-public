@@ -65,7 +65,15 @@ This mode is for a small private beta. Use a Worker, a KV namespace and an Acces
 1. Create the namespace with `npx wrangler kv namespace create koffers-beta`.
 2. Connect a second Worker named `koffers-beta` to the repository. Set `KOFFERS_HOSTED` to `true`, `KOFFERS_KV_ID` to the new namespace and `CF_ACCESS_TEAM_DOMAIN`. Leave out `ALLOWED_EMAILS`, `KOFFERS_AI` and the banking settings. The build refuses them.
 3. Protect the hostname with its own Access application and store its audience in the Worker secret `CF_ACCESS_AUD`.
-4. Manage people with `npm run members -- add EMAIL`, `remove EMAIL` or `list`. Allow the same address in the Access policy. Both must agree. A change can take about a minute, without a deployment.
+4. Sign in once with the command below. It may only read applications and change Access groups.
+5. Manage people with `npm run members -- add EMAIL`, `remove EMAIL` or `list`. `add` puts the address on the list Koffers reads and in the Access group `Koffers beta`, then sends the invitation. A change can take about a minute, without a deployment.
+6. After the first `add`, use the group `Koffers beta` in the Access policy instead of single addresses. Until then the command stops before sending an invitation.
+
+```sh
+npx cf@1.4.0 auth create koffers-beta --scopes access-group.read access-group.write access-app.read access-policy.read account-settings.read
+```
+
+Each command changes only the address it names, on both sides. On the Workers Free plan Cloudflare only sends to verified addresses; the command then prints the invitation for you to send. The free Zero Trust plan stops at 50 people for the whole account, and each person who signs in to any application takes a place.
 
 Removing a member closes access and keeps the encrypted vault. Hosted mode requires a passphrase before the first upload and refuses readable vaults. Bank connections, online merchant lookup and Workers AI are off.
 
@@ -78,7 +86,7 @@ Use `npm run site` to view everything locally, with a local database and no real
 - **Demo**: `/demo` is the app itself with invented people. It answers every server request in the page, so nothing leaves the browser, and it starts again from the same data at each load. After a visible change in the app, take the screens in `site/img` again from the demo.
 - **Questionnaire**: `/beta` is the only way to ask for a place. Edit the questions in `site/questions.js`; the page, the checks, the e-mail and the table follow. Each answer is stored in the D1 database `koffers-site-answers` for a year, then mailed.
 - **Read the answers**: `npm run answers` writes them all to `reponses-beta.csv`, which Git ignores. `npm run answers -- remove EMAIL` deletes those of one person. Delete the mailbox copy yourself.
-- **Invite someone**: add their address with `npm run members -- add EMAIL` and in the Access policy, as above.
+- **Invite someone**: `npm run members -- add EMAIL`, as above.
 
 ## Storage and recovery
 

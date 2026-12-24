@@ -277,20 +277,76 @@ test("the hosted configuration is a separate Worker with no bank, AI or public a
   }
 });
 
-test("the member command only touches the beta list and checks the address", async () => {
+test("one command opens both locks, then invites", async () => {
   const { manageMembers } = await import("../scripts/members.mjs");
-  const calls = [];
-  const run = args => {
-    calls.push(args);
-    if (args.includes("namespace")) return JSON.stringify([{ id: "1", title: "koffers" }, { id: "2", title: "koffers-beta" }]);
-    return args.includes("list") ? JSON.stringify([{ name: "member:" + ALICE }]) : "";
+  const rules = (...emails) => emails.map(email => ({ email: { email } }));
+  const byGroup = id => [{ group: { id } }];
+  const app = (policy, domain = "koffers-beta.chouket.be") => ({ domain, policies: [{ decision: "allow", include: rules(ALICE), exclude: [], ...policy }] });
+  // `listed` never changes: the real list can be a minute late.
+  const beta = ({ listed = [ALICE], group = { id: "g1", name: "Koffers beta", include: rules(ALICE) }, apps = [app({ include: byGroup("g1") })],
+    signedIn = true, mail = true } = {}) => {
+    const calls = [], s = { calls, group };
+    const wrangler = args => {
+      calls.push(args.join(" "));
+      if (args.includes("namespace")) return JSON.stringify([{ id: "1", title: "koffers" }, { id: "2", title: "koffers-beta" }]);
+      if (args[0] === "email" && !mail) throw new Error("plan");
+      return args.includes("list") ? JSON.stringify(listed.map(email => ({ name: "member:" + email }))) : "";
+    };
+    const access = args => {
+      if (!signedIn) throw new Error("not signed in");
+      calls.push(args.join(" "));
+      if (args[0] === "applications") return apps;
+      if (args[1] === "list") return [{ id: "g0", name: "Koffers beta testers", include: [] }, s.group].filter(Boolean);
+      return s.group = { id: "g1", ...JSON.parse(args.at(-1)) };
+    };
+    s.manage = (...args) => manageMembers(args, { wrangler, access });
+    return s;
   };
-  assert.deepEqual(manageMembers(["add", "Alice@Example.org"], run), [ALICE]);
-  assert.deepEqual(calls[1], ["kv", "key", "put", "member:" + ALICE, "active", "--namespace-id", "2", "--remote"]);
-  manageMembers(["remove", ALICE], run);
-  assert.deepEqual(calls[4], ["kv", "key", "delete", "member:" + ALICE, "--namespace-id", "2", "--remote"]);
-  const count = calls.length;
-  for (const bad of [["add", "nope"], ["add"], ["erase", ALICE], ["add", "--remote@x y"]]) assert.throws(() => manageMembers(bad, run));
-  assert.equal(calls.length, count);
-  assert.throws(() => manageMembers(["list"], () => "[]"), /koffers-beta/);
+
+  const s = beta();
+  assert.deepEqual(s.manage("add", " " + BOB.toUpperCase()), { members: [ALICE, BOB], invitation: "sent" });
+  assert.deepEqual(s.calls.slice(1, 3), ["rule-groups list --name Koffers beta", `kv key put member:${BOB} active --namespace-id 2 --remote`]);
+  assert.match(s.calls.at(-1), new RegExp(`^email sending send .*--reply-to contact@chouket\\.be --to ${BOB} `));
+  // Changes in a row, while the list still only shows Alice.
+  const carol = "carol@example.org";
+  assert.deepEqual(s.manage("add", carol).members, [ALICE, BOB, carol]);
+  assert.deepEqual(s.manage("add", BOB).members, [ALICE, carol, BOB], "asked again, still there once");
+  assert.deepEqual(s.manage("remove", ALICE), { members: [carol, BOB] });
+  assert.ok(s.calls.includes(`kv key delete member:${ALICE} --namespace-id 2 --remote`));
+  assert.deepEqual(s.manage("add", "dan@example.org").members, [carol, BOB, "dan@example.org"], "a removed member does not come back");
+
+  // A new group starts from the list. Rules added by hand in Cloudflare stay.
+  const first = beta({ group: null, listed: [ALICE, carol] });
+  assert.deepEqual(first.manage("add", BOB).members, [ALICE, carol, BOB]);
+  const country = [{ geo: { country_code: "BE" } }], domain = { email_domain: { domain: "example.org" } };
+  const custom = beta({ group: { id: "g1", name: "Koffers beta", include: [domain, ...rules("Alice@Example.org")], require: country, exclude: [] } });
+  assert.deepEqual(custom.manage("remove", ALICE).members, []);
+  assert.deepEqual(custom.group, { id: "g1", name: "Koffers beta", include: [domain], exclude: [], require: country });
+  const last = beta();
+  assert.deepEqual(last.manage("remove", ALICE), { members: [] });
+  assert.ok(!last.calls.some(call => call.includes("--body")), "an empty group is refused by Access");
+
+  // No invitation while the door does not open for the group.
+  const shut = { "not used": [app({})], "another group": [app({ include: byGroup("g0") })], "only excluded": [app({ exclude: byGroup("g1") })],
+    "blocked": [app({ decision: "block", include: byGroup("g1") })], "another address": [app({ include: byGroup("g1") }, "koffers.chouket.be")], "no application": [] };
+  for (const [why, apps] of Object.entries(shut)) for (const group of [null, undefined]) {
+    const closed = beta({ apps, group });
+    assert.throws(() => closed.manage("add", BOB), /does not let the group/, why);
+    assert.deepEqual(closed.group.include, rules(ALICE, BOB));
+    assert.ok(!closed.calls.some(call => call.startsWith("email")));
+  }
+  const out = beta({ signedIn: false });
+  assert.throws(() => out.manage("add", BOB), /not signed in/);
+  assert.ok(!out.calls.some(call => call.startsWith("kv key")), "nothing changed");
+  const unsent = beta({ mail: false }).manage("add", BOB);
+  assert.deepEqual(unsent.members, [ALICE, BOB]);
+  assert.match(unsent.invitation, /https:\/\/koffers-beta\.chouket\.be[\s\S]*12 caractères/);
+
+  assert.deepEqual(beta({ signedIn: false }).manage("list"), { members: [ALICE] });
+  for (const bad of [["add", "nope"], ["add"], ["erase", ALICE], ["add", "--remote@x y"]]) {
+    const none = beta();
+    assert.throws(() => none.manage(...bad), /Use: npm run members/);
+    assert.equal(none.calls.length, 0);
+  }
+  assert.throws(() => manageMembers(["list"], { wrangler: () => "[]" }), /koffers-beta/);
 });
