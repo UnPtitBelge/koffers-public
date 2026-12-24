@@ -458,6 +458,19 @@ test("a statement imported by an earlier version is not imported twice under its
   assert.deepEqual([a.prepareCsv(bnp).pending.length, a.prepareCsv(bnp).skipped], [0, 1]);
 });
 
+test("an old label never hides a new payment behind another one of the same amount", () => {
+  const csv = "Date;Description;Montant;Nom contrepartie\n01/12/2026;Autre;-5,00;Boulangerie\n01/12/2026;Autre;-5,00;";
+  const known = count => {
+    const a = app();
+    for (let i = 0; i < count; i++) a.state.transactions.push({ id: "csv-" + i, date: "2026-12-01", merchant: "Autre", amount: -5, account: "Belgian CSV", ownership: "personal", category: "Other" });
+    const review = a.prepareCsv(csv);
+    return [review.pending.map(t => t.merchant).join(), review.skipped];
+  };
+  assert.deepEqual(known(0), ["Boulangerie,Autre", 0]);
+  assert.deepEqual(known(1), ["Boulangerie", 1]);
+  assert.deepEqual(known(2), ["", 2], "both came from an earlier version");
+});
+
 test("accents survive the old Windows encoding", () => {
   const a = app(), text = "Date;Libellé;Montant\n01/12/2026;Café Zoé;-3,50";
   for (const bytes of [Buffer.from(text, "latin1"), Buffer.from(text), Buffer.from("\uFEFF" + text)]) {

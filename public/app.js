@@ -4318,8 +4318,8 @@
     if (!rows || rows.length < 2) return null;
     const at = statementColumns(rows), duplicate = importMatcher(false);
     const accountFrom = cell => matchedAcct ? formatAccountLabel(matchedAcct, false) : cell || sourceLabel;
-    const pending = [];
-    let skipped = 0, invalid = 0;
+    const read = [];
+    let invalid = 0;
     for (const cols of rows.slice(at.start + 1)) {
       const amount = parseEuropeanAmount(cols[at.amount]);
       const date = normalizeDate(cols[at.date]);
@@ -4345,10 +4345,11 @@
       };
       const before = { ...candidate, merchant: cols[at.oldMerchant < 0 ? 1 : at.oldMerchant] || "Imported Transaction",
         account: accountFrom(cols[at.oldAccount < 0 ? at.account : at.oldAccount]) };
-      if (duplicate(candidate) || duplicate(before)) { skipped++; continue; }
-      pending.push(candidate);
+      read.push({ candidate, before });
     }
-    return { pending, skipped, invalid, revision: editNumber, snapshot: state };
+    // The whole file under its own labels first, so that an old label never takes the match of another payment.
+    const pending = read.filter(row => !duplicate(row.candidate)).filter(row => !duplicate(row.before)).map(row => row.candidate);
+    return { pending, skipped: read.length - pending.length, invalid, revision: editNumber, snapshot: state };
   }
 
   function commitCsv(review) {
