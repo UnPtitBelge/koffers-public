@@ -4005,10 +4005,10 @@
 
   function normalizeDate(str) {
     const s = String(str || "").trim();
-    const dm = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+    const dm = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})$/);
     const ym = s.match(/^(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})$/);
     if (!dm && !ym) return null;
-    const [year, month, day] = ym ? ym.slice(1) : [dm[3], dm[2], dm[1]];
+    const [year, month, day] = ym ? ym.slice(1) : [dm[3].padStart(4, "20"), dm[2], dm[1]];
     const date = [year, month.padStart(2, "0"), day.padStart(2, "0")].join("-");
     const instant = new Date(date + "T00:00:00Z");
     return Number.isFinite(+instant) && instant.toISOString().startsWith(date) ? date : null;
@@ -4262,34 +4262,74 @@
     }
   }
 
+  // Belgian banks put their search criteria above the titles, and each one words its titles its own way.
+  function statementColumns(rows) {
+    const titles = row => row.map(h => h.toLowerCase().replace(/\s+/g, " "));
+    const start = Math.max(0, rows.slice(0, 40).findIndex(row =>
+      titles(row).some(h => /date|datum/.test(h)) && titles(row).some(h => /amount|montant|bedrag/.test(h))));
+    const headers = titles(rows[start]);
+    const first = (...tests) => {
+      for (const test of tests) { const i = headers.findIndex(h => test.test(h)); if (i >= 0) return i; }
+      return -1;
+    };
+    const all = (...tests) => tests.flatMap(test => headers.flatMap((h, i) => test.test(h) ? [i] : []));
+    // The other side by name, then what the bank wrote about the payment.
+    const names = all(/\b(nom|naam|name)\b.*(contrepartie|partie adverse|tegenpartij|counterparty)|counterparty ?name/,
+      /^(contrepartie|tegenpartij|counterparty)$|merchant|commerçant|handelaar/);
+    const texts = all(/desc|omschrijving|libell/, /^transacti(on|e)$/, /d[ée]tail/, /communication|mededeling|message|bericht/, /^(nom|naam|name)$/);
+    return {
+      start, width: headers.length, names, texts: names.length || texts.length ? texts : [1],
+      date: Math.max(0, first(/date|datum/)), amount: headers.some(h => /amount|montant|bedrag/.test(h)) ? first(/amount|montant|bedrag/) : 2,
+      account: first(/^(num[ée]ro de )?compte$|^rekening(nummer)?$|^account$|^iban$|donneur d'ordre/,
+        /^(?!.*(contrepartie|partie adverse|tegen|counterparty|devise|valuta|munt|nom|naam)).*(account|rekening|compte)/, /^bank$/),
+      otherAccount: first(/tegenrekening|beneficiary iban/, /(compte|rekening|account|iban).*(contrepartie|partie adverse|tegenpartij)/,
+        /(contrepartie|counterparty) ?(account|iban)/, /^(contrepartie|tegenpartij)$/),
+      refusal: first(/motif du refus|reden van weigering/),
+      // Where versions before December 2026 looked, to recognise what they imported.
+      oldMerchant: headers.findIndex(h => /merchant|desc|omschrijving|counterparty|nom|tegenpartij|communication/.test(h)),
+      oldAccount: headers.findIndex(h => !/tegen|counterparty|contrepartie/.test(h) && /account|rekening|compte|^iban$/.test(h))
+    };
+  }
+
+  const ACCOUNT_NUMBER = /^([A-Z]{2}\d{2}[A-Z0-9]{8,30}|\d{3}-\d{7}-\d{2})$/i;
+
+  function statementMerchant(cols, at) {
+    const filled = indexes => indexes.map(i => cols[i]).filter(Boolean);
+    const name = filled(at.names).find(value => !ACCOUNT_NUMBER.test(value.replace(/\s/g, "")));
+    if (name) return name.replace(/\s+/g, " ");
+    const texts = filled(at.texts);
+    // ING writes "Van: NAME" for a transfer and "9.34 uur - SHOP" for a card, each followed by a run of spaces.
+    for (const text of texts) {
+      const party = /(?:^|\s)(?:van|naar|de|vers|from|to) ?: ?(\S.*?)(?:\s{2,}|$)|\d[.:h]\d\d (?:uur|heures?|h) - (\S.*?)(?:\s{2,}|$)/i.exec(text);
+      if (party) return party[1] || party[2];
+    }
+    return texts[0]?.replace(/\s+/g, " ").slice(0, 140) || cols[at.otherAccount] || "Imported Transaction";
+  }
+
+  // Several banks still export in the old Windows encoding.
+  function statementText(bytes) {
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return new TextDecoder("windows-1252").decode(bytes); }
+  }
+
   function prepareCsv(text, sourceLabel = "Belgian CSV", targetSel = "__personal__") {
     const matchedAcct = state.accounts.find(a => a.id === targetSel);
     if (!matchedAcct && !["__personal__", "__shared__"].includes(targetSel)) return null;
     const rows = csvRows(text);
     if (!rows || rows.length < 2) return null;
-    const headers = rows[0].map(h => h.toLowerCase());
-
-    const idxDate = headers.findIndex((h) => h.includes("date") || h.includes("datum"));
-    const idxAmt = headers.findIndex((h) => h.includes("amount") || h.includes("montant") || h.includes("bedrag"));
-    const idxDesc = headers.findIndex((h) =>
-      h.includes("merchant") || h.includes("desc") || h.includes("omschrijving") || h.includes("counterparty") || h.includes("nom") || h.includes("tegenpartij") || h.includes("communication")
-    );
-    const accountColumn = headers.findIndex(h =>
-      !/tegen|counterparty|contrepartie/.test(h) && /account|rekening|compte|^iban$/.test(h));
-    const idxAcct = accountColumn >= 0 ? accountColumn : headers.indexOf("bank");
-    const idxCpIban = headers.findIndex(h => /tegenrekening|contrepartie|counterparty (account|iban)|beneficiary iban/.test(h));
-
-    const duplicate = importMatcher(false);
+    const at = statementColumns(rows), duplicate = importMatcher(false);
+    const accountFrom = cell => matchedAcct ? formatAccountLabel(matchedAcct, false) : cell || sourceLabel;
     const pending = [];
     let skipped = 0, invalid = 0;
-    for (const cols of rows.slice(1)) {
-      const amount = parseEuropeanAmount(cols[idxAmt >= 0 ? idxAmt : 2]);
-      const date = normalizeDate(cols[idxDate >= 0 ? idxDate : 0]);
-      if (cols.length !== headers.length || !Number.isFinite(amount) || !date) { invalid++; continue; }
-      const merchant = cols[idxDesc >= 0 ? idxDesc : 1] || "Imported Transaction";
-      const account = matchedAcct ? formatAccountLabel(matchedAcct, false) : ((idxAcct >= 0 && cols[idxAcct]) ? cols[idxAcct] : sourceLabel);
+    for (const cols of rows.slice(at.start + 1)) {
+      const amount = parseEuropeanAmount(cols[at.amount]);
+      const date = normalizeDate(cols[at.date]);
+      if (cols.length < at.width || cols.slice(at.width).some(Boolean) || !Number.isFinite(amount) || !date) { invalid++; continue; }
+      // A refused payment moved no money, and neither did a notice from the bank.
+      if (!amount || cols[at.refusal]) continue;
+      const merchant = statementMerchant(cols, at);
+      const account = accountFrom(cols[at.account]);
       const ownership = matchedAcct ? (matchedAcct.ownership || "personal") : (targetSel === "__shared__" ? "shared" : "personal");
-      const counterpartyIban = idxCpIban >= 0 ? normalizeIban(cols[idxCpIban]) : "";
+      const counterpartyIban = normalizeIban(cols[at.otherAccount]);
       const category = autoCategorize(merchant, amount);
       const candidate = {
         id: "csv-" + importedRowId(),
@@ -4303,7 +4343,9 @@
         amount,
         isTransfer: EXCLUDED_CATEGORIES.includes(category)
       };
-      if (duplicate(candidate)) { skipped++; continue; }
+      const before = { ...candidate, merchant: cols[at.oldMerchant < 0 ? 1 : at.oldMerchant] || "Imported Transaction",
+        account: accountFrom(cols[at.oldAccount < 0 ? at.account : at.oldAccount]) };
+      if (duplicate(candidate) || duplicate(before)) { skipped++; continue; }
       pending.push(candidate);
     }
     return { pending, skipped, invalid, revision: editNumber, snapshot: state };
@@ -5044,7 +5086,7 @@
       choose.disabled = target.disabled = true;
       status.textContent = L("Reading statement…");
       try {
-        const text = await file.text();
+        const text = statementText(await file.arrayBuffer());
         if (target.value !== accountId) {
           status.textContent = L("Destination changed. Choose the file again.");
           return;
