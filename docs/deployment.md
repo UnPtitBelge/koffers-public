@@ -63,7 +63,7 @@ Check that a signed-out visitor cannot read the app. After login check `/api/sta
 This mode is for a small private beta. Use a Worker, a KV namespace and an Access application that are separate from your own instance.
 
 1. Create the namespace with `npx wrangler kv namespace create koffers-beta`.
-2. Connect a second Worker named `koffers-beta` to the repository. Set `KOFFERS_HOSTED` to `true`, `KOFFERS_KV_ID` to the new namespace and `CF_ACCESS_TEAM_DOMAIN`. Leave out `ALLOWED_EMAILS`, `KOFFERS_AI` and the banking settings. The build refuses them.
+2. For the first deployment, set `KOFFERS_HOSTED` to `true`, `KOFFERS_KV_ID` to the new namespace and `CF_ACCESS_TEAM_DOMAIN`. Leave out `ALLOWED_EMAILS`, `KOFFERS_AI` and the banking settings. The build refuses them. Then run `npm run deploy`. Later updates only need `npm run deploy:beta`, from an up-to-date `main`: it looks the settings up and refuses code that is not merged. Before an update, export an encrypted backup and close the other tabs. To go back: `npx wrangler rollback --name koffers-beta`.
 3. Protect the hostname with its own Access application and store its audience in the Worker secret `CF_ACCESS_AUD`.
 4. Sign in once with the command below. It may only read applications and change Access groups.
 5. Manage people with `npm run members -- add EMAIL`, `remove EMAIL` or `list`. `add` puts the address on the list Koffers reads and in the Access group `Koffers beta`, then sends the invitation. A change can take about a minute, without a deployment.

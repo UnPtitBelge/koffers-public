@@ -3,7 +3,8 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const NAMESPACE = "koffers-beta", GROUP = "Koffers beta", DOMAIN = "koffers-beta.chouket.be";
+const GROUP = "Koffers beta";
+export const NAMESPACE = "koffers-beta", DOMAIN = "koffers-beta.chouket.be";
 const CF = ["--yes", "cf@1.4.0"];
 // Enough to change groups and to read which one guards the beta. Nothing else in the account.
 const SIGN_IN = `npx ${CF.join(" ")} auth create koffers-beta --scopes access-group.read access-group.write access-app.read access-policy.read account-settings.read`;

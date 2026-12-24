@@ -350,3 +350,29 @@ test("one command opens both locks, then invites", async () => {
   }
   assert.throws(() => manageMembers(["list"], { wrangler: () => "[]" }), /koffers-beta/);
 });
+
+test("the beta is updated from merged code only, with settings looked up each time", async () => {
+  const { deployBeta } = await import("../scripts/deploy-beta.mjs");
+  const attempt = async ({ dirty = "", head = "abc", title = "koffers-beta", login = "https://team.cloudflareaccess.com/cdn-cgi/access/login/x?y=1" } = {}) => {
+    const runs = [];
+    const result = await deployBeta({
+      run: (command, args, env) => {
+        if (args[0] === "status") return dirty;
+        if (args[0] === "rev-parse") return args[1] === "HEAD" ? head : "abc";
+        runs.push([args.join(" "), env]);
+        return "deployed";
+      },
+      wrangler: () => JSON.stringify([{ id: "wrong", title: "koffers" }, { id: "right", title }]),
+      fetch: async () => ({ headers: new Headers(login ? { Location: login } : {}) })
+    }).catch(error => error.message);
+    return { result, commands: runs.map(([command]) => command).slice(1), env: runs[1]?.[1] };
+  };
+  const good = await attempt();
+  assert.deepEqual([good.result, good.commands], ["deployed", ["scripts/configure.mjs", "wrangler deploy --config wrangler.deploy.jsonc"]]);
+  assert.deepEqual([good.env.KOFFERS_HOSTED, good.env.KOFFERS_KV_ID, good.env.CF_ACCESS_TEAM_DOMAIN], ["true", "right", "https://team.cloudflareaccess.com"]);
+  for (const [bad, reason] of [[{ head: "def" }, /merged code/], [{ dirty: " M public/app.js" }, /merged code/], [{ title: "other" }, /Nothing was deployed/], [{ login: "" }, /Nothing was deployed/]]) {
+    const { result, commands } = await attempt(bad);
+    assert.match(result, reason);
+    assert.deepEqual(commands, []);
+  }
+});
