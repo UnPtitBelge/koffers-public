@@ -10,7 +10,7 @@ const source = ["situation.js", "app.js"].map(f => readFileSync(new URL("../publ
 function app(fetch = async () => ({ ok: false }), saved = null) {
   const timers = new Set(), messages = [];
   const context = vm.createContext({
-    crypto, fetch, messages,
+    crypto, fetch, messages, TextDecoder,
     document: { getElementById: () => null, addEventListener() {} },
     window: { addEventListener() {}, confirm: () => true },
     localStorage: {
@@ -28,7 +28,7 @@ function app(fetch = async () => ({ ok: false }), saved = null) {
       cloud(revision) { edgeStatus = { ok: true, kvEnabled: true }; base = revision; },
       get dirty() { return syncDirty; },
       get conflict() { return conflict; },
-      budgetIdeas, ideaSignals, spendingHistory, limitsFor, setLimit, portfolioReturn, calcPortfolioTotal, ledgerRows, prepareCsv, commitCsv, mergeEnableBankingPayload, getCurrentMonthStats, belgianDate,
+      budgetIdeas, ideaSignals, spendingHistory, limitsFor, setLimit, portfolioReturn, calcPortfolioTotal, ledgerRows, prepareCsv, statementText, commitCsv, mergeEnableBankingPayload, getCurrentMonthStats, belgianDate,
       flexibleScenario, planOutlook, planChange, firstSteps, guideNeeded, setupUnfinished, guideSteps, applyGuideBudget, addAccount, studentHoursUsed, autoCategorize, detectOwnAccountTransfers, monthlyPlan, runSmartCategorizeBatch,
       learnRuleFromEdit, logSnapshot, scopedHistory, saveState, reconcileVault, syncVaultToCloud, resetVault
     };
@@ -409,6 +409,73 @@ test("CSV destination is explicit and preview cannot update existing counterpart
   assert.equal(a.prepareCsv(csv + "BE68539007547034", "sample", "joint").skipped, 1);
   assert.equal(tx.counterpartyIban, "");
   assert.equal(a.state.accounts[0].balance, 100);
+});
+
+// The titles are those of real exports. The people and payments are invented.
+const STATEMENTS = {
+  "Belfius in French, criteria above the titles": ["Date de comptabilisation à partir de;;;;;;;;;;;;;;\nMontant à partir de;;;;;;;;;;;;;;\nNom contrepartie contient;;;;;;;;;;;;;;\nDernier solde;1.617,97 EUR;;;;;;;;;;;;;\nDate/heure du dernier solde;03/12/2026 11:59:02;;;;;;;;;;;;;\n;;;;;;;;;;;;;;\n" +
+    "Compte;Date de comptabilisation;Numéro d'extrait;Numéro de transaction;Compte contrepartie;Nom contrepartie contient;Rue et numéro;Code postal et localité;Transaction;Date valeur;Montant;Devise;BIC;Code pays;Communications\n" +
+    "BE68 5390 0754 7034;01/12/2026;00012;85;BE62 5100 0754 7061;Boulangerie Dupré;;;VIREMENT VERS Boulangerie Dupré;02/12/2026;-1.052,18;EUR;;;Merci\n" +
+    "BE68 5390 0754 7034;03/12/2026;00012;86;;;;;PAIEMENT PAR CARTE   CAFE DU COIN   NAMUR;03/12/2026;-4,50;EUR;;;",
+    [["2026-12-01", "Boulangerie Dupré", -1052.18, "BE62510007547061"], ["2026-12-03", "PAIEMENT PAR CARTE CAFE DU COIN NAMUR", -4.5, ""]]],
+  "KBC in French, with the holder's own name": ["Numéro de compte;Nom de la rubrique;Nom;Devise;Numéro de l'extrait;Date;Description;Valeur;Montant;Solde;crédit;débit;numéro de compte contrepartie;BIC contrepartie;Nom contrepartie;Adresse contrepartie;communication structurée;Communication libre\n" +
+    "BE68539007547034;;Lina Test;EUR; 02026003;4/01/2026;VIREMENT EUROPEEN;04/01/2026;49,00;1289,43;49,00;;BE62 5100 0754 7061;ARSPBE11;Papa et maman;;;Bon mois\n" +
+    "BE68539007547034;;Lina Test;EUR; 02026003;05/01/2026;ACHAT COLRUYT NAMUR;05/01/2026;-12,00;1277,43;;-12,00;;;;;;",
+    [["2026-01-04", "Papa et maman", 49, "BE62510007547061"], ["2026-01-05", "ACHAT COLRUYT NAMUR", -12, ""]]],
+  "BNP Paribas Fortis, with a refused payment": ["Nº de séquence;Date d'exécution;Date valeur;Montant;Devise du compte;Numéro de compte;Type de transaction;Contrepartie;Nom de la contrepartie;Communication;Détails;Statut;Motif du refus\n" +
+    "2026-1;13/01/2026;13/01/2026;-5,30;EUR;BE68539007547034;Virement en euros;BE62510007547061;TELENET;321;details;Accepté;\n" +
+    "2026-2;14/01/2026;14/01/2026;-99,00;EUR;BE68539007547034;Virement en euros;BE62510007547061;TELENET;322;details;Refusé;Solde insuffisant",
+    [["2026-01-13", "TELENET", -5.3, "BE62510007547061"]]],
+  "ING, with the name inside the text and a notice": ["Rekeningnummer;Naam van de rekening;Rekening tegenpartij;Omzetnummer;Boekingsdatum;Valutadatum;Bedrag;Munteenheid;Omschrijving;Detail van de omzet;Bericht\n" +
+    "BE68539007547034;LINA TEST;BE62510007547061;1;18/11/2026;18/11/2026;100,00;EUR;Overschrijving in euro          ;Overschrijving in euro (SEPA)     Van: PAPA TEST       STRAAT 1     1000 BRUSSEL;\n" +
+    "BE68539007547034;LINA TEST;;2;20/11/2026;20/11/2026;-52,30;EUR;Betaling Bancontact       20/11/26 - 7.27 uur - FIETSEN PIET       1000 - BRUSSEL - BEL;;\n" +
+    "BE68539007547034;LINA TEST;;3;21/11/2026;21/11/2026;0,00;EUR;Kostenafrekening nr. 119479293      ;Bewijsstuk in bijlage;",
+    [["2026-11-18", "PAPA TEST", 100, "BE62510007547061"], ["2026-11-20", "FIETSEN PIET", -52.3, ""]]],
+  "Crelan": ["Date;Montant;Solde apres operation;Devise;Contrepartie;Compte contrepartie;Type d'operation;Communication;Compte donneur d'ordre\n" +
+    "03/02/2026;-5.95;2100.50;EUR;STORE A;;Paiement Bancontact;STORE A 03-02-2026 12:06;BE68 5390 0754 7034",
+    [["2026-02-03", "STORE A", -5.95, ""]]],
+  "Triodos, with quotes and commas": ['"Date","Account","Amount","CounterpartyAccount","BIC","CounterpartyName","Address","TransactionType","Communication","Balance"\n' +
+    '"21-05-26","BE68539007547034","-1.074,74","BE62510007547061","GEBABEBB","Electrabel"," ","SCTIB","321/5678","687,24"',
+    [["2026-05-21", "Electrabel", -1074.74, "BE62510007547061"]]]
+};
+
+for (const [bank, [csv, expected]] of Object.entries(STATEMENTS)) test(`a statement is read as the bank gives it: ${bank}`, () => {
+  const a = app(), review = a.prepareCsv(csv);
+  assert.deepEqual(JSON.parse(JSON.stringify(review.pending.map(t => [t.date, t.merchant, t.amount, t.counterpartyIban]))), expected);
+  assert.equal(review.invalid, 0);
+  assert.ok(review.pending.every(t => t.account.replaceAll(" ", "") === "BE68539007547034"));
+  a.commitCsv(review);
+  assert.deepEqual([a.prepareCsv(csv).pending.length, a.prepareCsv(csv).skipped], [0, expected.length]);
+});
+
+test("a statement imported by an earlier version is not imported twice under its new name", () => {
+  const [csv] = STATEMENTS["ING, with the name inside the text and a notice"], [bnp] = STATEMENTS["BNP Paribas Fortis, with a refused payment"];
+  // The old reader took the number of the other account for ING, and the currency for the account of BNP.
+  const old = [["2026-11-18", "BE62510007547061", 100, "BE68539007547034"], ["2026-11-20", "Imported Transaction", -52.3, "BE68539007547034"], ["2026-01-13", "TELENET", -5.3, "EUR"]];
+  const a = app();
+  a.state.transactions.push(...old.map(([date, merchant, amount, account], i) => ({ id: "csv-" + i, date, merchant, amount, account, ownership: "personal", category: "Other" })));
+  assert.deepEqual([a.prepareCsv(csv).pending.length, a.prepareCsv(csv).skipped], [0, 2]);
+  assert.deepEqual([a.prepareCsv(bnp).pending.length, a.prepareCsv(bnp).skipped], [0, 1]);
+});
+
+test("an old label never hides a new payment behind another one of the same amount", () => {
+  const csv = "Date;Description;Montant;Nom contrepartie\n01/12/2026;Autre;-5,00;Boulangerie\n01/12/2026;Autre;-5,00;";
+  const known = count => {
+    const a = app();
+    for (let i = 0; i < count; i++) a.state.transactions.push({ id: "csv-" + i, date: "2026-12-01", merchant: "Autre", amount: -5, account: "Belgian CSV", ownership: "personal", category: "Other" });
+    const review = a.prepareCsv(csv);
+    return [review.pending.map(t => t.merchant).join(), review.skipped];
+  };
+  assert.deepEqual(known(0), ["Boulangerie,Autre", 0]);
+  assert.deepEqual(known(1), ["Boulangerie", 1]);
+  assert.deepEqual(known(2), ["", 2], "both came from an earlier version");
+});
+
+test("accents survive the old Windows encoding", () => {
+  const a = app(), text = "Date;Libellé;Montant\n01/12/2026;Café Zoé;-3,50";
+  for (const bytes of [Buffer.from(text, "latin1"), Buffer.from(text), Buffer.from("\uFEFF" + text)]) {
+    assert.equal(a.prepareCsv(a.statementText(bytes)).pending[0].merchant, "Café Zoé");
+  }
 });
 
 test("Dashboard shortcuts match monthly income, spending and excluded rows", () => {
