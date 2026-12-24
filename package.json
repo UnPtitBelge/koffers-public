@@ -11,6 +11,7 @@
     "configure": "node scripts/configure.mjs",
     "deploy": "npm run configure && wrangler deploy --config wrangler.deploy.jsonc",
     "members": "node scripts/members.mjs",
+    "deploy:beta": "node scripts/deploy-beta.mjs",
     "answers": "node scripts/answers.mjs",
     "site": "node scripts/build-site.mjs && wrangler dev --config site/wrangler.jsonc",
     "deploy:site": "node scripts/build-site.mjs && CI=1 wrangler deploy --config site/wrangler.jsonc",
